@@ -374,27 +374,8 @@ function bust(): Bust {
   // 입: 웃는 데모 입 대신 좁고 평평한 입(입꼬리가 살짝 내려간 담담한 선)
   const mo = { x: lm[0].x, y: (lm[13].y + lm[14].y) / 2, hw: (Math.abs(lm[291].x - lm[61].x) / 2) * 0.74 }
   const chin = lm[152].y
-  const bumps: number[][] = [
-    [nx0, lm[10].y + 45, w2 * 0.8, 60, 5], // 이마
-    [nx0, eyes[0].y - 44, 20, 17, 6], // 미간
-    [nx0, (brY + tipY) / 2, 13, (tipY - brY) * 0.5, 26], // 콧등
-    [nx0, tipY - 8, 21, 17, 20], // 코끝
-    [nx0 - wing * 0.8, baseY - 14, 15, 12, 11], [nx0 + wing * 0.8, baseY - 14, 15, 12, 11], // 콧방울
-    [mo.x, mo.y - 2, mo.hw * 1.3, 46, 4], // 입 둘레
-    [mo.x, mo.y - 7, mo.hw * 0.78, 7, 4], // 윗입술
-    [mo.x, mo.y + 13, mo.hw * 0.62, 9, 6], // 아랫입술
-    [mo.x, mo.y + 34, mo.hw * 0.62, 8, -6], // 턱입술 고랑
-    [mo.x, lerp(mo.y, chin, 0.6), 54, 36, 15], // 턱끝
-  ]
-  for (const e of eyes) {
-    bumps.push([e.x + e.sg * 4, e.y - 46, e.hw * 1.5, 15, 12]) // 눈썹뼈
-    bumps.push([e.x, e.y - 4, e.hw * 1.1, 22, -11]) // 눈두덩 오목
-    bumps.push([e.x, e.y - 2, e.hw * 0.85, 12, 9]) // 눈꺼풀(안구)
-    bumps.push([e.x + e.sg * e.hw * 0.45, e.y + 72, e.hw * 1.3, 34, 13]) // 광대
-    bumps.push([e.x + e.sg * e.hw * 1.9, e.y - 70, 26, 46, -7]) // 관자놀이
-  }
-  const oval = FaceLandmarker.FACE_LANDMARKS_FACE_OVAL.map((e) => [lm[e.start], lm[e.end]] as const)
-  const brows = [[107, 66, 105, 63, 70], [336, 296, 334, 293, 300]].map((ids) => ids.map((i) => lm[i]))
+  // 얼굴 면: 3D 표준 메시의 실제 명암(엔진 faceGB). 밝기에 비례해 입자를 남겨 윤곽선 없이 빛과 그늘만으로 형태가 읽힌다
+  const G = f.gb
   const distPoly = (x: number, y: number, P: { x: number; y: number }[]) => {
     let best = 1e9
     for (let i = 0; i < P.length - 1; i++) {
@@ -404,94 +385,23 @@ function bust(): Bust {
     }
     return best
   }
-  /** 얼굴 면의 밝기 [밝기, 림]; 밝기 -1 = 파낸 선(입술 사이 · 내리깐 눈꺼풀 선) */
-  const light = (x: number, y: number): [number, number] => {
-    const u = (x - fcx) / f.rx, v = (y - f.cy) / f.ry
-    let nxv = u * (0.25 + 2.0 * u * u), nyv = v * (0.25 + 1.1 * v * v)
-    for (const [x0, y0, sx, sy, a] of bumps) {
-      const dx = x - x0, dy = y - y0
-      const g = a * Math.exp(-(dx * dx) / (sx * sx) - (dy * dy) / (sy * sy))
-      nxv += ((2 * dx) / (sx * sx)) * g
-      nyv += ((2 * dy) / (sy * sy)) * g
-    }
-    const d = clamp(((LGT[0] * nxv + LGT[1] * nyv + LGT[2]) / Math.hypot(nxv, nyv, 1) + 0.12) / 1.12)
-    let occ = 1
-    for (const e of eyes) occ *= 1 - 0.36 * gauss(x - e.x, y - (e.y - 10), e.hw * 1.0, 12) // 눈썹뼈 그늘
-    occ *= 1 - 0.55 * gauss(x - nx0, y - (baseY + 10), wing * 1.25, 10) // 코 밑 그늘
-    occ *= 1 - 0.35 * gauss(x - mo.x, y - (mo.y + 30), mo.hw * 0.6, 8) // 아랫입술 밑 그늘
-    for (const sg of [-1, 1]) occ *= 1 - 0.6 * gauss(x - (nx0 + sg * wing * 0.42), y - (baseY - 5), 7, 4) // 콧구멍
-    const xm = (x - mo.x) / mo.hw
-    if (Math.abs(xm) < 1) {
-      const dd = Math.abs(y - (mo.y + 2.5 * xm * xm)), wq = 1 - xm ** 4
-      if (dd < 1.5 * wq) return [-1, 0]
-      occ *= 1 - 0.55 * wq * (1 - clamp(dd / 6))
-    }
-    for (const e of eyes) {
-      const xe = (x - e.x) / e.hw
-      if (Math.abs(xe) < 1.08) {
-        const dd = y - (e.y + 3 - 4.5 * (1 - xe * xe))
-        if (Math.abs(dd) < 1.5 * (1 - Math.min(1, xe ** 4)) + 0.25) return [-1, 0]
-        if (dd > 0 && dd < 6) occ *= 0.68 + (0.32 * dd) / 6 // 속눈썹 그늘
-      }
-    }
-    for (const P of brows) { const dd = distPoly(x, y, P); if (dd < 7) occ *= 0.74 + 0.26 * (dd / 7) }
-    let dOv = 1e9
-    for (const [A, B] of oval) {
-      const vx = B.x - A.x, vy = B.y - A.y
-      const t = clamp(((x - A.x) * vx + (y - A.y) * vy) / (vx * vx + vy * vy || 1))
-      dOv = Math.min(dOv, Math.hypot(x - A.x - vx * t, y - A.y - vy * t))
-    }
-    // 역광 림: 실루엣에서 14px 안쪽, 광대~턱선 쪽에서만(관자놀이·이마는 제외)
-    const rim = clamp(1 - dOv / 12) * clamp((Math.abs(u) - 0.45) / 0.3) * clamp((v + 0.35) / 0.35)
-    // 이마 꼭대기는 한 단 낮추고, 머리선(메시 윗변)은 두개 쪽으로 풀어 헬멧 선이 생기지 않게
-    const top = (1 - 0.32 * clamp((-v - 0.42) / 0.4)) * (v < -0.45 ? 0.35 + 0.65 * clamp(dOv / 34) : 1)
-    return [d * occ * top, rim]
-  }
-  const surf = (x: number, y: number) => {
-    const [b, rim] = light(x, y)
-    if (b < 0 || r() > 0.08 + 0.92 * Math.max(clamp(b * 1.1) ** 1.3, rim * 0.7)) return
-    add(x, y, Math.min(1.1, b * (1 - rim * 0.3) + rim * 0.46), 0, rim > 0.45 ? 1 : 0, 1)
-  }
-  // 얼굴 면: 테셀레이션을 점유 격자로 래스터화한 뒤 그 안을 고르게 채운다.
-  // (입을 닫느라 접힌 입술 삼각형이 겹쳐 밀도가 두 배가 되면 밝은 '웃음 띠'가 생기므로, 겹침을 격자로 없앤다)
-  const CS = 2
-  const xs = lm.map((p) => p.x), ys = lm.map((p) => p.y)
-  const gx0 = Math.floor(Math.min(...xs)) - 4, gy0 = Math.floor(Math.min(...ys)) - 4
-  const GW = Math.ceil((Math.max(...xs) - gx0 + 8) / CS), GH = Math.ceil((Math.max(...ys) - gy0 + 8) / CS)
-  const occG = new Uint8Array(GW * GH)
-  const mark = (cx: number, cy: number) => { if (cx >= 0 && cy >= 0 && cx < GW && cy < GH) occG[cy * GW + cx] = 1 }
-  const tri = (A: { x: number; y: number }, B: { x: number; y: number }, Cc: { x: number; y: number }) => {
-    const minX = Math.floor((Math.min(A.x, B.x, Cc.x) - gx0) / CS), maxX = Math.ceil((Math.max(A.x, B.x, Cc.x) - gx0) / CS)
-    const minY = Math.floor((Math.min(A.y, B.y, Cc.y) - gy0) / CS), maxY = Math.ceil((Math.max(A.y, B.y, Cc.y) - gy0) / CS)
-    const sgn = (P: { x: number; y: number }, Q: { x: number; y: number }, x: number, y: number) => (Q.x - P.x) * (y - P.y) - (Q.y - P.y) * (x - P.x)
-    for (let cy = minY; cy <= maxY; cy++) for (let cx = minX; cx <= maxX; cx++) {
-      const x = gx0 + (cx + 0.5) * CS, y = gy0 + (cy + 0.5) * CS
-      const d1 = sgn(A, B, x, y), d2 = sgn(B, Cc, x, y), d3 = sgn(Cc, A, x, y)
-      const neg = d1 < -0.5 || d2 < -0.5 || d3 < -0.5, pos = d1 > 0.5 || d2 > 0.5 || d3 > 0.5
-      if (!(neg && pos)) mark(cx, cy)
-    }
-  }
-  const adj = new Map<number, Set<number>>()
-  for (const e of FaceLandmarker.FACE_LANDMARKS_TESSELATION) {
-    if (!adj.has(e.start)) adj.set(e.start, new Set())
-    if (!adj.has(e.end)) adj.set(e.end, new Set())
-    adj.get(e.start)!.add(e.end); adj.get(e.end)!.add(e.start)
-  }
-  for (const e of FaceLandmarker.FACE_LANDMARKS_TESSELATION) {
-    for (const c of adj.get(e.start)!) if (adj.get(e.end)!.has(c)) tri(lm[e.start], lm[e.end], lm[c])
-  }
-  // 눈구멍(메시에 없는 자리)도 덮는다 — 눈은 내리감았다
-  for (const e of eyes) {
-    for (let cy = 0; cy < GH; cy++) for (let cx = 0; cx < GW; cx++) {
-      const x = gx0 + (cx + 0.5) * CS, y = gy0 + (cy + 0.5) * CS
-      if (((x - e.x) / (e.hw * 1.02)) ** 2 + ((y - e.y) / 11) ** 2 < 1) occG[cy * GW + cx] = 1
-    }
-  }
-  const dens = 0.24 // 후보 입자 / px² (밝기에 따라 다시 솎는다)
-  const M = Math.round(GW * GH * CS * CS * dens)
+  const lash = f.feat.lidLo.map((P, k) => P.map((q, j) => ({ x: q.x, y: lerp(q.y, f.feat.lidUp[k][j].y, 0.35) })))
+  const M = Math.round(G.w * G.h * 0.26)
   for (let i = 0; i < M; i++) {
-    const x = gx0 + r() * GW * CS, y = gy0 + r() * GH * CS
-    if (occG[Math.floor((y - gy0) / CS) * GW + Math.floor((x - gx0) / CS)]) surf(x, y)
+    const x = G.x0 + r() * G.w, y = G.y0 + r() * G.h
+    const gi = Math.floor(y - G.y0) * G.w + Math.floor(x - G.x0)
+    const id = G.id[gi]
+    if (!id || r() > G.mask[gi]) continue
+    let b = G.tone[gi]
+    // 반가사유상처럼 눈을 내리감는다: 눈자리는 눈꺼풀 피부로, 아래쪽에 가는 속눈썹 그늘
+    if (id >= 3) b = 0.5 + 0.12 * G.nz[gi]
+    let occ = 1
+    if (Math.abs(y - (lm[33].y + lm[263].y) / 2) < 30) for (const P of lash) { const dd = distPoly(x, y, P); if (dd < 1.4) occ = 0; else if (dd < 5) occ *= 0.6 + 0.4 * (dd / 5) }
+    { const dd = distPoly(x, y, f.feat.mouth); if (dd < 1.1) occ = 0; else if (dd < 4) occ *= 0.65 + 0.35 * (dd / 4) }
+    const sv = clamp((b - 0.16) / 0.74) * occ
+    const rim = G.sil[gi] * clamp((Math.abs(x - fcx) / f.rx - 0.45) / 0.3)
+    if (r() > 0.06 + 0.94 * Math.max(sv ** 1.25, rim * 0.7)) continue
+    add(x, y, Math.min(1.1, sv * (1 - rim * 0.3) + rim * 0.46), 0, rim > 0.45 ? 1 : 0, 1)
   }
   const inFace = (x: number, y: number, m = 1) => ((x - f.cx) / (f.rx * m)) ** 2 + ((y - f.cy) / (f.ry * m)) ** 2 < 1
   // 얼굴 가장자리: 옆면과 턱선에만 역광 림(석록으로 물든다). 이마 위는 두개로 이어지므로 선을 두지 않는다

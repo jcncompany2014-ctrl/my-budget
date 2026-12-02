@@ -741,19 +741,24 @@ export function inkLines(x: CanvasRenderingContext2D, f: Face, k = 1, color = 'r
 export type Morph = { sx: number; taper: number; sy: number }
 /** 얼굴 bbox 캔버스를 띠로 나눠 형상 변형해 그린다(가로 폭이 높이에 따라 달라지는 변형) */
 export function drawMorphed(src: { c: HTMLCanvasElement; x: number; y: number; w: number; h: number }, f: Face, m: Morph, alpha = 1, op: GlobalCompositeOperation = 'source-over', target: CanvasRenderingContext2D = ctx) {
+  // 띠를 불투명하게 한 장에 먼저 이어 붙인 뒤(겹침 줄무늬 방지) 한 번에 알파·합성한다
+  // 화면 한 줄(1px)마다 원본의 대응 줄을 가져온다 — 겹침·틈 없이(반투명 먹이 두 번 겹쳐 줄무늬가 생기지 않게)
+  const T = tmp()
+  const sh = src.c.height / src.h
+  const yTop = Math.floor(f.cy + (src.y - f.cy) * m.sy), yBot = Math.ceil(f.cy + (src.y + src.h - f.cy) * m.sy)
+  for (let dy = yTop; dy < yBot; dy++) {
+    const sy = f.cy + (dy + 0.5 - f.cy) / m.sy // 원본 화면 y
+    const row = (sy - src.y) * sh
+    if (row < 0 || row >= src.c.height) continue
+    const v = (sy - f.cy) / f.ry
+    const kx = m.sx - m.taper * v
+    const dx0 = f.cx + (src.x - f.cx) * kx
+    T.x.drawImage(src.c, 0, Math.floor(row), src.c.width, 1, dx0, dy, src.w * kx, 1)
+  }
   target.save()
   target.globalAlpha = alpha
   target.globalCompositeOperation = op
-  const band = 3
-  const sh = src.c.height / src.h
-  for (let y = 0; y < src.h; y += band) {
-    const yy = src.y + y + band / 2
-    const v = (yy - f.cy) / f.ry
-    const kx = m.sx - m.taper * v
-    const dy0 = f.cy + (src.y + y - f.cy) * m.sy
-    const dx0 = f.cx + (src.x - f.cx) * kx
-    target.drawImage(src.c, 0, y * sh, src.c.width, band * sh, dx0, dy0, src.w * kx, band * m.sy + 0.6)
-  }
+  target.drawImage(T.c, 0, 0)
   target.restore()
 }
 

@@ -7,7 +7,7 @@
  */
 import {
   C, FONT, H, TYPE_COL, W, clamp, ctx, disclaimer, drawBlur, dust, ease, face, hair, hanji, header, layer, lerp,
-  rng, seg, setCtx, text, tmp, vignette, type Face, type Scene,
+  rng, seg, setCtx, text, tmp, vignette, type Face, type Scene, faceInk, faceGB,
 } from '../engine'
 import { WIN } from './act1'
 import { scenes as act4Scenes } from './act4'
@@ -175,24 +175,9 @@ function s11Cache() {
 }
 /** 먹점 얼굴(1·4막과 같은 화법) */
 function inkPortrait(f: Face) {
-  const L = tmp()
-  const Wl = tmp()
-  const mx = (f.lm[61].x + f.lm[291].x) / 2, my = (f.lm[13].y + f.lm[14].y) / 2, mw = Math.abs(f.lm[291].x - f.lm[61].x) / 2
-  for (const p of f.pts) {
-    const mu = ((p.x - mx) / (mw * 1.2)) ** 2 + ((p.y - my) / (mw * 0.42)) ** 2
-    const calm = p.edge && mu < 1 ? 0.6 : 1
-    const a = Math.min(0.95, 0.1 + (1 - p.s) * 0.55 + p.edge * 0.5) * calm
-    if (p.r < 0.13) {
-      Wl.x.fillStyle = `rgba(28,24,20,${0.018 + (1 - p.s) ** 2 * 0.11})`
-      Wl.x.beginPath(); Wl.x.arc(p.x, p.y, 7 + p.r * 60, 0, 6.283); Wl.x.fill()
-    }
-    L.x.fillStyle = `rgba(12,13,15,${a})`
-    const rad = p.edge ? 1.4 + p.r * 1.6 : 0.8 + p.r * 0.9
-    L.x.beginPath(); L.x.arc(p.x, p.y, rad, 0, 6.283); L.x.fill()
-  }
-  drawBlur(Wl.c, 10)
-  drawBlur(L.c, 5, 0.5)
-  ctx.drawImage(L.c, 0, 0)
+  // 3D 표준 얼굴의 수묵 초상(엔진 faceInk)
+  const k = faceInk(f)
+  ctx.drawImage(k.c, k.x, k.y, k.w, k.h)
 }
 let paperC: HTMLCanvasElement | null = null
 /** 역광 한지(창 + 전환용으로 아래로 더 긴 면). 천장 빛이 닿은 위쪽은 따뜻하고, 창틀 안쪽은 그늘 */
@@ -363,18 +348,44 @@ function lensAt(f: Face, t: number) {
 }
 
 /** 렌즈 속: 확대된 앰버 점구름 (src 원 얼굴 좌표의 확대 중심, cx,cy 렌즈 중심) */
+let reliefC: { c: HTMLCanvasElement; x0: number; y0: number } | null = null
+/** 확대용 앰버 부조(같은 얼굴을 MAG배 격자로 래스터화한 명암) — 흐린 업스케일이 아니라 또렷한 확대 */
+function reliefCache(f: Face) {
+  if (reliefC) return reliefC
+  const G = faceGB(f, MAG)
+  const c = document.createElement('canvas')
+  c.width = G.w; c.height = G.h
+  const x = c.getContext('2d')!
+  const img = x.createImageData(G.w, G.h)
+  for (let i = 0; i < G.w * G.h; i++) {
+    if (!G.id[i]) continue
+    let sv = clamp((G.tone[i] - 0.18) / 0.72)
+    if (G.id[i] === 4) sv = 0.12
+    else if (G.id[i] === 5) sv = 0.03
+    const a = (0.03 + sv * sv * 0.42) * G.mask[i]
+    img.data[i * 4] = 240; img.data[i * 4 + 1] = 172; img.data[i * 4 + 2] = 86; img.data[i * 4 + 3] = Math.round(clamp(a) * 255)
+  }
+  x.putImageData(img, 0, 0)
+  reliefC = { c, x0: G.x0, y0: G.y0 }
+  return reliefC
+}
 function cloudFx(fHi: Face, src: P2, cx: number, cy: number, blur: number, alpha: number) {
   if (alpha <= 0) return
   const L = tmp()
   const x = L.x
   const R = LR / MAG + 6
+  const rc = reliefCache(fHi)
+  x.drawImage(rc.c, cx + (rc.x0 - src.x) * MAG, cy + (rc.y0 - src.y) * MAG)
   for (const p of fHi.pts) {
     const dx = p.x - src.x, dy = p.y - src.y
     if (dx * dx + dy * dy > R * R) continue
     const px = cx + dx * MAG, py = cy + dy * MAG
-    const a = Math.min(1, 0.16 + p.s * 0.5 + p.edge * 0.42)
-    x.fillStyle = p.edge ? `rgba(255,220,160,${a})` : `rgba(232,166,75,${a * 0.85})`
-    const s = p.edge ? 1.5 + p.r * 0.7 : 0.9 + p.r * 0.8
+    const sv = clamp((p.s - 0.18) / 0.72)
+    // 붓선 자리(윗눈꺼풀·눈썹 결·입선)는 가는 금빛 선으로 판독 표식, 면은 밝은 곳만 반짝인다
+    const a = p.edge ? 0.25 + 0.5 * p.edge : 0.03 + sv * sv * 0.7
+    if (a < 0.04) continue
+    x.fillStyle = p.edge ? `rgba(255,222,165,${a})` : `rgba(255,214,150,${a})`
+    const s = p.edge ? 1.3 + p.r * 0.6 : 0.8 + sv * 0.9
     x.beginPath(); x.arc(px, py, s, 0, 6.283); x.fill()
   }
   const bx = cx - LR - 10, by = cy - LR - 10, bw = (LR + 10) * 2

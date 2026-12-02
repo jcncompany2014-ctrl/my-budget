@@ -5,7 +5,7 @@
  */
 import {
   C, FONT, H, W, blackout, bloom, clamp, clipRect, ctx, disclaimer, drawBlur, drawLine, dust, ease, face,
-  hair, hanji, header, inkBloom, layer, lerp, mono, rng, seal, seg, setCtx, text, tmp, vignette, type Scene,
+  hair, hanji, header, inkBloom, layer, lerp, mono, rng, seal, seg, setCtx, text, tmp, vignette, type Scene, faceInk,
 } from '../engine'
 import { WIN } from './act1'
 
@@ -63,24 +63,9 @@ function inkTextA(s: string, cx: number, y: number, font: string, color: string,
 
 /** act1 inkFace(중립 형상·석채 없음)와 같은 화법: 먹점 + 담묵 음영 — S03 마지막 얼굴과 같은 그림 */
 function inkFaceS03(f: ReturnType<typeof face>) {
-  const L = tmp()
-  const Wl = tmp()
-  const mx = (f.lm[61].x + f.lm[291].x) / 2, my = (f.lm[13].y + f.lm[14].y) / 2, mw = Math.abs(f.lm[291].x - f.lm[61].x) / 2
-  for (const p of f.pts) {
-    const mu = ((p.x - mx) / (mw * 1.2)) ** 2 + ((p.y - my) / (mw * 0.42)) ** 2
-    const calm = p.edge && mu < 1 ? 0.6 : 1
-    const a = Math.min(0.95, 0.1 + (1 - p.s) * 0.55 + p.edge * 0.5) * calm
-    if (p.r < 0.13) {
-      Wl.x.fillStyle = `rgba(28,24,20,${0.018 + (1 - p.s) ** 2 * 0.11})`
-      Wl.x.beginPath(); Wl.x.arc(p.x, p.y, 7 + p.r * 60, 0, 6.283); Wl.x.fill()
-    }
-    L.x.fillStyle = `rgba(12,13,15,${a})`
-    const rad = p.edge ? 1.4 + p.r * 1.6 : 0.8 + p.r * 0.9
-    L.x.beginPath(); L.x.arc(p.x, p.y, rad, 0, 6.283); L.x.fill()
-  }
-  drawBlur(Wl.c, 10)
-  drawBlur(L.c, 5, 0.5)
-  ctx.drawImage(L.c, 0, 0)
+  // 3D 표준 얼굴의 수묵 초상(엔진 faceInk) — S03 마지막 프레임과 같은 그림
+  const k = faceInk(f)
+  ctx.drawImage(k.c, k.x, k.y, k.w, k.h)
 }
 
 /** 화면 터치 파문 (원형) */

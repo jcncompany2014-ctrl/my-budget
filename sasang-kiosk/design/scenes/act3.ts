@@ -6,7 +6,7 @@
  */
 import {
   C, FONT, H, W, blackout, brackets, clamp, clipCircle, ctx, disclaimer, ease, face, hair, hanji, layer, lerp, mono, rng, seg, setCtx, text, tmp, vignette,
-  type Face, type Scene,
+  type Face, type Scene, faceInk,
 } from '../engine'
 
 // 러너의 프리로드 샘플에 없는 3막 글자(분할 서브셋) — 새 페이지의 첫 프레임에서 대체 글꼴로 그려지지 않도록 미리 요청
@@ -241,28 +241,17 @@ function rim(alpha: number) {
 /* ───────── 얼굴 ───────── */
 /** 먹점 얼굴(렌즈 속). s: 거리에 따른 크기, yaw: 고개 돌림(라디안) */
 function inkFace(f: Face, o: { s?: number; yaw?: number; alpha?: number } = {}) {
-  const s = o.s ?? 1, alpha = o.alpha ?? 1
-  const cs = Math.cos(o.yaw ?? 0), sn = Math.sin(o.yaw ?? 0)
+  // 3D 표준 얼굴의 수묵 초상(엔진 faceInk)을 렌즈 중심 기준으로 축척·고개 돌림만 변환해 그린다
+  const s = o.s ?? 1, alpha = o.alpha ?? 1, yaw = o.yaw ?? 0
+  const k = faceInk(f, { ss: s > 1.15 ? 2 : 1 })
   const L = tmp()
-  const Wl = tmp()
-  const mx = (f.lm[61].x + f.lm[291].x) / 2, my = (f.lm[13].y + f.lm[14].y) / 2, mw = Math.abs(f.lm[291].x - f.lm[61].x) / 2
-  const rs = Math.sqrt(s)
-  for (const p of f.pts) {
-    const x = LC.x + ((p.x - f.cx) * cs + p.s * f.rx * 0.42 * sn) * s
-    const y = LC.y + (p.y - f.cy) * s
-    const mu = ((p.x - mx) / (mw * 1.2)) ** 2 + ((p.y - my) / (mw * 0.42)) ** 2
-    const calm = p.edge && mu < 1 ? 0.55 : 1
-    const a = Math.min(0.95, 0.1 + (1 - p.s) * 0.55 + p.edge * 0.5) * alpha * calm
-    if (p.r < 0.13) {
-      Wl.x.fillStyle = `rgba(28,24,20,${(0.018 + (1 - p.s) ** 2 * 0.11) * alpha})`
-      Wl.x.beginPath(); Wl.x.arc(x, y, (7 + p.r * 60) * s, 0, 6.283); Wl.x.fill()
-    }
-    L.x.fillStyle = `rgba(12,13,15,${a})`
-    const rad = (p.edge ? 1.4 + p.r * 1.6 : 0.8 + p.r * 0.9) * rs
-    L.x.beginPath(); L.x.arc(x, y, rad, 0, 6.283); L.x.fill()
-  }
-  region(Wl.c, BOX, 10)
-  region(L.c, BOX, 5, 0.5)
+  L.x.save()
+  L.x.globalAlpha = alpha
+  L.x.translate(LC.x + f.rx * 0.2 * Math.sin(yaw) * s, LC.y)
+  L.x.scale(s * Math.cos(yaw), s)
+  L.x.translate(-f.cx, -f.cy)
+  L.x.drawImage(k.c, k.x, k.y, k.w, k.h)
+  L.x.restore()
   region(L.c, BOX)
 }
 /** 앰버 점구름(판독된 얼굴). scanY 아래는 그리지 않고, 평면 근처는 희게 달아오른다 */
@@ -276,11 +265,12 @@ function amberFace(f: Face, o: { scanY?: number; alpha?: number; glow?: number; 
     let near = o.scanY != null ? Math.exp(-((p.y - o.scanY) ** 2) / 700) * (o.hot ?? 1) : 0
     // 검증 왕복: 아래에서 위로 되짚는 가는 빛줄 근처가 진주빛으로 반짝인다
     if (o.echoY != null && o.echo) near = Math.max(near, o.echo * Math.exp(-((p.y - o.echoY) ** 2) / 260) * (0.35 + 0.65 * p.r))
-    const mu = ((p.x - mx) / (mw * 1.25)) ** 2 + ((p.y - my) / (mw * 0.5)) ** 2
-    const calm = mu < 1 ? (p.edge ? 0.5 : 0.75) : 1
-    const a = Math.min(1, (0.12 + p.s * 0.55 + p.edge * 0.25) * calm + near * 0.9) * alpha
-    L.x.fillStyle = near > 0.35 ? `rgba(255,238,206,${a})` : `rgba(232,166,75,${a})`
-    const s = 1.6 + p.edge * 0.6 + near * 0.8
+    // 실제 입체 명암: 빛을 받는 이마·콧등·광대가 밝고 눈두덩·코밑은 어둡다(빛 부조)
+    const sv = clamp((p.s - 0.18) / 0.72)
+    const a = Math.min(1, (p.edge ? 0.05 : 0.03 + sv * sv * 0.95) + near * 0.9) * alpha
+    if (a < 0.02) continue
+    L.x.fillStyle = near > 0.35 ? `rgba(255,238,206,${a})` : `rgba(240,176,88,${a})`
+    const s = 1.2 + sv * 1.0 + near * 0.8
     L.x.fillRect(p.x - s / 2, p.y - s / 2, s, s)
   }
   region(L.c, BOX)

@@ -1,6 +1,7 @@
 import {
   C, FONT, H, TYPE_COL, W, clamp, clipRect, ctx, drawBlur, dust, ease, face, hair, hanji, header, layer, lerp, mono, rng, seg, setCtx, text, tmp, vignette,
   type Face, type Scene,
+  drawMorphed, faceInk,
 } from '../engine'
 
 // 러너의 프리로드 샘플에 없는 1막 글자(분할 서브셋) — 첫 프레임에서 대체 글꼴로 그려지지 않도록 미리 요청
@@ -431,17 +432,15 @@ function inkFace(f: Face, o: { gather?: number; R?: number; morph?: Morph; tint?
   const alpha = o.alpha ?? 1
   const R = o.R ?? STAIN_R
   const tk = o.tintK ?? 0
-  const tc = o.tint ? rgbOf(o.tint) : [12, 13, 15]
-  const L = tmp()
-  const Wl = tmp()
-  // 입 주변(웃는 인상 완화)
-  const mx = (f.lm[61].x + f.lm[291].x) / 2, my = (f.lm[13].y + f.lm[14].y) / 2, mw = Math.abs(f.lm[291].x - f.lm[61].x) / 2
-  for (const p of f.pts) {
-    const v = (p.y - f.cy) / f.ry
-    let x = f.cx + (p.x - f.cx) * (m.sx - m.taper * v)
-    let y = f.cy + (p.y - f.cy) * m.sy
-    let ap = 1
-    if (g < 1) {
+  // 다 모이면 3D 표준 얼굴의 수묵 초상(엔진 faceInk)이 스며든다
+  const wk = ease.sine(seg(g, 0.68, 1))
+  if (g < 1) {
+    // 번진 먹이 소용돌이치며 얼굴의 명암 자리로 거두어진다(어두운 자리일수록 먹점이 진하다)
+    const L = tmp()
+    for (const p of f.pts) {
+      const v = (p.y - f.cy) / f.ry
+      let x = f.cx + (p.x - f.cx) * (m.sx - m.taper * v)
+      let y = f.cy + (p.y - f.cy) * m.sy
       const d = clamp((g - p.r * 0.45) / 0.55)
       if (d <= 0) continue
       const k = ease.ink(d)
@@ -449,27 +448,18 @@ function inkFace(f: Face, o: { gather?: number; R?: number; morph?: Morph; tint?
       const dist = Math.sqrt(frac(p.r * 104.729)) * R * 0.92
       const lx = lerp(f.cx + Math.cos(ang) * dist, x, k) - f.cx
       const ly = lerp(f.cy + Math.sin(ang) * dist * 0.95, y, k) - f.cy
-      // 먹이 소용돌이치며 거두어진다
       const sw = (1 - k) * 0.7, cs = Math.cos(sw), sn = Math.sin(sw)
       x = f.cx + lx * cs - ly * sn
       y = f.cy + lx * sn + ly * cs
-      ap = clamp(d * 2.4)
+      const a = Math.min(0.9, 0.04 + (1 - p.s) ** 1.6 * 0.72 + p.edge * 0.5) * alpha * clamp(d * 2.4)
+      if (a < 0.03) continue
+      L.x.fillStyle = `rgba(12,13,15,${a})`
+      L.x.beginPath(); L.x.arc(x, y, p.edge ? 1.1 + p.r * 0.9 : 0.8 + p.r * 0.7, 0, 6.283); L.x.fill()
     }
-    const mu = ((p.x - mx) / (mw * 1.2)) ** 2 + ((p.y - my) / (mw * 0.42)) ** 2
-    const calm = p.edge && mu < 1 ? 0.6 : 1
-    const a = Math.min(0.95, 0.1 + (1 - p.s) * 0.55 + p.edge * 0.5) * alpha * ap * calm
-    const tf = tk > 0 ? tk * clamp((0.56 - p.s) / 0.2) * (p.edge ? 0.95 : 0.7) : 0
-    if (p.r < 0.13) {
-      // 담묵 음영(얼굴 둘레·눈두덩이 쪽이 짙다)
-      Wl.x.fillStyle = `rgba(28,24,20,${(0.018 + (1 - p.s) ** 2 * 0.11) * alpha * ap})`
-      Wl.x.beginPath(); Wl.x.arc(x, y, 7 + p.r * 60, 0, 6.283); Wl.x.fill()
-    }
-    const cr = Math.round(lerp(12, tc[0], tf)), cg = Math.round(lerp(13, tc[1], tf)), cb = Math.round(lerp(15, tc[2], tf))
-    L.x.fillStyle = `rgba(${cr},${cg},${cb},${a})`
-    const rad = p.edge ? 1.4 + p.r * 1.6 : 0.8 + p.r * 0.9
-    L.x.beginPath(); L.x.arc(x, y, rad, 0, 6.283); L.x.fill()
+    drawBlur(L.c, 4, 0.4 * (1 - wk))
+    drawBlur(L.c, 0, 1 - wk)
   }
-  drawBlur(Wl.c, 10)
+  if (wk > 0) drawMorphed(faceInk(f), f, m, alpha * wk)
   if (o.tint && tk > 0.01) {
     // 석채가 테두리에서 안쪽으로 스며든 띠(벡터 외곽선이 아니라 종이에 밴 안료)
     const P = tmp()
@@ -481,11 +471,9 @@ function inkFace(f: Face, o: { gather?: number; R?: number; morph?: Morph; tint?
     })
     P.x.closePath()
     P.x.clip()
-    P.x.strokeStyle = o.tint; P.x.lineWidth = 48; P.x.stroke()
-    drawBlur(P.c, 16, 0.34 * tk * alpha, 'multiply')
+    P.x.strokeStyle = o.tint; P.x.lineWidth = 70; P.x.stroke()
+    drawBlur(P.c, 26, 0.26 * tk * alpha, 'multiply')
   }
-  drawBlur(L.c, 5, 0.5) // 먹 번짐
-  ctx.drawImage(L.c, 0, 0)
 }
 /** 얼굴 외곽(실루엣) 랜드마크 순서 */
 const OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109]
