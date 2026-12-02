@@ -3,6 +3,7 @@
 // 스틸:   node design/render.cjs stills --scenes S01,S02 --times 0.5,2,3.9 --out /tmp/x
 //         (--times 생략 시 각 장면 10%,50%,90% 지점)
 // 애니메틱: node design/render.cjs video --fps 12 --out /tmp/x/animatic.mp4 [--scenes S01,S02] [--scale 0.5]
+// --acts 3,4 : 그 막 파일만 불러온다(다른 막 작업 중 오류 격리)
 const { chromium } = require('playwright')
 const fs = require('fs')
 const path = require('path')
@@ -17,7 +18,8 @@ const out = opt('out', '/tmp/sb')
   const errs = []
   p.on('pageerror', (e) => errs.push(e.message))
   p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()) })
-  await p.goto('http://localhost:5173/design/storyboard.html')
+  const acts = opt('acts', '')
+  await p.goto('http://localhost:' + opt('port', '5173') + '/design/storyboard.html' + (acts ? '?acts=' + acts : ''))
   await p.waitForFunction(() => document.title === 'ready', null, { timeout: 60000 })
   const list = await p.evaluate(() => window.SB.list())
   const want = opt('scenes', '') ? opt('scenes').split(',') : list.map((s) => s.id)

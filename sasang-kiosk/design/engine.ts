@@ -303,6 +303,7 @@ export function face(cx: number, cy: number, width: number, perEdge = 8, seed = 
   f.wire = wire
   f.pts = stipple(f, seed)
   faceCache.set(key, f)
+  if (faceCache.size > 32) faceCache.delete(faceCache.keys().next().value!) // 프레임마다 크기가 바뀌는 오용에 대비한 상한
   return f
 }
 
@@ -663,6 +664,7 @@ export function faceInk(f: Face, o: InkOpt = {}) {
   x.restore()
   const out = { c, x: G.x0, y: G.y0, w: G.w / ss, h: G.h / ss }
   washCache.set(key, out)
+  if (washCache.size > 32) washCache.delete(washCache.keys().next().value!)
   return out
 }
 /** 초상화 붓선 (얼굴 좌표계에 그린다) */
