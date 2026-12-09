@@ -343,10 +343,15 @@ export type FixedMatch = {
 // The generator's ids: `recur-<year>-<month index>-<item id>`, the deposit leg ending in '-in'.
 const RECUR_ID = /^recur-(\d{4})-(\d{1,2})-(.+)$/;
 
-/** The 정기결제 a row the app posted (or took over) pays in month `m` of `y` — by its id, not its date. */
-function paysIn(t: Transaction, y: number, m: number): string | undefined {
+/**
+ * The 정기결제 a row the app posted (or took over) pays: given `month` ([year,
+ * month index]), only when its id names that month, wherever the row is dated.
+ */
+function paysFor(t: Transaction, month?: readonly [number, number]): string | undefined {
   const hit = RECUR_ID.exec(t.id);
-  return hit && Number(hit[1]) === y && Number(hit[2]) === m ? hit[3] : undefined;
+  if (!hit) return undefined;
+  if (month && (Number(hit[1]) !== month[0] || Number(hit[2]) !== month[1])) return undefined;
+  return hit[3];
 }
 
 /** A card charge of a 정기결제 drifts with the exchange rate and the bill, not by more than this. */
@@ -360,16 +365,19 @@ const closeTo = (amount: number, expected: number) =>
  * rows only filed under its category, the closest amount winning. Each item
  * is paid by one row at most and each row pays one item.
  *
- * A row the app posted pays the month its id names: one dated across the
- * month's edge (`edge`, monthRows) pays this month, and one of this month's
- * rows naming another month does not. Spending is counted by date either way.
+ * Given `edge` (monthRows: the app's payment rows dated just across the
+ * month's ends), a row the app posted pays the month its id names: one of
+ * `edge` can pay this month, and one of this month's rows naming another month
+ * does not. Without it — a caller with the month's rows only — a payment pays
+ * the month it is dated in, as it always did. Spending is counted by date
+ * either way.
  */
 export function matchFixed(
   rows: readonly Transaction[],
   items: readonly RecurringItem[],
   ym: string,
   usdKrw?: number | null,
-  edge: readonly Transaction[] = [],
+  edge?: readonly Transaction[],
 ): FixedMatch {
   const byCat = new Map<string, number>();
   const paid = new Map<string, Transaction>();
@@ -385,15 +393,16 @@ export function matchFixed(
   };
 
   const [y, m] = parseYm(ym);
+  const month = edge ? ([y, m] as const) : undefined;
   for (const t of rows) {
     if (!t.recurring) continue;
     taken.add(t.id);
     count(t);
-    const id = paysIn(t, y, m);
+    const id = paysFor(t, month);
     if (id && t.amount < 0 && known.has(id)) paid.set(id, t);
   }
-  for (const t of edge) {
-    const id = t.recurring ? paysIn(t, y, m) : undefined;
+  for (const t of edge ?? []) {
+    const id = t.recurring ? paysFor(t, month) : undefined;
     if (id && t.amount < 0 && known.has(id) && !paid.has(id)) paid.set(id, t);
   }
 
@@ -452,7 +461,8 @@ export function fixedOn(fixed: Pick<FixedMatch, 'rows'>, day: string): Map<strin
  * per category (monthAgg(…).byCat) and `rows` the ledger's spending rows of
  * that month (rowsOfMonth, or any pass that keeps the same rows in order);
  * `items` may hold both ledgers' 정기결제. `edge` (monthRows) only tells which
- * of them were paid; the lines never count it.
+ * of them were paid, by the month their ids name (matchFixed); the lines never
+ * count it.
  */
 export function monthBudgetLines(args: {
   budgets: Readonly<Record<string, Budget>>;

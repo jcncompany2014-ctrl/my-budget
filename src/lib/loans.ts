@@ -79,7 +79,14 @@ export function isPaymentMonth(loan: Schedule, year: number, month: number): boo
 }
 
 /**
- * Interest and principal of the payment due on `due`.
+ * An interest rate entered: 0 or more, 0 being an interest-free loan. A field
+ * left blank is NaN, stored as null — no rate, never 0%.
+ */
+const rateEntered = (rate: number) => Number.isFinite(rate) && rate >= 0;
+
+/**
+ * Interest and principal of the payment due on `due`; NaN for both without a
+ * rate entered — there is no figure to give.
  *
  * - 거치 기간 (`graceUntil`): interest only.
  * - Monthly loan with no grace period: the fixed monthly payment (원리금균등).
@@ -87,6 +94,7 @@ export function isPaymentMonth(loan: Schedule, year: number, month: number): boo
  *   is spread evenly over the payments remaining until the loan ends.
  */
 export function loanPayment(loan: Schedule, due: Date): { interest: number; principal: number } {
+  if (!rateEntered(loan.rate)) return { interest: Number.NaN, principal: Number.NaN };
   const every = paymentEvery(loan);
   const periodRate = (loan.rate / 100 / 12) * every;
   const interest = Math.max(0, Math.round(loan.remaining * periodRate));
@@ -196,7 +204,7 @@ export function schedule(
  * payment day. A rate of 0 is entered — an interest-free loan.
  */
 export const termsMissing = (loan: Pick<Loan, 'rate' | 'paymentDay'>) =>
-  !(Number.isFinite(loan.rate) && loan.rate >= 0) || !loan.paymentDay;
+  !rateEntered(loan.rate) || !loan.paymentDay;
 
 export type LoanOutlook = {
   /** Rate or payment day not entered — nothing below is worked out. */

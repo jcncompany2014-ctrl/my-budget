@@ -1,7 +1,13 @@
 'use client';
 
 import { adoptRecorded } from '@/lib/auto-recurring';
-import { interestCategory, isPaymentMonth, loanPayment, principalCategory } from '@/lib/loans';
+import {
+  interestCategory,
+  isPaymentMonth,
+  loanPayment,
+  principalCategory,
+  termsMissing,
+} from '@/lib/loans';
 import { isOwnerLoanDebt } from '@/lib/owner-ledger';
 import { sameMerchant } from '@/lib/same-charge';
 import { allTransactions, commitGenerated, splitTransaction } from '@/lib/storage';
@@ -12,6 +18,8 @@ import type { Account, Loan, Transaction } from '@/lib/types';
 const LAST_RUN_KEY = KEYS.autoLoanLast;
 
 // The 대표 차입금 is repaid through 정산 (/reimburse), which moves both ledgers.
+// A loan with no rate entered waits for one (its cursor kept): there is no
+// payment to work out, and a guess would be posted beside the bank's debit.
 const isOn = (l: Loan) =>
   !!l.autoPayment &&
   !!l.linkedAccountId &&
@@ -19,6 +27,7 @@ const isOn = (l: Loan) =>
   l.paymentDay >= 1 &&
   l.paymentDay <= 31 &&
   l.remaining > 0 &&
+  !termsMissing(l) &&
   !isOwnerLoanDebt(l);
 
 type Due = { loanId: string; id: string; date: Date };
@@ -150,7 +159,8 @@ function duePayments(loans: Loan[], now: Date, lastRun: number): Due[] {
  * as separate rows out of the linked account, and the loan's remaining balance
  * lowered by the principal. `postedThrough` is stamped when auto payment is
  * switched on, so payments the entered `remaining` already reflects are skipped.
- * The 대표 차입금 never pays itself: it is repaid through 정산.
+ * The 대표 차입금 never pays itself: it is repaid through 정산. A loan with no
+ * rate entered, or whose account is gone, waits with its cursor kept.
  *
  * A payment the ledger already records — the bank's 출금 notice, or a hand
  * entry — is not posted again: that row becomes the payment instead (split

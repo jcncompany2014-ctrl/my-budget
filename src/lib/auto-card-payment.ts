@@ -4,9 +4,15 @@ import { billAmount, hasBilling, payDateOf, payDayOf, paySettled } from '@/lib/c
 import { allTransactions, commitGenerated } from '@/lib/storage';
 import { KEYS } from '@/lib/storage-keys';
 import { readStorageValue, writeStorageValue } from '@/lib/store-factory';
-import type { Account, Transaction } from '@/lib/types';
+import type { Account, Scope, Transaction } from '@/lib/types';
 
 const isOn = (a: Account) => hasBilling(a) && !!a.autoBilling && !!a.billingAccountId;
+
+/**
+ * An account's ledger as the accounts store reads it: one saved before the two
+ * ledgers has none, and is personal. The accounts here are read as stored.
+ */
+const ledgerOf = (a: Account): Scope => a.scope || 'personal';
 
 /**
  * The account a card's bill leaves: its 결제 계좌, in the card's own ledger
@@ -15,7 +21,7 @@ const isOn = (a: Account) => hasBilling(a) && !!a.autoBilling && !!a.billingAcco
  */
 const payerOf = (card: Account, accounts: readonly Account[]) =>
   accounts.find(
-    (a) => a.id === card.billingAccountId && a.id !== card.id && a.scope === card.scope,
+    (a) => a.id === card.billingAccountId && a.id !== card.id && ledgerOf(a) === ledgerOf(card),
   );
 
 type Due = { card: Account; payDate: Date; at: Date; id: string };
@@ -116,16 +122,18 @@ function billRows(due: Due[], accounts: Account[], now: Date): Transaction[] {
     const date = at.toISOString();
     const memo = '카드대금 (자동)';
     // Paid within the card's own ledger (payerOf): never across ledgers.
+    const scope = ledgerOf(card);
+    const cat = scope === 'business' ? 'biz_transfer' : 'transfer';
     rows.push(
       {
         id,
         date,
         amount: -amount,
-        cat: from.scope === 'business' ? 'biz_transfer' : 'transfer',
+        cat,
         merchant: `카드대금 → ${card.name}`,
         memo,
         acc: from.id,
-        scope: from.scope,
+        scope,
         recurring: true,
         transferPairId: id,
         transferTo: card.id,
@@ -135,11 +143,11 @@ function billRows(due: Due[], accounts: Account[], now: Date): Transaction[] {
         id: `${id}-in`,
         date,
         amount,
-        cat: card.scope === 'business' ? 'biz_transfer' : 'transfer',
+        cat,
         merchant: `카드대금 ← ${from.name}`,
         memo,
         acc: card.id,
-        scope: card.scope,
+        scope,
         recurring: true,
         transferPairId: id,
         transferTo: from.id,

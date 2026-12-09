@@ -224,12 +224,14 @@ export function ensureAutoRecurring() {
         : (accById.get(t.acc)?.scope ?? t.scope ?? 'personal') === r.scope;
     // The bank's own record of money leaving one of my bank accounts: a statement
     // row, or a row its 출금/자동이체 notice recorded. Never a card's purchase —
-    // a 체크카드's lands on the bank account too, so the notice decides.
+    // a 체크카드's lands on the bank account too, so the notice decides: as the
+    // row says, else as the import log has it.
     let bankNotices: Set<string> | undefined;
     const bankRecord = (t: Transaction) => {
       if (accById.get(t.acc)?.type === 'card') return false;
       if (isHistoryOnly(t)) return true;
       if (t.source !== 'notification') return false;
+      if (t.noticeSender === 'bank') return true;
       bankNotices ??= bankNoticeRows();
       return bankNotices.has(t.id);
     };

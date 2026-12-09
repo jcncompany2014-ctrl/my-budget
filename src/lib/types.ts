@@ -116,6 +116,11 @@ export type Transaction = {
   /** Recorded automatically from a card/pay notification (iPhone Shortcut → inbox). */
   source?: 'notification';
   /**
+   * The notice was the bank's own about its account (CardNotice.sender): a 출금
+   * or 자동이체, not a card's purchase.
+   */
+  noticeSender?: 'bank';
+  /**
    * When a row typed by hand was saved (ISO). Rows without it are read by the
    * time in their id ('tn' + base-36 ms), else by their date.
    */

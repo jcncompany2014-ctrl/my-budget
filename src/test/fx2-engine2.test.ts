@@ -153,9 +153,42 @@ describe('budget status · a payment debited across the month’s edge', () => {
     expect(matchFixed(nov.rows, [saving], '2026-11', undefined, nov.edge).paid.has('yd')).toBe(
       false,
     );
+    // Given edge rows, even none, the ids decide.
     expect(
-      matchFixed(rowsOfMonth(txs(), 'personal', '2026-11'), [saving], '2026-11').paid.size,
+      matchFixed(rowsOfMonth(txs(), 'personal', '2026-11'), [saving], '2026-11', undefined, []).paid
+        .size,
     ).toBe(0);
+  });
+
+  it('without its edge rows (home, 돈 점검), a month is paid by the payment dated in it, as before', () => {
+    // Due on the 1st, and always taken on the last day of the month before.
+    const bill = item({ day: 1 });
+    const tx = [
+      row({
+        id: 'recur-2026-10-mgmt',
+        date: iso(2026, 9, 31),
+        amount: -150_000,
+        cat: 'living',
+        recurring: true,
+      }),
+      row({
+        id: 'recur-2026-11-mgmt',
+        date: iso(2026, 10, 30),
+        amount: -150_000,
+        cat: 'living',
+        recurring: true,
+      }),
+      // Filed alike, about the bill's size: a purchase, never its payment.
+      row({ id: 'shop', date: iso(2026, 10, 12, 12), amount: -140_000, cat: 'living' }),
+    ];
+    const asBefore = matchFixed(rowsOfMonth(tx, 'personal', '2026-11'), [bill], '2026-11');
+    expect(asBefore.paid.get('mgmt')?.id).toBe('recur-2026-11-mgmt');
+    expect(asBefore.rows.map((t) => t.id)).toEqual(['recur-2026-11-mgmt']);
+    // With them, November is paid by the payment its id names.
+    const nov = monthRows(tx, 'personal', '2026-11');
+    const exact = matchFixed(nov.rows, [bill], '2026-11', undefined, nov.edge);
+    expect(exact.paid.get('mgmt')?.id).toBe('recur-2026-10-mgmt');
+    expect(exact.rows.map((t) => t.id)).toEqual(['recur-2026-11-mgmt']);
   });
 
   it('G2 · a loan due 12/1 the bank took on 11/30 shows as paid in December', async () => {
@@ -314,6 +347,34 @@ describe('termsMissing · a finite rate of 0 or more and a payment day', () => {
     const p = loanPayment(unknown, new Date(2026, 11, 1, 9));
     expect(p.interest + p.principal > 0).toBe(false);
   });
+
+  // A rate field left blank is NaN, which is stored as null.
+  const blank = () => loanOf({ rate: null as unknown as number });
+
+  it('a blank rate is no rate — never worked out as 0%', () => {
+    expect(termsMissing(blank())).toBe(true);
+    const p = loanPayment(blank(), new Date(2026, 11, 1, 9));
+    expect(p.interest + p.principal > 0).toBe(false);
+    const due = nextLoanDue(blank(), new Date(2026, 11, 5));
+    expect(due && due.interest + due.principal > 0).toBe(false);
+    expect(loanCharges([blank()], 'personal', '2027-01')).toEqual([]);
+  });
+
+  it('auto payment waits for a rate — nothing posted, the cursor kept — then pays', async () => {
+    await runLoans([blank()], [], new Date(2026, 11, 1, 10));
+    expect(txs()).toEqual([]);
+    expect(read<Loan[]>(KEYS.loans, [])[0]).toMatchObject({
+      remaining: 10_000_000,
+      postedThrough: iso(2026, 10, 1, 12),
+    });
+
+    vi.resetModules();
+    await runLoans([loanOf()], [], new Date(2026, 11, 1, 10));
+    expect(txs().map((t) => [t.id, t.amount])).toEqual([
+      ['loan-2026-11-car', -50_000],
+      ['loan-2026-11-car-p', -250_000],
+    ]);
+  });
 });
 
 // ─── 5 · A card is paid from its own ledger ───
@@ -354,6 +415,37 @@ describe('auto card payment · a 결제 계좌 in the other ledger', () => {
       ['cardpay-2026-11-bcard', 'ibk', false],
       ['cardpay-2026-11-bcard-in', 'bcard', false],
     ]);
+  });
+
+  // Saved before the two ledgers: no scope, which the accounts store reads as personal.
+  const noScope = undefined as unknown as Scope;
+
+  it.each([
+    ['its 결제 계좌', noScope, 'personal' as Scope],
+    ['the card', 'personal' as Scope, noScope],
+    ['both', noScope, noScope],
+  ])('a personal card’s bill is paid with %s saved without a ledger', async (_, payer, own) => {
+    put(KEYS.accounts, [
+      account('kb', 2_000_000, { main: true, scope: payer }),
+      card({ scope: own }),
+    ]);
+    put(KEYS.transactions, []);
+    vi.setSystemTime(new Date(2026, 11, 14, 10));
+    (await import('@/lib/auto-card-payment')).ensureAutoCardPayment();
+    expect(txs().map((t) => [t.id, t.acc, t.amount, t.cat, t.scope])).toEqual([
+      ['cardpay-2026-11-bcard', 'kb', -200_000, 'transfer', 'personal'],
+      ['cardpay-2026-11-bcard-in', 'bcard', 200_000, 'transfer', 'personal'],
+    ]);
+    const cursor = read<Account[]>(KEYS.accounts, []).find((a) => a.id === 'bcard');
+    expect(cursor?.billingPostedThrough).toBe(new Date(2026, 11, 14, 10).toISOString());
+  });
+
+  it('a business card is not paid from one saved without a ledger (personal)', async () => {
+    put(KEYS.accounts, [account('kb', 2_000_000, { main: true, scope: noScope }), card()]);
+    put(KEYS.transactions, []);
+    vi.setSystemTime(new Date(2026, 11, 14, 10));
+    (await import('@/lib/auto-card-payment')).ensureAutoCardPayment();
+    expect(txs()).toEqual([]);
   });
 });
 
@@ -483,7 +575,7 @@ describe('C02 · several loans, one debit', () => {
 
 describe('정기결제 · a bill that moves, matched by its category', () => {
   const bill = () => item({ day: 25 });
-  const notice = () =>
+  const notice = (extra: Partial<Transaction> = {}) =>
     row({
       id: 'ntf-m',
       date: iso(2026, 11, 25, 8),
@@ -491,6 +583,7 @@ describe('정기결제 · a bill that moves, matched by its category', () => {
       cat: 'living',
       merchant: '한빛아파트관리사무소',
       source: 'notification',
+      ...extra,
     });
   const logged = (raw: string) =>
     put(KEYS.inboxLog, [
@@ -523,6 +616,11 @@ describe('정기결제 · a bill that moves, matched by its category', () => {
         .map((t) => t.id)
         .sort(),
     ).toEqual(['ntf-m', 'recur-2026-11-mgmt']);
+  });
+
+  it('a row marked as the bank’s own notice is, once its log entry is gone', async () => {
+    await runRecurring([bill()], [notice({ noticeSender: 'bank' })], new Date(2026, 11, 25, 10));
+    expect(txs().map((t) => [t.id, t.amount])).toEqual([['recur-2026-11-mgmt', -152_300]]);
   });
 });
 
