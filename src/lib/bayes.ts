@@ -57,33 +57,51 @@ export function tokenize(text: string): string[] {
   return out;
 }
 
-export function trainBayes(history: Transaction[], scope: Scope): BayesModel {
+/**
+ * Train on one ledger. Rows are grouped by their merchant text first, so each
+ * distinct name is tokenized once (a daily café is one name, not hundreds of
+ * rows) and its words are counted once per category with the row count as
+ * the weight — the same model as counting row by row, for a fraction of the
+ * work. Categories keep the order they first appear in, which is the order
+ * classification breaks ties in.
+ */
+export function trainBayes(history: readonly Transaction[], scope: Scope): BayesModel {
+  const names = new Map<string, { tokens: string[]; cats: Map<string, number> }>();
+  const order = new Set<string>();
+  for (const t of history) {
+    if ((t.scope ?? 'personal') !== scope) continue;
+    let name = names.get(t.merchant);
+    if (!name) {
+      name = { tokens: tokenize(t.merchant), cats: new Map() };
+      names.set(t.merchant, name);
+    }
+    if (name.tokens.length === 0) continue;
+    order.add(t.cat);
+    name.cats.set(t.cat, (name.cats.get(t.cat) ?? 0) + 1);
+  }
+
   const docCount = new Map<string, number>();
   const wordCount = new Map<string, Map<string, number>>();
   const totalWordsByCat = new Map<string, number>();
-  const vocab = new Set<string>();
-
-  for (const t of history) {
-    if ((t.scope ?? 'personal') !== scope) continue;
-    const tokens = tokenize(t.merchant);
-    if (tokens.length === 0) continue;
-    docCount.set(t.cat, (docCount.get(t.cat) ?? 0) + 1);
-    let cm = wordCount.get(t.cat);
-    if (!cm) {
-      cm = new Map();
-      wordCount.set(t.cat, cm);
-    }
-    for (const w of tokens) {
-      cm.set(w, (cm.get(w) ?? 0) + 1);
-      vocab.add(w);
-    }
-    totalWordsByCat.set(t.cat, (totalWordsByCat.get(t.cat) ?? 0) + tokens.length);
+  for (const cat of order) {
+    docCount.set(cat, 0);
+    wordCount.set(cat, new Map());
+    totalWordsByCat.set(cat, 0);
   }
-
+  const vocab = new Set<string>();
   let totalDocs = 0;
-  docCount.forEach((c) => {
-    totalDocs += c;
-  });
+  for (const { tokens, cats } of names.values()) {
+    if (tokens.length === 0) continue;
+    for (const w of tokens) vocab.add(w);
+    for (const [cat, n] of cats) {
+      docCount.set(cat, (docCount.get(cat) ?? 0) + n);
+      totalWordsByCat.set(cat, (totalWordsByCat.get(cat) ?? 0) + n * tokens.length);
+      totalDocs += n;
+      const cm = wordCount.get(cat);
+      if (!cm) continue;
+      for (const w of tokens) cm.set(w, (cm.get(w) ?? 0) + n);
+    }
+  }
 
   return { docCount, wordCount, totalWordsByCat, vocabSize: vocab.size, totalDocs };
 }
@@ -159,9 +177,9 @@ export function classifyBayes(
  * pass the same `history` reference until something is added/removed/edited,
  * so this avoids retraining on every keystroke during merchant entry.
  */
-const cache = new WeakMap<Transaction[], Map<Scope, BayesModel>>();
+const cache = new WeakMap<readonly Transaction[], Map<Scope, BayesModel>>();
 
-export function getBayesModel(history: Transaction[], scope: Scope): BayesModel {
+export function getBayesModel(history: readonly Transaction[], scope: Scope): BayesModel {
   if (history.length === 0) return EMPTY_MODEL;
   let perScope = cache.get(history);
   if (!perScope) {

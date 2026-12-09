@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ensureAutoLoanPayment } from '@/lib/auto-loan-payment';
 import { isExpense } from '@/lib/format';
 import { KEYS } from '@/lib/storage-keys';
 import type { Account, Loan, Transaction } from '@/lib/types';
+
+// The generator reads and writes rows through the transactions singleton, which
+// caches the ledger per module instance: each test gets a fresh one.
+let ensureAutoLoanPayment: () => void;
 
 function seedLoan(overrides: Partial<Loan> = {}): Loan {
   const l: Loan = {
@@ -52,8 +55,10 @@ function readLoans(): Loan[] {
 }
 
 describe('ensureAutoLoanPayment', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    vi.resetModules();
     vi.useFakeTimers();
+    ({ ensureAutoLoanPayment } = await import('@/lib/auto-loan-payment'));
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -204,5 +209,63 @@ describe('ensureAutoLoanPayment', () => {
     vi.setSystemTime(new Date(2027, 2, 20, 12, 0, 0)); // March 20
     ensureAutoLoanPayment();
     expect(readTxs()).toHaveLength(2);
+  });
+
+  const carLoan = (over: Partial<Loan> = {}) =>
+    seedLoan({
+      principal: 25_000_000,
+      remaining: 22_713_278,
+      rate: 3.9,
+      termMonths: 60,
+      monthlyPayment: 459_285,
+      paymentDay: 14,
+      postedThrough: new Date(2026, 10, 14).toISOString(),
+      ...over,
+    });
+
+  it('takes the principal off the loan exactly once — the rows carry no second decrement', async () => {
+    carLoan();
+    seedAccount({ balance: 3_113_881 });
+    vi.setSystemTime(new Date(2026, 10, 14, 12, 0, 0));
+    ensureAutoLoanPayment();
+
+    const principalRow = readTxs().find((t) => t.cat === 'loan_principal');
+    expect(principalRow?.id).toBe('loan-2026-10-loan-1-p');
+    expect(22_713_278 - readLoans()[0].remaining).toBe(-(principalRow?.amount ?? 0));
+
+    // Running again (or anything reading the ledger) changes nothing.
+    ensureAutoLoanPayment();
+    expect(readLoans()[0].remaining).toBe(22_327_811);
+    // The singleton holds the rows too, so screens see them without a reload.
+    const { allTransactions } = await import('@/lib/storage');
+    expect(allTransactions().map((t) => t.id)).toEqual(readTxs().map((t) => t.id));
+  });
+
+  it('nothing due: neither the accounts nor the ledger is read', () => {
+    carLoan({ postedThrough: new Date(2026, 10, 14, 10).toISOString() });
+    seedAccount();
+    window.localStorage.setItem(KEYS.transactions, '[]');
+    vi.setSystemTime(new Date(2026, 10, 20, 12, 0, 0));
+    const getItem = vi.spyOn(window.localStorage, 'getItem');
+    ensureAutoLoanPayment();
+    const read = getItem.mock.calls.map(([k]) => k);
+    expect(read).toContain(KEYS.loans);
+    expect(read).not.toContain(KEYS.accounts);
+    expect(read).not.toContain(KEYS.transactions);
+  });
+
+  it('writes the rows, then the balances in one write, then the loan and its cursor', () => {
+    carLoan();
+    seedAccount({ balance: 3_113_881 });
+    vi.setSystemTime(new Date(2026, 10, 14, 12, 0, 0));
+    const setItem = vi.spyOn(window.localStorage, 'setItem');
+    ensureAutoLoanPayment();
+    expect(setItem.mock.calls.map(([k]) => k)).toEqual([
+      KEYS.transactions,
+      KEYS.accounts,
+      KEYS.loans,
+      'asset/auto-loan-last/v1',
+    ]);
+    expect(readLoans()[0].postedThrough).toBe(new Date(2026, 10, 14, 12).toISOString());
   });
 });

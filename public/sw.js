@@ -33,6 +33,12 @@ const CORE = [
   '/search',
   '/merchant',
   '/settings',
+  // 돈의 골격: the monthly check and what it opens.
+  '/check',
+  '/holds',
+  '/subscriptions',
+  '/receivables',
+  '/settings/principles',
 ];
 
 self.addEventListener('install', () => {

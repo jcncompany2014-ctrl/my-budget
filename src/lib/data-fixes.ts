@@ -1,17 +1,17 @@
 'use client';
 
+import { DATA_FIXES } from '@/lib/persisted-keys';
 import { DEBT_ONLY_CAT } from '@/lib/reimburse';
-import { KEYS } from '@/lib/storage-keys';
-import { readStorageValue, writeStorageValue } from '@/lib/store-factory';
-import type { Transaction } from '@/lib/types';
-
-const DONE_KEY = 'asset/data-fixes/v1';
+import { allTransactions, patchTransactions } from '@/lib/storage';
 
 type Fix = { id: string; run: () => void };
 
 /**
  * One-off corrections to data that is already on the device. Each runs once
- * (its id is remembered) and does nothing where its rows do not exist.
+ * (its id is remembered — and restored with the data it changed, see
+ * lib/persisted-keys.ts) and does nothing where its rows do not exist. Rows
+ * are changed through the storage primitives, so every screen sees the change
+ * at once and no balance moves.
  */
 const FIXES: Fix[] = [
   {
@@ -20,12 +20,9 @@ const FIXES: Fix[] = [
     // debt the business owes, not this month's expense.
     id: '2026-11-14-opening-reimburse-as-debt',
     run() {
-      const txs = readStorageValue<Transaction[]>(KEYS.transactions, []);
-      const i = txs.findIndex((t) => t.id === 'reimb-open-20261114');
-      if (i < 0 || txs[i].cat === DEBT_ONLY_CAT || !txs[i].reimburse) return;
-      const next = [...txs];
-      next[i] = { ...txs[i], cat: DEBT_ONLY_CAT };
-      writeStorageValue(KEYS.transactions, next);
+      const row = allTransactions().find((t) => t.id === 'reimb-open-20261114');
+      if (!row || row.cat === DEBT_ONLY_CAT || !row.reimburse) return;
+      patchTransactions([row.id], { cat: DEBT_ONLY_CAT });
     },
   },
 ];
@@ -34,7 +31,8 @@ export function runDataFixes() {
   if (typeof window === 'undefined') return;
   let done: string[] = [];
   try {
-    done = JSON.parse(window.localStorage.getItem(DONE_KEY) ?? '[]') as string[];
+    const saved = JSON.parse(window.localStorage.getItem(DATA_FIXES) ?? '[]') as unknown;
+    done = Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [];
   } catch {
     done = [];
   }
@@ -49,7 +47,7 @@ export function runDataFixes() {
     }
   }
   try {
-    window.localStorage.setItem(DONE_KEY, JSON.stringify(done));
+    window.localStorage.setItem(DATA_FIXES, JSON.stringify(done));
   } catch {
     /* storage full — the fixes are idempotent and simply run again */
   }
