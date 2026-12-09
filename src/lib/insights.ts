@@ -3,9 +3,9 @@
 import { nextBill } from '@/lib/card-billing';
 import { isIncomeCategory } from '@/lib/categories';
 import { localDayKey } from '@/lib/dates';
-import { expandByCategory, isExpense } from '@/lib/format';
+import { expandByCategory, isExpense, isSpendingCategory } from '@/lib/format';
 import { dayAgg, type LedgerIndex, monthAgg, monthKeyOffset } from '@/lib/ledger-index';
-import { nextLoanDue } from '@/lib/loans';
+import { nextLoanDue, principalCategory } from '@/lib/loans';
 import { chargeKRW, isActiveAt, occurrenceIn, runsInMonth } from '@/lib/recurring';
 import type { Account, Loan, RecurringItem, Scope, Transaction } from '@/lib/types';
 
@@ -307,6 +307,11 @@ export type Scheduled = {
   amount: number;
   cat: string;
   kind: 'recurring' | 'loan' | 'card';
+  /**
+   * What it adds to 지출 once recorded, positive: 0 for card bills (their
+   * charges were counted when made) and transfers into my own accounts (저축).
+   */
+  spend: number;
 };
 
 /**
@@ -354,6 +359,7 @@ export function scheduledByDay(args: {
         amount: isIncomeCategory(r.cat) ? krw : -krw,
         cat: r.cat,
         kind: 'recurring',
+        spend: !r.toAcc && !isIncomeCategory(r.cat) && isSpendingCategory(r.cat) ? krw : 0,
       });
     }
   }
@@ -372,6 +378,8 @@ export function scheduledByDay(args: {
           amount: -amount,
           cat: 'loan_payment',
           kind: 'loan',
+          spend:
+            due.interest + (isSpendingCategory(principalCategory(l.scope)) ? due.principal : 0),
         });
       }
       at = new Date(due.date.getFullYear(), due.date.getMonth(), due.date.getDate() + 1);
@@ -394,6 +402,7 @@ export function scheduledByDay(args: {
       amount: -amount,
       cat: 'transfer',
       kind: 'card',
+      spend: 0,
     });
   }
 

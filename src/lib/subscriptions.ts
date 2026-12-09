@@ -289,12 +289,23 @@ export function chargedAfterCancel(
       if (at <= since || (t.scope ?? 'personal') !== r.scope) continue;
       if (!within(-t.amount, price, PRICE_TOLERANCE)) continue;
       const shop = sameShop(t.merchant, r.name);
-      if (shop || (t.cat === r.cat && (!r.acc || t.acc === r.acc))) {
+      if (
+        shop ||
+        (t.cat === r.cat && (!r.acc || t.acc === r.acc) && !otherShop(t.merchant, r, items))
+      ) {
         out.push({ item: r, row: t, at });
       }
     }
   }
   return out.sort((a, b) => b.at - a.at).map(({ item, row }) => ({ item, row }));
+}
+
+/** Named for a shop other than the item's: another brand (a pay app names no shop), or another item of mine. */
+function otherShop(merchant: string, r: RecurringItem, items: readonly RecurringItem[]): boolean {
+  const x = findBrand(merchant);
+  const y = findBrand(r.name);
+  if (x && y && x.id !== y.id && !PAY_APPS.has(x.id) && !PAY_APPS.has(y.id)) return true;
+  return items.some((o) => o.id !== r.id && o.scope === r.scope && sameShop(merchant, o.name));
 }
 
 /** Monthly charges nobody registered as 정기결제. */

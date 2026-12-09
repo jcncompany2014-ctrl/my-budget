@@ -57,7 +57,7 @@ export type InboxLogEntry = {
   status: 'added' | 'duplicate' | 'cancelled' | 'refund' | 'unparsed' | 'skipped';
   summary: string;
   /** Why nothing was recorded. */
-  reason?: SkipReason | 'no-account' | 'no-rate' | 'no-charge';
+  reason?: SkipReason | 'no-account' | 'no-rate' | 'no-charge' | 'ignored';
   /**
    * The card this notice named, while no account is known to be its own: the
    * row sits on the best guess until the user says where the card belongs.
@@ -82,6 +82,7 @@ const SKIP_LABEL: Record<NonNullable<InboxLogEntry['reason']>, string> = {
   'no-account': '기록할 계좌 없음',
   'no-rate': '환율을 모름',
   'no-charge': '취소할 거래 없음',
+  ignored: '무시한 카드',
 };
 
 /** Why a text was left unrecorded, in a few words. */
@@ -317,6 +318,8 @@ type Match = {
   learn?: Partial<Account>;
   /** The card is not known to be this account's — ask once where it belongs. */
   ask?: CardRef;
+  /** A card the user said to leave alone, and nothing names an account of mine: not recorded. */
+  ignored?: boolean;
 };
 
 /**
@@ -335,7 +338,9 @@ function matchAccount(
 ): Match {
   const m = n.sender === 'bank' ? matchBank(n, accounts, locked) : matchCard(n, accounts, locked);
   const asked = m.ask;
-  return asked && ignore.some((c) => sameCard(c, asked)) ? { ...m, ask: undefined } : m;
+  if (!asked || !ignore.some((c) => sameCard(c, asked))) return m;
+  // Only a guess put it on my account: 무시 means it is not mine to record.
+  return m.named ? { ...m, ask: undefined } : { account: undefined, named: false, ignored: true };
 }
 
 /**
@@ -925,7 +930,18 @@ export function planImport(
       continue;
     }
     const n = parsed.notice;
-    const { account, named, learn, ask } = matchAccount(n, accounts, ctx.ignore, locked);
+    const { account, named, learn, ask, ignored } = matchAccount(n, accounts, ctx.ignore, locked);
+    if (ignored) {
+      plan.log.push({
+        id: item.id,
+        at: item.at,
+        raw,
+        status: 'skipped',
+        reason: 'ignored',
+        summary: noticeSummary(n),
+      });
+      continue;
+    }
     if (!account) {
       plan.log.push({
         id: item.id,
@@ -1059,6 +1075,35 @@ export function planImport(
           removed: existingIds.has(target.id) ? [target] : undefined,
         });
         continue;
+      }
+      // 부분취소: part of one charge came back. On the card the notice names, the
+      // one larger charge at this shop shrinks by it — ledger, category and 대납 kept.
+      if (n.currency === 'KRW' && /부분\s?(?:승인\s?)?취소/.test(item.text)) {
+        const larger = pool.filter((t) => {
+          if (t.acc !== account.id || !spent(t) || t.splits?.length || t.fxCurrency) return false;
+          if (t.reimburse === 'done' || removed.has(t.id)) return false;
+          if (!(-t.amount > krw.amount) || !sameMerchant(t.merchant, n.merchant)) return false;
+          const d = Date.parse(t.date);
+          return at - d <= CANCEL_LOOKBACK_MS && d <= at + 10 * 60_000;
+        });
+        if (larger.length === 1) {
+          const [row] = larger;
+          const note = `부분취소 ${krw.amount.toLocaleString('ko-KR')}원`;
+          replace({
+            ...row,
+            amount: row.amount + krw.amount,
+            memo: [row.memo, note].filter(Boolean).join(' · '),
+          });
+          plan.log.push({
+            id: item.id,
+            at: item.at,
+            raw,
+            status: 'cancelled',
+            summary,
+            txId: row.id,
+          });
+          continue;
+        }
       }
       // Nothing to take back: left for the user, never booked as income — or
       // for its approval, when that comes in after it.

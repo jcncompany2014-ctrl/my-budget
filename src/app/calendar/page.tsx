@@ -137,7 +137,7 @@ export default function CalendarPage() {
     let out = 0;
     for (const [k, list] of scheduled) {
       if (!k.startsWith(ym)) continue;
-      for (const s of list) if (s.amount < 0) out -= s.amount;
+      for (const s of list) out += s.spend;
     }
     return out;
   }, [scheduled, ym]);

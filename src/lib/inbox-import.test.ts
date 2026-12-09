@@ -930,15 +930,15 @@ describe('planImport — cards the user said not to ask about', () => {
     { ...accounts[1], id: 'ss', name: '삼성카드', bank: '삼성카드', last4: '2222' },
   ];
 
-  it('an ignored card is recorded on the best guess without asking', () => {
+  it('an ignored card that only a guess put on my account is not recorded at all', () => {
     const asked = planImport([item(HYUNDAI)], ctx({ accounts: two, history: [] }));
     expect(asked.log[0].card).toEqual({ issuer: '현대카드', last4: '5678' });
     const quiet = planImport(
       [item(HYUNDAI)],
       ctx({ accounts: two, history: [], ignore: [{ issuer: '현대카드', last4: '5678' }] }),
     );
-    expect(quiet.add[0].acc).toBe(asked.add[0].acc);
-    expect(quiet.log[0].card).toBeUndefined();
+    expect(quiet.add).toEqual([]);
+    expect(quiet.log[0]).toMatchObject({ status: 'skipped', reason: 'ignored' });
   });
 
   it('ignoring one card does not silence another', () => {

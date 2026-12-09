@@ -61,10 +61,13 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
 
   const ignore = () => {
     const undo = ignoreCard(card);
-    toast.show(isBank ? '이 계좌는 묻지 않을게요' : '이 카드는 묻지 않을게요', {
-      variant: 'info',
-      action: { label: '되돌리기', onClick: undo },
-    });
+    toast.show(
+      isBank ? '이 계좌 알림은 이제 기록하지 않아요' : '이 카드 알림은 이제 기록하지 않아요',
+      {
+        variant: 'info',
+        action: { label: '되돌리기', onClick: undo },
+      },
+    );
   };
 
   // A new one goes in the ledger the chip names — never silently the one on screen.

@@ -103,7 +103,7 @@ export default function Sheet({ open, onClose, children, title, full, keep }: Pr
     >
       <div
         ref={sheetRef}
-        className={`w-full max-w-[440px] rounded-t-3xl ${full ? 'h-[88dvh]' : 'max-h-[88dvh]'} overflow-y-auto overflow-x-hidden`}
+        className={`relative w-full max-w-[440px] rounded-t-3xl ${full ? 'h-[88dvh]' : 'max-h-[88dvh]'} overflow-y-auto overflow-x-hidden`}
         style={{
           background: 'var(--color-card)',
           padding: 24,
@@ -129,6 +129,16 @@ export default function Sheet({ open, onClose, children, title, full, keep }: Pr
           className="mx-auto mb-4 h-1 w-10 rounded-full"
           style={{ background: 'var(--color-gray-200)' }}
         />
+        {keep && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="tap absolute right-4 top-3 rounded-full px-3 py-1.5"
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+          >
+            닫기
+          </button>
+        )}
         {title && (
           <h2
             className="mb-4"

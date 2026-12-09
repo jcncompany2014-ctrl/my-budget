@@ -9,7 +9,7 @@
  *
  * Plain JS on purpose: it is served as-is from /public, outside the bundler.
  */
-const VERSION = 'v1';
+const VERSION = 'v2';
 const PAGES = `pages-${VERSION}`;
 const STATIC = `static-${VERSION}`;
 const MAX_STATIC = 400;
