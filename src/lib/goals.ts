@@ -169,6 +169,25 @@ export function goalDueText(p: GoalProgress): { text: string; tone: 'muted' | 'd
   };
 }
 
+/**
+ * The line under an N-months goal in its editor: the card bills taken off its
+ * accounts, and the month of spending it is measured against — '추정' when
+ * that is the plan, not recorded months (useGoalProgress's spendEstimated).
+ */
+export function monthsGoalNote(
+  p: Pick<GoalProgress, 'cardOwed'>,
+  monthlySpend: number | null,
+  estimated: boolean,
+): string {
+  const spend =
+    monthlySpend === null || !(monthlySpend > 0)
+      ? '월 지출 기록이 부족해 금액은 —'
+      : estimated
+        ? `월 지출 ${fmtShort(monthlySpend)}원 추정`
+        : `월 평균 지출 ${fmtShort(monthlySpend)}원 기준`;
+  return p.cardOwed > 0 ? `카드값 ${fmtShort(p.cardOwed)} 빼고 · ${spend}` : spend;
+}
+
 /** Accounts a goal can follow: money that is mine and kept — bank, cash, investment. */
 export const isGoalAccount = (a: Account) =>
   a.type === 'bank' || a.type === 'cash' || a.type === 'investment';

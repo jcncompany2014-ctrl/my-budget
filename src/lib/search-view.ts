@@ -1,3 +1,6 @@
+import { CATEGORIES } from '@/lib/categories';
+import type { Transaction } from '@/lib/types';
+
 /**
  * What the search screen is showing. The screen remounts every time a result
  * is opened and closed, and other screens open it already filtered ("this
@@ -62,6 +65,32 @@ export function holdSearchView() {
 export function presetSearch(preset: Partial<SearchView>) {
   current = { ...BLANK, ...preset };
   heldAt = Date.now();
+}
+
+/**
+ * The words a query looks for, lower-cased: '|' between them finds a row with
+ * any of them ('업비트|빗썸'). A space stays part of a word ('스포츠 토토').
+ */
+export function searchTerms(query: string): string[] {
+  return query
+    .split('|')
+    .map((q) => q.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/** The first of `terms` that `text` holds, to highlight in it; '' when none. */
+export function termIn(text: string, terms: readonly string[]): string {
+  const lower = text.toLowerCase();
+  return terms.find((q) => lower.includes(q)) ?? '';
+}
+
+/** Whether a row's shop, memo or category name holds any of `terms` (searchTerms). */
+export function matchesSearch(
+  t: Pick<Transaction, 'merchant' | 'memo' | 'cat'>,
+  terms: readonly string[],
+): boolean {
+  const holds = (text: string | undefined) => !!text && termIn(text, terms) !== '';
+  return holds(t.merchant) || holds(t.memo) || holds(CATEGORIES[t.cat]?.name);
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');

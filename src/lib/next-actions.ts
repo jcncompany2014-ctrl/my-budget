@@ -4,7 +4,7 @@ import { checkableAccounts } from '@/lib/balance-check';
 import { hasBilling } from '@/lib/card-billing';
 import { daysUntilKey } from '@/lib/dates';
 import { fmtShort } from '@/lib/format';
-import { holdsReady } from '@/lib/holds';
+import { holdLeftMs, holdsReady, linkCharges, markPaidEarly } from '@/lib/holds';
 import { monthKeyOffset } from '@/lib/ledger-index';
 import {
   checkFor,
@@ -19,7 +19,7 @@ import type { Principles } from '@/lib/principles';
 import { KEYS } from '@/lib/storage-keys';
 import { createValueStore, readStorageValue } from '@/lib/store-factory';
 import type { ChargedAfterCancel } from '@/lib/subscriptions';
-import type { Account, Hold, Loan, RecurringItem } from '@/lib/types';
+import type { Account, Hold, Loan, RecurringItem, Transaction } from '@/lib/types';
 
 /**
  * 할 일 — the one next thing to do, for the home screen. Only what makes a
@@ -62,6 +62,38 @@ const isStale = (checkedAt: string | undefined, now: Date) => {
   const at = Date.parse(checkedAt);
   return Number.isNaN(at) || now.getTime() - at >= STALE_BALANCE_DAYS * 86_400_000;
 };
+
+/** The longest a browser timer can wait: a longer delay fires at once. */
+export const MAX_TIMER_MS = 2_147_483_647;
+
+/** Still to be decided, and no card charge took it: it can become a 할 일. */
+const waiting = (h: Hold) => !h.decision && !h.paidEarly && !h.txId;
+
+/**
+ * The holds as 보류함 reads them: a card charge that already paid for one
+ * (before its 24 hours were up, or after) is linked to it, so a hold the card
+ * paid is no 할 일. `holds` itself when none is waiting — no pass over the rows.
+ */
+export function holdsForActions(holds: Hold[], tx: readonly Transaction[]): Hold[] {
+  if (!holds.some(waiting)) return holds;
+  return linkCharges(markPaidEarly(holds, tx), tx);
+}
+
+/**
+ * How long until home looks at the holds again: the next waiting hold's 24
+ * hours running out, plus a second — never past what a timer can wait, so a
+ * hold dated in the future (a clock off, a sync) does not fire at once and
+ * loop. Null when no hold is waiting.
+ */
+export function holdWakeMs(holds: readonly Hold[], now: number): number | null {
+  let next = Number.POSITIVE_INFINITY;
+  for (const h of holds) {
+    if (!waiting(h)) continue;
+    const left = holdLeftMs(h, now);
+    if (left > 0 && left < next) next = left;
+  }
+  return Number.isFinite(next) ? Math.min(next + 1_000, MAX_TIMER_MS) : null;
+}
 
 /** Every candidate, most urgent first. */
 export function nextActions(input: NextActionInput): NextAction[] {

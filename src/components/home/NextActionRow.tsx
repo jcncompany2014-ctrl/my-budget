@@ -7,11 +7,13 @@ import { useToast } from '@/components/Toast';
 import Sheet from '@/components/ui/Sheet';
 import { useAllAccounts } from '@/lib/accounts';
 import { todayKey } from '@/lib/dates';
-import { holdLeftMs, useHolds } from '@/lib/holds';
+import { useHolds } from '@/lib/holds';
 import { useLoans } from '@/lib/loans';
 import { useMoneyChecks } from '@/lib/money-check';
 import {
   hideAction,
+  holdsForActions,
+  holdWakeMs,
   nextActions,
   readHiddenActions,
   unhideAction,
@@ -39,19 +41,16 @@ export default function NextActionRow() {
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const day = todayKey();
+  // As 보류함 reads them: a hold the card already paid for is not a 할 일.
+  const linked = useMemo(() => holdsForActions(holds, tx), [holds, tx]);
   // A hold whose 24 hours run out while home stays open shows then, not at the next store change.
   const [tick, setTick] = useState(0);
   useEffect(() => {
-    const at = Date.now();
-    let next = Number.POSITIVE_INFINITY;
-    for (const h of holds) {
-      const left = h.decision ? 0 : holdLeftMs(h, at);
-      if (left > 0 && left < next) next = left;
-    }
-    if (!Number.isFinite(next)) return;
-    const id = window.setTimeout(() => setTick((n) => n + 1), next + 1_000);
+    const wait = holdWakeMs(linked, Date.now());
+    if (wait === null) return;
+    const id = window.setTimeout(() => setTick((n) => n + 1), wait);
     return () => window.clearTimeout(id);
-  }, [holds, tick]);
+  }, [linked, tick]);
 
   const afterCancel = useMemo(() => chargedAfterCancel(recurring, tx), [recurring, tx]);
   const { actions, now } = useMemo(() => {
@@ -59,7 +58,7 @@ export default function NextActionRow() {
     return {
       now,
       actions: nextActions({
-        holds,
+        holds: linked,
         checks,
         principles,
         accounts,
@@ -69,7 +68,7 @@ export default function NextActionRow() {
         now,
       }),
     };
-  }, [holds, checks, principles, accounts, recurring, loans, afterCancel, day, tick]);
+  }, [linked, checks, principles, accounts, recurring, loans, afterCancel, day, tick]);
   const visible = useMemo(() => visibleActions(actions, hidden, now), [actions, hidden, now]);
 
   if (visible.length === 0) return null;

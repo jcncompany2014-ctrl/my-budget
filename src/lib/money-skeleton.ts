@@ -119,8 +119,11 @@ const toDay = (s: string | undefined): Date | null => {
 export type LedgerScan = {
   /** 사업 대납 the business has not paid back (reimburse.isDue rows). */
   reimburseDue: number;
-  /** This month's personal payments at betting or crypto merchants (lib/pledge.ts). */
-  vow: { count: number; amount: number; keyword: string | null };
+  /**
+   * This month's personal payments at betting or crypto merchants (lib/pledge.ts),
+   * with every shop keyword matched, the most frequent first.
+   */
+  vow: { count: number; amount: number; keywords: string[] };
   /** Today's personal spending per category, splits expanded. */
   todayByCat: Map<string, number>;
   /** This month's personal rows, in ledger order (rowsOfMonth(tx, 'personal', ym)). */
@@ -170,17 +173,14 @@ export function scanLedger(tx: readonly Transaction[], today: Date): LedgerScan 
       keywords.set(kw, (keywords.get(kw) ?? 0) + 1);
     }
   }
-  let keyword: string | null = null;
-  let best = 0;
-  for (const [kw, n] of keywords) {
-    if (n > best) {
-      best = n;
-      keyword = kw;
-    }
-  }
   const scan: LedgerScan = {
     reimburseDue,
-    vow: { count, amount, keyword },
+    // Most frequent first; equals in the order they were first seen.
+    vow: {
+      count,
+      amount,
+      keywords: [...keywords.entries()].sort((a, b) => b[1] - a[1]).map(([kw]) => kw),
+    },
     todayByCat,
     monthRows,
     firstIn,
@@ -499,10 +499,10 @@ function receivableRow(ctx: Ctx): SkeletonRow | null {
   };
 }
 
-/** 베팅 · 코인 this month — shown only when there was any. */
+/** 베팅 · 코인 this month — shown only when there was any; it opens the search on all of them. */
 function vowRow(ctx: Ctx): SkeletonRow | null {
-  const { count, amount, keyword } = ctx.scan.vow;
-  if (count < 1 || !keyword) return null;
+  const { count, amount, keywords } = ctx.scan.vow;
+  if (count < 1 || keywords.length === 0) return null;
   return {
     id: 'vow',
     label: '다짐',
@@ -510,7 +510,8 @@ function vowRow(ctx: Ctx): SkeletonRow | null {
     sub: '이번 달 베팅 · 코인',
     tone: 'muted',
     href: '/search',
-    search: { query: keyword, ...monthRange(0, ctx.input.today) },
+    // '|': the search finds a row with any of the keywords.
+    search: { query: keywords.join('|'), ...monthRange(0, ctx.input.today) },
   };
 }
 

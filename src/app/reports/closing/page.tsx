@@ -182,7 +182,11 @@ function ClosingPage() {
 
       {data.txCount === 0 ? (
         <div className="px-5 pt-2">
-          <EmptyState icon={NotebookPen} iconColor="#94A3B8" title={`${label}엔 기록이 없어요`} />
+          <EmptyState
+            icon={NotebookPen}
+            iconColor="#94A3B8"
+            title={asOf ? `${label} ${asOf}일까지 기록이 없어요` : `${label}엔 기록이 없어요`}
+          />
         </div>
       ) : (
         <>
@@ -239,7 +243,9 @@ function ClosingPage() {
                       {mode === 'business' ? '매출' : '들어온 돈'}
                     </p>
                     <p className="tnum" style={{ fontSize: 15, fontWeight: 800 }}>
-                      +{fmt(data.income)}원
+                      {/* 매출 less sales given back can fall below zero. */}
+                      {data.income < 0 ? '−' : '+'}
+                      {fmt(data.income)}원
                     </p>
                   </div>
                   <div className="text-right">
