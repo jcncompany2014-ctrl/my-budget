@@ -1,7 +1,9 @@
 import { CATEGORIES, isRevenueCategory } from '@/lib/categories';
 import { localDayKey } from '@/lib/dates';
 import { expandByCategory, isSpendingCategory } from '@/lib/format';
+import type { TaxpayerType } from '@/lib/taxpayer';
 import type { Transaction } from '@/lib/types';
+import { RAW_MATERIAL_CATS, taxPaidKind, VAT_INPUT_CATS, vatOf } from '@/lib/vat';
 
 /**
  * Profit and loss of the business ledger, from recorded rows only.
@@ -79,6 +81,14 @@ export type PnlMonth = {
   nonop: number;
   /** 대표 인출·보수 — not counting 대납 정산, which pays back a debt. */
   ownerDraw: number;
+  /** 원재료 (면세) inside `cogs`. */
+  raw: number;
+  /** Costs with 1/11 VAT in them (포장재 · 택배 · 임대료 …): a 일반과세자 counts them without it. */
+  taxedCost: number;
+  /** 종합소득세 · 지방소득세 paid, inside `variable` — never 필요경비. */
+  incomeTaxPaid: number;
+  /** 부가세 paid, inside `variable`. */
+  vatPaid: number;
 };
 
 const emptyMonth = (): PnlMonth => ({
@@ -94,6 +104,10 @@ const emptyMonth = (): PnlMonth => ({
   capital: 0,
   nonop: 0,
   ownerDraw: 0,
+  raw: 0,
+  taxedCost: 0,
+  incomeTaxPaid: 0,
+  vatPaid: 0,
 });
 
 const add = (map: Map<string, number>, key: string, v: number) =>
@@ -159,9 +173,16 @@ export function pnlByMonth(tx: readonly Transaction[]): Map<string, PnlMonth> {
         continue;
       }
       const cost = -part.amount;
+      if (VAT_INPUT_CATS.has(cat) && !RAW_MATERIAL_CATS.has(cat)) m.taxedCost += cost;
       if (COGS_CATS.has(cat)) {
         m.cogs += cost;
+        if (RAW_MATERIAL_CATS.has(cat)) m.raw += cost;
         continue;
+      }
+      if (cat === 'biz_tax') {
+        const paid = taxPaidKind(t);
+        if (paid === 'income') m.incomeTaxPaid += cost;
+        else if (paid === 'vat') m.vatPaid += cost;
       }
       add(m.byCat, cat, cost);
       if (FIXED_CATS.has(cat) || t.recurring) {
@@ -203,6 +224,10 @@ export function computePnl(months: ReadonlyMap<string, PnlMonth>, keys: readonly
     sum.capital += m.capital;
     sum.nonop += m.nonop;
     sum.ownerDraw += m.ownerDraw;
+    sum.raw += m.raw;
+    sum.taxedCost += m.taxedCost;
+    sum.incomeTaxPaid += m.incomeTaxPaid;
+    sum.vatPaid += m.vatPaid;
     m.byCat.forEach((v, c) => add(sum.byCat, c, v));
     m.fixedByCat.forEach((v, c) => add(sum.fixedByCat, c, v));
   }
@@ -239,6 +264,21 @@ export function quarterKeys(d: Date): string[] {
 }
 export function yearKeys(year: number): string[] {
   return monthKeys(new Date(year, 11, 1), 12);
+}
+
+/**
+ * The money outside 영업이익, each row named for the way it went — a 보증금
+ * that came back reads 회수, not as one paid out (the amount is shown unsigned).
+ */
+export function outsideRows(
+  p: Pick<PnlMonth, 'capex' | 'deposit' | 'capital' | 'nonop'>,
+): { label: string; value: number }[] {
+  return [
+    { label: p.capex >= 0 ? '설비 투자' : '설비 환불·매각', value: p.capex },
+    { label: p.deposit >= 0 ? '보증금 지급' : '보증금 회수', value: p.deposit },
+    { label: p.capital >= 0 ? '투자·출자금' : '출자금 반환', value: p.capital },
+    { label: p.nonop >= 0 ? '환급·이자' : '환급·이자 취소', value: p.nonop },
+  ].filter((r) => r.value !== 0);
 }
 
 /** 대표 인출 as a share of 영업이익 — null when there is no profit to compare with. */
@@ -298,9 +338,9 @@ export function depreciationIn(
 }
 
 export type IncomeTaxEstimate = {
-  /** 총수입금액 — sales only. */
+  /** 총수입금액 — sales only (일반과세자: without their VAT). */
   revenue: number;
-  /** 필요경비 — operating costs; 설비 and 보증금 are not in it. */
+  /** 필요경비 — operating costs; 설비, 보증금 and 소득세 are not in it. */
   costs: number;
   /** 감가상각비 (추정) on 설비. */
   depreciation: number;
@@ -345,20 +385,34 @@ export function umbrellaPaidIn(
   return seen ? sum : null;
 }
 
-/** The year's 종합소득세 on the business income alone (추정). */
+/**
+ * The year's 종합소득세 on the business income alone (추정).
+ *
+ * 종합소득세 · 지방소득세 paid from the business are never 필요경비. A
+ * 일반과세자's 부가세 passes through: sales, taxed costs and 설비 count without
+ * their 1/11, the 부가세 paid is not a cost, and 면세 원재료 · 인건비 · 4대보험 ·
+ * 이자 · 보험료 count in full. A 간이과세자 counts what was paid.
+ */
 export function incomeTaxFor(
   year: number,
   months: ReadonlyMap<string, PnlMonth>,
+  taxpayer: TaxpayerType = 'general',
 ): IncomeTaxEstimate {
   const p = computePnl(months, yearKeys(year));
-  const costs = p.cogs + p.fixed + p.variable;
-  const depreciation = depreciationIn(year, months);
-  const income = p.revenue - costs - depreciation;
+  let revenue = p.revenue;
+  let costs = p.cogs + p.fixed + p.variable - p.incomeTaxPaid;
+  let depreciation = depreciationIn(year, months);
+  if (taxpayer !== 'simplified') {
+    revenue -= vatOf(revenue);
+    costs -= p.vatPaid + vatOf(p.taxedCost);
+    depreciation -= vatOf(depreciation);
+  }
+  const income = revenue - costs - depreciation;
   const taxable = Math.max(0, income - BASIC_DEDUCTION);
   const tax = incomeTaxOn(taxable);
   const local = Math.round(tax * 0.1);
   return {
-    revenue: p.revenue,
+    revenue,
     costs,
     depreciation,
     income,

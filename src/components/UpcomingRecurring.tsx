@@ -9,13 +9,28 @@ import { useAllAccounts } from '@/lib/accounts';
 import { nextBill, type Outflow, shortfalls } from '@/lib/card-billing';
 import { todayKey } from '@/lib/dates';
 import { fmt } from '@/lib/format';
-import { nextLoanDue, useLoans } from '@/lib/loans';
-import { fxRateToKRW } from '@/lib/quotes';
+import { nextLoanDue, termsMissing, useLoans } from '@/lib/loans';
+import { isOwnerLoanDebt } from '@/lib/owner-ledger';
+import { fxIdOf, fxRateToKRW, type QuoteId, useQuotes } from '@/lib/quotes';
 import { chargeKRW, daysUntilItem, useRecurring } from '@/lib/recurring';
 import { useAllTransactions } from '@/lib/storage';
 
 /** Only what leaves within this many days. */
 const HORIZON_DAYS = 31;
+
+const USD = fxIdOf('USD') as QuoteId;
+const USD_ONLY: QuoteId[] = [USD];
+const NONE: QuoteId[] = [];
+
+/**
+ * The won rate for USD-priced 정기결제 — the quote /subscriptions and /budget
+ * read — subscribed, so a rate that arrives later redraws what uses it.
+ * Nothing is fetched unless `watch`.
+ */
+export function useUsdKrw(watch: boolean): number | null {
+  const { quotes } = useQuotes(watch ? USD_ONLY : NONE);
+  return quotes[USD]?.price ?? (watch ? fxRateToKRW('USD') : null);
+}
 
 type Item = {
   id: string;
@@ -41,10 +56,10 @@ export default function UpcomingRecurring() {
   const { accounts } = useAllAccounts();
   const { tx } = useAllTransactions();
   const day = todayKey();
+  const usdKrw = useUsdKrw(items.some((r) => !!r.usd));
 
   const { upcoming, warnings, total } = useMemo(() => {
     const now = new Date();
-    const usdKrw = fxRateToKRW('USD');
     const mainId = accounts.find((a) => a.scope === mode && a.main)?.id;
     const list: Item[] = [];
     for (const r of items) {
@@ -63,9 +78,10 @@ export default function UpcomingRecurring() {
       });
     }
     for (const l of loans) {
-      if (l.scope !== mode || !l.autoPayment) continue;
+      // The owner's own loan is paid back by hand; terms not entered give no amount.
+      if (l.scope !== mode || !l.autoPayment || isOwnerLoanDebt(l) || termsMissing(l)) continue;
       const due = nextLoanDue(l, now);
-      if (!due || due.daysUntil > HORIZON_DAYS) continue;
+      if (!due || due.daysUntil > HORIZON_DAYS || due.interest + due.principal <= 0) continue;
       list.push({
         id: l.id,
         name: l.name,
@@ -106,7 +122,7 @@ export default function UpcomingRecurring() {
       // What leaves within the horizon — the figure the strip's title carries.
       total: list.reduce((s, i) => s + i.amount, 0),
     };
-  }, [items, loans, accounts, tx, mode, day]);
+  }, [items, loans, accounts, tx, mode, day, usdKrw]);
 
   if (!ready || upcoming.length === 0) return null;
 

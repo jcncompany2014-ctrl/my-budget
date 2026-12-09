@@ -121,9 +121,11 @@ describe('부가세 estimate', () => {
       period,
     );
     expect(est.sales).toBe(1_980_000);
-    expect(est.purchases).toBe(1_100_000 - 110_000 + 33_000 + 22_000);
+    // 원재료 are 면세: 의제매입 on them, not 1/11 (the supplier refund lowers them).
+    expect(est.purchases).toBe(33_000 + 22_000);
+    expect(est.raw).toBe(1_100_000 - 110_000);
     expect(est.output).toBe(180_000);
-    expect(est.input).toBe(Math.round(1_045_000 / 11));
+    expect(est.input).toBe(Math.round(55_000 / 11));
   });
 
   it('counts 대납 rows on a personal card, and nothing outside the period or ledger', () => {
@@ -135,7 +137,8 @@ describe('부가세 estimate', () => {
       ],
       period,
     );
-    expect(est.purchases).toBe(110_000);
+    // 원재료: counted as 면세 원재료 for a 일반과세자.
+    expect(est.raw).toBe(110_000);
   });
 
   it('subtracts 예정고지 already paid', () => {

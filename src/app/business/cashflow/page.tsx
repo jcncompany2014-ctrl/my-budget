@@ -91,7 +91,7 @@ export default function CashflowPage() {
         </div>
       </Section>
 
-      <Section title="다음 고정비" right={<SubTotal value={outTotal} />}>
+      <Section title="나갈 돈 · 60일" right={<SubTotal value={outTotal} />}>
         <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
           {outs.length === 0 ? (
             <p
@@ -133,6 +133,18 @@ export default function CashflowPage() {
                   }}
                 >
                   {e.name}
+                  {e.kind === 'vat' && (
+                    <span
+                      style={{
+                        color: 'var(--color-text-3)',
+                        fontSize: 'var(--text-xxs)',
+                        fontWeight: 700,
+                        marginLeft: 6,
+                      }}
+                    >
+                      추정
+                    </span>
+                  )}
                 </span>
                 <Money
                   value={-e.amount}
@@ -161,7 +173,7 @@ export default function CashflowPage() {
                   fontWeight: 600,
                 }}
               >
-                {l.name} · 납부일 미입력 (빠짐)
+                {l.name} · 조건 미입력 (빠짐)
               </span>
               <ChevronRight size={16} color="var(--color-text-4)" />
             </Link>
@@ -313,7 +325,14 @@ function Flows({ m, compact }: { m: CashMonth; compact?: boolean }) {
     {
       label: '재무',
       value: m.capital + m.loans + m.owner,
-      sub: `출자 ${signed(m.capital)} · 대표 ${signed(m.owner)}`,
+      // The parts add up to the figure: 대출 원금 shows when it moved.
+      sub: [
+        `출자 ${signed(m.capital)}`,
+        m.loans !== 0 ? `대출 ${signed(m.loans)}` : null,
+        `대표 ${signed(m.owner)}`,
+      ]
+        .filter(Boolean)
+        .join(' · '),
     },
     { label: '이체', value: m.transfers, sub: '순액' },
   ];

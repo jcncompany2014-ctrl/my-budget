@@ -11,6 +11,7 @@ import {
   umbrellaPaidIn,
 } from '@/lib/biz-pnl';
 import type { Transaction } from '@/lib/types';
+import { vatOf } from '@/lib/vat';
 
 let n = 0;
 const tx = (cat: string, amount: number, extra: Partial<Transaction> = {}): Transaction => ({
@@ -174,8 +175,9 @@ describe('종합소득세 estimate', () => {
       tx('biz_deposit', -10_000_000, { date: new Date(2026, 0, 5, 12).toISOString() }),
       tx('biz_capital', 30_000_000, { date: new Date(2026, 0, 5, 12).toISOString() }),
     ]);
-    const t = incomeTaxFor(2026, months);
-    expect(t).toMatchObject({
+    // 간이과세자 count what was paid.
+    const simple = incomeTaxFor(2026, months, 'simplified');
+    expect(simple).toMatchObject({
       revenue: 40_000_000,
       costs: 10_000_000,
       depreciation: 1_200_000,
@@ -183,9 +185,23 @@ describe('종합소득세 estimate', () => {
       loss: 0,
       taxable: 27_300_000,
     });
-    expect(t.tax).toBe(incomeTaxOn(27_300_000));
-    expect(t.tax).toBe(Math.round(27_300_000 * 0.15 - 1_260_000));
-    expect(t.local).toBe(Math.round(t.tax * 0.1));
+    expect(simple.tax).toBe(incomeTaxOn(27_300_000));
+    expect(simple.tax).toBe(Math.round(27_300_000 * 0.15 - 1_260_000));
+    expect(simple.local).toBe(Math.round(simple.tax * 0.1));
+    // 일반과세자 (the default): 매출 and 설비 without their 1/11, 면세 원재료 in full.
+    const t = incomeTaxFor(2026, months);
+    const revenue = 40_000_000 - vatOf(40_000_000);
+    const depreciation = 1_200_000 - vatOf(1_200_000);
+    const income = revenue - 10_000_000 - depreciation;
+    expect(t).toMatchObject({
+      revenue,
+      costs: 10_000_000,
+      depreciation,
+      income,
+      loss: 0,
+      taxable: income - 1_500_000,
+    });
+    expect(t.tax).toBe(incomeTaxOn(income - 1_500_000));
   });
 
   it('노란우산: what landed in its account this year, else payments that name it', () => {
@@ -211,12 +227,12 @@ describe('종합소득세 estimate', () => {
   });
 
   it('a year that lost money is a 결손금 with nothing to pay', () => {
-    const t = incomeTaxFor(
-      2026,
-      pnlByMonth([tx('biz_sales_sub', 1_000_000), tx('biz_rent', -12_000_000)]),
-    );
-    expect(t.income).toBe(-11_000_000);
-    expect(t.loss).toBe(11_000_000);
+    const months = pnlByMonth([tx('biz_sales_sub', 1_000_000), tx('biz_rent', -12_000_000)]);
+    expect(incomeTaxFor(2026, months, 'simplified').income).toBe(-11_000_000);
+    // 일반과세자: both without their 1/11.
+    const t = incomeTaxFor(2026, months);
+    expect(t.income).toBe(-10_000_000);
+    expect(t.loss).toBe(10_000_000);
     expect(t.taxable).toBe(0);
     expect(t.total).toBe(0);
   });

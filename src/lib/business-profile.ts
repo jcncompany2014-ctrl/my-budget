@@ -61,6 +61,20 @@ export function readBusinessProfile(): BusinessProfile {
   return { ...DEFAULT, ...readStorageValue<Partial<BusinessProfile>>(KEY, {}) };
 }
 
+/** Sales that come in through card / PG billing and pay the card fee (정기구독 too). */
+export const CARD_FEE_CATS: ReadonlySet<string> = new Set(['biz_sales_card', 'biz_sales_sub']);
+
+/** The card fee taken from a sale of `gross` won (0 for sales that pay none). */
+export function cardFeeOf(
+  profile: Pick<BusinessProfile, 'cardFeeRate'>,
+  cat: string,
+  gross: number,
+): number {
+  const rate = Number(profile.cardFeeRate);
+  if (!CARD_FEE_CATS.has(cat) || !Number.isFinite(rate) || rate <= 0) return 0;
+  return Math.round((Math.abs(gross) * rate) / 100);
+}
+
 /** 예정고지 납부액 recorded for a 과세기간 (0 when none). */
 export function vatPrepaidFor(profile: Pick<BusinessProfile, 'vatPrepaid'>, key: string): number {
   const v = profile.vatPrepaid?.[key];

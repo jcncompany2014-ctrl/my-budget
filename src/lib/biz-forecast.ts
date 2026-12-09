@@ -1,25 +1,35 @@
 import { isSpendable } from '@/lib/account-kinds';
-import { hasBilling, nextBill, payDateOf } from '@/lib/card-billing';
+import type { BusinessProfile } from '@/lib/business-profile';
+import { billAmount, hasBilling, nextBill, payDateOf } from '@/lib/card-billing';
 import { CATEGORIES } from '@/lib/categories';
 import { localDayKey } from '@/lib/dates';
 import { expandByCategory, fmtShort } from '@/lib/format';
 import { isHistoryOnly } from '@/lib/integrity';
-import { isPaymentMonth, loanPayment } from '@/lib/loans';
+import { isPaymentMonth, loanPayment, termsMissing } from '@/lib/loans';
 import { isOwnerLoanDebt, isOwnerLoanReceivable } from '@/lib/owner-ledger';
 import { chargeKRW, isActiveAt, occurrenceIn, runsInMonth } from '@/lib/recurring';
 import { isDue } from '@/lib/reimburse';
 import type { TaxpayerType } from '@/lib/taxpayer';
-import type { Account, Loan, RecurringItem, Transaction } from '@/lib/types';
-import { estimateVat, shiftVatPeriod, upcomingVatPeriod, vatByMonth } from '@/lib/vat';
+import type { Account, Employee, Loan, RecurringItem, Transaction } from '@/lib/types';
+import {
+  estimateVat,
+  shiftVatPeriod,
+  upcomingVatPeriod,
+  vatByMonth,
+  vatNoticeFor,
+  vatPaidInMonthOf,
+  vatPeriodOf,
+} from '@/lib/vat';
 
 /**
  * Business cash, day by day, for the next weeks — from what is already
- * scheduled: 정기결제 (고정비), loan payments with known terms, business card
- * bills, the 부가세 return when it is payable and rows recorded with a later
- * date. Nothing that has not been promised is assumed to come in (no sales
- * forecast) unless the caller asks for assumed inflows — and 투자·출자금 never
- * is: an investment counts once it has arrived. What the business owes its
- * owner (대납 · 대표 차입금) is reported beside the cash as a debt.
+ * scheduled: 정기결제 (고정비), 자동 인건비, loan payments with known terms,
+ * business card bills, the 부가세 (예정고지 and the return) still to pay and
+ * rows recorded with a later date. Nothing that has not been promised is
+ * assumed to come in (no sales forecast) unless the caller asks for assumed
+ * inflows — and 투자·출자금 never is: an investment counts once it has
+ * arrived. What the business owes its owner (대납 · 대표 차입금) is reported
+ * beside the cash as a debt.
  */
 
 /** Never assumed to arrive — only recorded on the day it lands. */
@@ -34,6 +44,52 @@ export function isBusinessCash(a: Account, recurring: readonly RecurringItem[]):
   if (a.locked === undefined && NOT_CASH.test(`${a.name ?? ''} ${a.bank ?? ''}`)) return false;
   return true;
 }
+
+const startOfTomorrow = (today: Date) =>
+  new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1).getTime();
+
+/**
+ * A row recorded with a later date on business cash: its account's balance
+ * moved when it was saved, but the bank has not seen it yet.
+ */
+const isAhead = (t: Transaction, cashIds: ReadonlySet<string>, tomorrow: number) =>
+  cashIds.has(t.acc) && !isHistoryOnly(t) && Date.parse(t.date) >= tomorrow;
+
+const cashStart = (cash: readonly Account[], ahead: number) =>
+  Math.round(cash.reduce((s, a) => s + a.balance, 0) - ahead);
+
+const mainOf = (cash: readonly Account[]) => cash.find((a) => a.main) ?? cash[0];
+
+/**
+ * Business cash now — the figure the 사업 여유비 is measured on, here and on
+ * every other screen: the business cash accounts, less rows recorded with a
+ * later date. One pass over the ledger.
+ */
+export function businessCashNow(
+  accounts: readonly Account[],
+  recurring: readonly RecurringItem[],
+  tx: readonly Transaction[],
+  today: Date,
+): { start: number; accounts: Account[]; mainId?: string } {
+  const cash = accounts.filter((a) => isBusinessCash(a, recurring));
+  const cashIds = new Set(cash.map((a) => a.id));
+  const tomorrow = startOfTomorrow(today);
+  let ahead = 0;
+  if (cashIds.size > 0) for (const t of tx) if (isAhead(t, cashIds, tomorrow)) ahead += t.amount;
+  return { start: cashStart(cash, ahead), accounts: cash, mainId: mainOf(cash)?.id };
+}
+
+/** Loan payments: a row of these on the paying account today means today's payment is made. */
+const LOAN_PAYMENT_CATS = new Set(['loan_payment', 'loan_principal', 'biz_loan_principal']);
+
+/** What ensureAutoPayroll reads to post wages. */
+export type PayrollInput = {
+  profile: Pick<
+    BusinessProfile,
+    'autoPayroll' | 'payrollDay' | 'socialInsuranceRate' | 'payrollPostedThrough'
+  >;
+  employees: readonly Employee[];
+};
 
 export type ForecastEvent = {
   id: string;
@@ -73,7 +129,7 @@ export type BusinessForecast = {
   firstBelowBuffer?: ForecastDip;
   /** First day the balance is under zero. */
   firstBelowZero?: ForecastDip;
-  /** Business loans whose payment day is not known — not in the forecast. */
+  /** Business loans whose rate or payment day is not entered — not in the forecast. */
   unknown: Loan[];
   /** The accounts counted as business cash. */
   accounts: Account[];
@@ -122,6 +178,8 @@ export function forecastBusiness(args: {
   /** 예정고지 already paid, per 과세기간 key. */
   vatPrepaid?: Record<string, number>;
   usdKrw?: number | null;
+  /** 자동 인건비: the business profile and the employees, as the generator reads them. */
+  payroll?: PayrollInput;
 }): BusinessForecast {
   const {
     accounts,
@@ -135,12 +193,13 @@ export function forecastBusiness(args: {
     taxpayer = 'general',
     vatPrepaid = {},
     usdKrw = null,
+    payroll,
   } = args;
 
   const cash = accounts.filter((a) => isBusinessCash(a, recurring));
   const cashIds = new Set(cash.map((a) => a.id));
   const byId = new Map(accounts.map((a) => [a.id, a]));
-  const main = cash.find((a) => a.main) ?? cash[0];
+  const main = mainOf(cash);
   const isBizCard = (id: string | undefined) => {
     const a = id ? byId.get(id) : undefined;
     return !!a && a.scope === 'business' && a.type === 'card';
@@ -150,18 +209,37 @@ export function forecastBusiness(args: {
   const end = new Date(day0.getFullYear(), day0.getMonth(), day0.getDate() + horizonDays);
   end.setHours(23, 59, 59, 999);
   const inWindow = (d: Date) => d.getTime() >= day0.getTime() && d.getTime() <= end.getTime();
-  const tomorrow = new Date(day0.getFullYear(), day0.getMonth(), day0.getDate() + 1).getTime();
+  const tomorrow = startOfTomorrow(today);
 
   const events: ForecastEvent[] = [];
   const unknown: Loan[] = [];
 
-  // ─── One pass over the ledger: 대납 owed, and rows recorded with a later date ───
+  // Business cards paid from business cash: their bills read their own rows only.
+  const cardRows = new Map<string, Transaction[]>();
+  for (const card of accounts) {
+    if (card.scope !== 'business' || !hasBilling(card)) continue;
+    const payFrom = card.billingAccountId ?? main?.id;
+    if (payFrom && cashIds.has(payFrom)) cardRows.set(card.id, []);
+  }
+
+  // ─── One pass over the ledger: 대납 owed, card rows, rows recorded with a
+  // later date, and loan payments recorded today ───
   let reimburse = 0;
   const later: Transaction[] = [];
+  const loanPaidToday = new Set<string>();
   for (const t of tx) {
     if (isDue(t)) reimburse -= t.amount;
-    if (!cashIds.has(t.acc) || isHistoryOnly(t) || !(Date.parse(t.date) >= tomorrow)) continue;
-    later.push(t);
+    cardRows.get(t.acc)?.push(t);
+    if (isAhead(t, cashIds, tomorrow)) later.push(t);
+    else if (
+      LOAN_PAYMENT_CATS.has(t.cat) &&
+      t.amount < 0 &&
+      cashIds.has(t.acc) &&
+      !isHistoryOnly(t) &&
+      Date.parse(t.date) >= day0.getTime()
+    ) {
+      loanPaidToday.add(t.acc);
+    }
   }
   // Such a row moved its account's balance when it was saved, but the bank has
   // not seen it yet: it leaves today's cash and goes on its own day — a payment
@@ -194,7 +272,7 @@ export function forecastBusiness(args: {
       cat: t.cat,
     });
   }
-  const start = Math.round(cash.reduce((s, a) => s + a.balance, 0) - ahead);
+  const start = cashStart(cash, ahead);
   const owed = ownerDebt(reimburse, accounts, loans);
 
   // ─── 정기결제 (an investment is never assumed, even when inflows are) ───
@@ -233,10 +311,59 @@ export function forecastBusiness(args: {
     }
   }
 
+  // ─── 인건비 (자동): what ensureAutoPayroll will post — same days, amounts and account ───
+  if (payroll?.profile.autoPayroll) {
+    const { profile } = payroll;
+    const staff = payroll.employees.filter((e) => e?.active);
+    const biz = accounts.filter((a) => a.scope === 'business');
+    const from =
+      biz.find((a) => a.main) ??
+      biz.find((a) => a.type !== 'card' && a.type !== 'receivable') ??
+      biz[0];
+    // No cursor yet: the generator's first run only stamps the moment it runs.
+    const settled = profile.payrollPostedThrough
+      ? new Date(profile.payrollPostedThrough).getTime()
+      : today.getTime();
+    const rate = profile.socialInsuranceRate ?? 10;
+    if (from && cashIds.has(from.id) && staff.length > 0) {
+      for (let k = 0; k < 24; k++) {
+        const first = new Date(day0.getFullYear(), day0.getMonth() + k, 1);
+        if (first.getTime() > end.getTime()) break;
+        const y = first.getFullYear();
+        const m = first.getMonth();
+        const day = Math.min(
+          Math.max(1, profile.payrollDay || 25),
+          new Date(y, m + 1, 0).getDate(),
+        );
+        const payday = new Date(y, m, day, 9);
+        if (!inWindow(new Date(y, m, day)) || !(payday.getTime() > settled)) continue;
+        const endOfPayday = new Date(y, m, day, 23, 59, 59, 999).getTime();
+        let total = 0;
+        for (const e of staff) {
+          // Not hired yet on that payday (an unreadable date does not block pay).
+          if (new Date(e.startDate).getTime() > endOfPayday) continue;
+          const wage = Math.round(e.baseSalary * (1 + rate / 100));
+          if (Number.isFinite(wage) && wage > 0) total += wage;
+        }
+        if (total <= 0) continue;
+        const date = localDayKey(payday);
+        events.push({
+          id: `p-${date}`,
+          date,
+          amount: -total,
+          name: '인건비',
+          kind: 'recurring',
+          cat: 'biz_payroll',
+        });
+      }
+    }
+  }
+
   // ─── 대출 (never the owner's own loan to the business) ───
   for (const l of loans) {
     if (l.scope !== 'business' || isOwnerLoanDebt(l) || l.remaining <= 0) continue;
-    if (!l.paymentDay || l.paymentDay < 1 || l.paymentDay > 31) {
+    // Rate or payment day not entered: nothing to work out — listed as left out.
+    if (termsMissing(l) || !l.paymentDay || l.paymentDay < 1 || l.paymentDay > 31) {
       unknown.push(l);
       continue;
     }
@@ -255,6 +382,8 @@ export function forecastBusiness(args: {
       if (!inWindow(new Date(y, m, day)) || due.getTime() <= settled) continue;
       const { interest, principal } = loanPayment(sim, due);
       sim.remaining = Math.max(0, sim.remaining - principal);
+      // Today's payment recorded by hand: the balance has it already.
+      if (due.getTime() < tomorrow && loanPaidToday.has(src)) continue;
       if (interest + principal <= 0) continue;
       const date = localDayKey(due);
       events.push({
@@ -268,47 +397,64 @@ export function forecastBusiness(args: {
     }
   }
 
-  // ─── 사업 카드값 ───
+  // ─── 사업 카드값: each bill takes what it will — a 할부 only its part of that month ───
   for (const card of accounts) {
-    if (card.scope !== 'business' || !hasBilling(card)) continue;
-    const payFrom = card.billingAccountId ?? main?.id;
-    if (!payFrom || !cashIds.has(payFrom)) continue;
-    const bill = nextBill(card, tx as Transaction[], today);
+    const rows = cardRows.get(card.id);
+    if (!rows) continue;
+    const bill = nextBill(card, rows, today);
     if (!bill) continue;
-    if (bill.amount > 0 && inWindow(bill.payDate)) {
-      const date = localDayKey(bill.payDate);
+    const book = (pay: Date, amount: number) => {
+      const date = localDayKey(pay);
       events.push({
         id: `c-${card.id}-${date}`,
         date,
-        amount: -bill.amount,
+        amount: -amount,
         name: `${card.name} 카드값`,
         kind: 'card',
       });
-    }
-    // Charges after the statement closed go on the bill after it.
-    const rest = Math.max(0, -card.balance) - bill.amount;
-    if (rest > 0) {
-      const ahead =
-        (bill.payDate.getFullYear() - today.getFullYear()) * 12 +
-        bill.payDate.getMonth() -
-        today.getMonth() +
-        1;
-      const after = payDateOf(card.billingDay as number, today, ahead);
-      if (inWindow(after)) {
-        const date = localDayKey(after);
-        events.push({
-          id: `c-${card.id}-${date}`,
-          date,
-          amount: -rest,
-          name: `${card.name} 카드값`,
-          kind: 'card',
-        });
-      }
+    };
+    if (bill.amount > 0 && inWindow(bill.payDate)) book(bill.payDate, bill.amount);
+    // What is owed beyond it — charges after the statement closed, 할부 parts
+    // still to come — goes on the bills after it, one month at a time: each is
+    // that bill as the ledger has it once the ones before are paid.
+    let owed = Math.max(0, -card.balance) - Math.max(0, bill.amount);
+    const first =
+      (bill.payDate.getFullYear() - today.getFullYear()) * 12 +
+      bill.payDate.getMonth() -
+      today.getMonth() +
+      1;
+    for (let k = first; owed > 0 && k < first + 24; k++) {
+      const pay = payDateOf(card.billingDay as number, today, k);
+      if (!inWindow(pay)) break;
+      const paid: Account = { ...card, balance: -owed, announcedBill: undefined };
+      const amount = Math.min(owed, billAmount(paid, rows, pay, pay));
+      if (amount > 0) book(pay, amount);
+      owed -= amount;
     }
   }
 
-  // ─── 부가세 (only when the return is payable — a refund is not counted on) ───
+  // ─── 부가세: what is still to pay — a refund is not counted on ───
   const vatMonths = vatByMonth(tx);
+  const prepaidOf = (key: string) => {
+    const v = Number(vatPrepaid[key] ?? 0);
+    return Number.isFinite(v) && v > 0 ? v : 0;
+  };
+  // 예정고지 (일반: 4/25 · 10/25): half the last period's tax, when one is sent
+  // and it is not typed in or paid yet.
+  const noticed = new Map<string, number>();
+  for (
+    let p = vatPeriodOf(today, taxpayer), n = 0;
+    p.notice.getTime() <= end.getTime() && n < 4;
+    p = shiftVatPeriod(p, 1), n++
+  ) {
+    if (!inWindow(p.notice) || prepaidOf(p.key) > 0) continue;
+    const left = vatNoticeFor(vatMonths, p, taxpayer) - vatPaidInMonthOf(vatMonths, p.notice);
+    if (left <= 0) continue;
+    noticed.set(p.key, left);
+    const date = localDayKey(p.notice);
+    events.push({ id: `vn-${p.key}`, date, amount: -left, name: '부가세 예정고지', kind: 'vat' });
+  }
+  // The return, less what was already paid on it (and a 예정고지 booked above).
   for (
     let p = upcomingVatPeriod(today, taxpayer), n = 0;
     p.due.getTime() <= end.getTime() && n < 4;
@@ -316,12 +462,13 @@ export function forecastBusiness(args: {
   ) {
     if (!inWindow(p.due)) continue;
     const est = estimateVat(vatMonths, p, { taxpayer, prepaid: vatPrepaid[p.key] });
-    if (est.payable <= 0) continue;
+    const left = est.payable - est.paid - (noticed.get(p.key) ?? 0);
+    if (left <= 0) continue;
     const date = localDayKey(p.due);
     events.push({
       id: `v-${p.key}`,
       date,
-      amount: -est.payable,
+      amount: -left,
       name: `부가세 ${p.short}`,
       kind: 'vat',
     });

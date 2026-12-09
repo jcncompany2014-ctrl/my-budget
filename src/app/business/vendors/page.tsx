@@ -7,6 +7,7 @@ import Money from '@/components/Money';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import EmptyState from '@/components/ui/EmptyState';
+import { CATEGORIES, isRevenueCategory, isTransferCategory } from '@/lib/categories';
 import { useTransactions } from '@/lib/storage';
 import { useVendors } from '@/lib/vendors';
 
@@ -24,8 +25,12 @@ export default function BusinessVendorsPage() {
       if (!v) return;
       if (!map.has(v)) map.set(v, { in: 0, out: 0, count: 0 });
       const s = map.get(v)!;
-      if (t.amount > 0) s.in += t.amount;
-      else s.out += Math.abs(t.amount);
+      // 매출 is sales only: a supplier's refund lowers 매입, a refunded sale 매출.
+      // 투자금 · 환급·이자 and transfers are neither.
+      if (isRevenueCategory(t.cat)) s.in += t.amount;
+      else if (CATEGORIES[t.cat]?.kind !== 'income' && !isTransferCategory(t.cat)) {
+        s.out -= t.amount;
+      }
       s.count += 1;
     });
     return map;
