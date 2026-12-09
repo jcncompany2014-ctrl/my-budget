@@ -331,7 +331,7 @@ function LoanEditor({
     () => savedLoan(draft, { creating: isNew, wasAuto: !!loan.autoPayment, now: openedAt }),
     [draft, isNew, loan.autoPayment, openedAt],
   );
-  const due = nextLoanDue(asSaved);
+  const due = termsMissing(asSaved) ? null : nextLoanDue(asSaved);
   // Paid from an account of the loan's own ledger (`accounts`): one gone, or
   // now the other ledger's, is to be chosen again.
   const linked = accounts.some((a) => a.id === draft.linkedAccountId);

@@ -184,9 +184,9 @@ describe('C16 — rows that move to the other ledger, and back', () => {
     expect(there.get('lone')).toMatchObject({ scope: 'business', cat: 'biz_transfer' });
     expect(there.get('interest')).toMatchObject({ scope: 'business', cat: 'biz_nonop' });
     expect(there.get('salary')).toMatchObject({ scope: 'business', cat: 'biz_nonop' });
-    // Repaying principal is no business cost; interest is filed alike in both.
+    // Repaying principal is no business cost; interest is that ledger's 대출 이자.
     expect(there.get('principal')).toMatchObject({ scope: 'business', cat: 'biz_loan_principal' });
-    expect(there.get('interest-paid')).toMatchObject({ scope: 'business', cat: 'loan_payment' });
+    expect(there.get('interest-paid')).toMatchObject({ scope: 'business', cat: 'biz_interest' });
     expect(there.get('refund')).toMatchObject({ scope: 'business', cat: 'biz_etc' });
     expect(there.get('split')?.splits?.map((s) => s.cat)).toEqual(['biz_etc', 'biz_etc']);
     expect([...there.values()].some((t) => isRevenueCategory(t.cat))).toBe(false);

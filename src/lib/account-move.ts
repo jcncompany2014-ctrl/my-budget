@@ -95,8 +95,14 @@ export function canLendFrom(
   return confirmed ? confirmed < lent : lent === today;
 }
 
-/** Filed the same way in both ledgers (잔액 보정, 대출 이자): they keep their category. */
-const KEEP_CATS = new Set(['adjust', 'loan_payment']);
+/** Filed the same way in both ledgers (잔액 보정): it keeps its category. */
+const KEEP_CATS = new Set(['adjust']);
+
+/** A loan's interest in each ledger (older business rows used loan_payment). */
+const INTEREST: Record<Scope, string> = {
+  personal: 'loan_payment',
+  business: 'biz_interest',
+};
 
 /** A loan's principal in each ledger: spending for me, no cost for the business. */
 const PRINCIPAL: Record<Scope, string> = {
@@ -135,6 +141,7 @@ function refile(
 ): string {
   if (KEEP_CATS.has(cat)) return cat;
   if (cat === PRINCIPAL.personal || cat === PRINCIPAL.business) return PRINCIPAL[scope];
+  if (cat === INTEREST.personal || cat === INTEREST.business) return INTEREST[scope];
   const known = CATEGORIES[cat] ?? ctx.customCategories.find((c) => c.id === cat);
   if (known?.scope === scope) return cat;
   if (cat === 'refund' || (spent && ASSET_CATS.has(cat))) {

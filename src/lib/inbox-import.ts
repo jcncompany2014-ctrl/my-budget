@@ -1399,6 +1399,8 @@ export function planImport(
       fxAmount: fx?.amount,
       fxCurrency: fx?.currency,
       source: 'notification',
+      // The bank's own 출금 notice: the engine can take it for a moving bill without the log.
+      ...(n.sender === 'bank' ? { noticeSender: 'bank' as const } : {}),
       // The card bills it in parts; the row keeps the whole price (the memo says so too).
       ...(n.installment && n.installment >= 2 ? { installment: { months: n.installment } } : {}),
     };

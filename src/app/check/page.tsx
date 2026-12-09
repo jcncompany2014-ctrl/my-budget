@@ -51,6 +51,7 @@ import {
   yearlyFixedCosts,
 } from '@/lib/money-check';
 import { useNetWorthHistory } from '@/lib/net-worth-history';
+import { holdsForActions } from '@/lib/next-actions';
 import { isFriendReceivable } from '@/lib/owner-ledger';
 import { usePrinciples } from '@/lib/principles';
 import { fxRateToKRW } from '@/lib/quotes';
@@ -193,7 +194,10 @@ function CheckPage() {
     ).filter((r) => r.account.balance > 0 && !checkedSince(r.account, since));
     return open.find((r) => r.since === null) ?? open[0];
   }, [accounts, tx, now, since]);
-  const readyHolds = useMemo(() => holdsReady(holds, now.getTime()), [holds, now]);
+  const readyHolds = useMemo(
+    () => holdsReady(holdsForActions(holds, tx), now.getTime()),
+    [holds, tx, now],
+  );
 
   // Asked in the calendar's review months (as home asks), whichever month is on screen.
   const reviewOn = isReviewMonth(principles, thisYm) || params.get('review') === '1';
