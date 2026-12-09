@@ -19,6 +19,7 @@ import Money from '@/components/Money';
 import PaceChart from '@/components/PaceChart';
 import { SkeletonHome } from '@/components/Skeleton';
 import TopBar from '@/components/TopBar';
+import { FIXED_CATS as BIZ_FIXED_CATS } from '@/lib/biz-pnl';
 import { CATEGORIES } from '@/lib/categories';
 import { dayKeyOffset, localDayKey, todayKey } from '@/lib/dates';
 import { fmt, fmtShort, isExpense, spendByCategory } from '@/lib/format';
@@ -40,8 +41,15 @@ import type { Transaction } from '@/lib/types';
 
 type Period = 'month' | 'week';
 
-// Categories that are structurally fixed costs regardless of the recurring flag
-const FIXED_CATS = new Set(['subs', 'biz_rent', 'biz_payroll', 'biz_utility', 'biz_insurance']);
+// Categories that are fixed costs whatever the recurring flag says. The business
+// set is the P&L's own, so 고정비 here and on the 손익 screen agree.
+const PERSONAL_FIXED_CATS: ReadonlySet<string> = new Set([
+  'subs',
+  'telecom',
+  'insurance',
+  'loan_payment',
+  'loan_principal',
+]);
 
 const label11 = {
   color: 'var(--color-text-3)',
@@ -85,8 +93,9 @@ export default function StatsPage() {
   );
   const total = cats.reduce((s, c) => s + c.value, 0);
 
-  // Fixed (구독·정기결제·대출·임대료 등) vs variable spend
+  // Fixed (구독·정기결제·통신·보험·대출 / 임대료·인건비 등) vs variable spend
   const fixedVar = useMemo(() => {
+    const fixedCats = mode === 'business' ? BIZ_FIXED_CATS : PERSONAL_FIXED_CATS;
     const recurringNames = new Set(recurringItems.map((r) => r.name.trim().toLowerCase()));
     let fixed = 0;
     let variable = 0;
@@ -94,20 +103,21 @@ export default function StatsPage() {
       const amt = Math.abs(t.amount);
       const isFixed =
         t.recurring === true ||
-        FIXED_CATS.has(t.cat) ||
+        fixedCats.has(t.cat) ||
         recurringNames.has(t.merchant.trim().toLowerCase());
       if (isFixed) fixed += amt;
       else variable += amt;
     }
     return { fixed, variable };
-  }, [periodRows, recurringItems]);
+  }, [periodRows, recurringItems, mode]);
 
   if (!ready) {
     return <SkeletonHome />;
   }
 
+  const business = mode === 'business';
   const periodWord = period === 'month' ? '이번 달' : '최근 7일';
-  const spendWord = mode === 'business' ? '비용' : '지출';
+  const spendWord = business ? '비용' : '지출';
   const maxWeek = Math.max(...agg.weeks.map((w) => w.expense), 1);
 
   return (
@@ -155,7 +165,7 @@ export default function StatsPage() {
           <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
             <div className="mb-2 flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <p style={label11}>소비 페이스</p>
+                <p style={label11}>{business ? '비용 페이스' : '소비 페이스'}</p>
                 <p
                   className="mt-1"
                   style={{
@@ -322,7 +332,7 @@ export default function StatsPage() {
       {period === 'month' && fixedVar.fixed + fixedVar.variable > 0 && (
         <section className="px-5 pb-3">
           <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
-            <p style={label11}>고정 지출 vs 변동 지출</p>
+            <p style={label11}>{business ? '고정비 vs 변동비' : '고정 지출 vs 변동 지출'}</p>
             <div
               className="mt-3 flex h-2.5 overflow-hidden rounded-full"
               style={{ background: 'var(--color-gray-150)' }}
@@ -439,7 +449,7 @@ export default function StatsPage() {
                 color: 'var(--color-danger)',
               },
               {
-                label: mode === 'business' ? '매출' : '들어온 돈',
+                label: business ? '매출' : '들어온 돈',
                 values: agg.months.map((m) => m.inflow),
                 color: 'var(--color-primary)',
               },
@@ -452,7 +462,7 @@ export default function StatsPage() {
             </span>
             <span style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}>
               <span style={{ color: 'var(--color-primary)', fontWeight: 700 }}>●</span>{' '}
-              {mode === 'business' ? '매출' : '들어온 돈 (보수 포함)'}
+              {business ? '매출' : '들어온 돈 (보수 포함)'}
             </span>
           </div>
         </div>
@@ -464,11 +474,11 @@ export default function StatsPage() {
           <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
             <div className="mb-2.5 flex items-center gap-1.5">
               <Lightbulb size={14} strokeWidth={2.4} color="var(--color-text-3)" />
-              <p style={label11}>소비 패턴 · 최근 90일</p>
+              <p style={label11}>{business ? '비용 패턴' : '소비 패턴'} · 최근 90일</p>
             </div>
             <div className="space-y-2.5">
               {patterns.map((p) => (
-                <PatternRow key={patternKey(p)} p={p} />
+                <PatternRow key={patternKey(p)} p={p} spendWord={spendWord} />
               ))}
             </div>
           </div>
@@ -476,7 +486,57 @@ export default function StatsPage() {
       )}
 
       <TopMerchants expenses={periodRows} />
+
+      <ReportsCard business={business} />
     </>
+  );
+}
+
+/** The longer views: the month being closed, the year and, for the business, its 거래처. */
+function ReportsCard({ business }: { business: boolean }) {
+  const [now] = useState(() => new Date());
+  // The same month the 돈 점검 card above is about.
+  const ym = checkMonthKey(now);
+  const rows = [
+    { href: `/reports/closing?ym=${ym}`, label: '월말 결산', hint: monthLabel(ym, now) },
+    { href: '/reports/yearly', label: '연간 리포트', hint: `${now.getFullYear()}년` },
+    ...(business ? [{ href: '/business/vendors', label: '거래처 분석', hint: '' }] : []),
+  ];
+  return (
+    <section className="px-5 pb-10">
+      <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
+        <p className="px-4 pt-4" style={label11}>
+          리포트
+        </p>
+        {rows.map((r, i) => (
+          <Link
+            key={r.href}
+            href={r.href}
+            className="tap flex items-center justify-between gap-2 px-4 py-3"
+            style={{
+              borderBottom: i < rows.length - 1 ? '1px solid var(--color-divider)' : 'none',
+            }}
+          >
+            <span
+              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+            >
+              {r.label}
+            </span>
+            <span className="flex shrink-0 items-center gap-1">
+              {r.hint && (
+                <span
+                  className="tnum"
+                  style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+                >
+                  {r.hint}
+                </span>
+              )}
+              <ChevronRight size={16} strokeWidth={2.4} color="var(--color-text-4)" />
+            </span>
+          </Link>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -575,7 +635,7 @@ function patternKey(p: SpendingPattern): string {
   return 'weekend';
 }
 
-function PatternRow({ p }: { p: SpendingPattern }) {
+function PatternRow({ p, spendWord }: { p: SpendingPattern; spendWord: string }) {
   const strong = { color: 'var(--color-text-1)', fontWeight: 800 } as const;
   let icon: React.ReactNode;
   let body: React.ReactNode;
@@ -586,7 +646,7 @@ function PatternRow({ p }: { p: SpendingPattern }) {
     icon = <CategoryIcon catId={p.cat} size={32} />;
     body = (
       <>
-        <span style={strong}>{WEEKDAY_LABEL(p.weekday)}요일</span> {name} 지출이 다른 요일의{' '}
+        <span style={strong}>{WEEKDAY_LABEL(p.weekday)}요일</span> {name} {spendWord}이 다른 요일의{' '}
         <span className="tnum" style={strong}>
           {ratio}배
         </span>
@@ -628,7 +688,7 @@ function PatternRow({ p }: { p: SpendingPattern }) {
     );
     body = (
       <>
-        {name} 지출 두 달 전 대비{' '}
+        {name} {spendWord} 두 달 전 대비{' '}
         <span className="tnum" style={strong}>
           {up ? '+' : '−'}
           {Math.abs(p.deltaPct)}%
@@ -668,7 +728,7 @@ function TopMerchants({ expenses }: { expenses: readonly Transaction[] }) {
 
   if (list.length === 0) return null;
   return (
-    <section className="px-5 pb-10">
+    <section className="px-5 pb-3">
       <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
         <p className="px-4 pt-4" style={label11}>
           많이 쓴 곳

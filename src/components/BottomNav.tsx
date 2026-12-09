@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { haptics } from '@/lib/haptics';
+import { ADD_HREF, WARM_ROUTES } from '@/lib/nav';
 
 type Tab = {
   href: string;
@@ -77,27 +78,7 @@ const TABS: Tab[] = [
   },
 ];
 
-const ADD_HREF = '/add?type=expense';
 const LONG_PRESS_MS = 380;
-
-/**
- * Screens opened with router.push (not a <Link>, so never prefetched on their
- * own): the entry flows, settings, and the monthly money screens reached from
- * the home cards and settings.
- */
-const WARM = [
-  ADD_HREF,
-  '/transfer',
-  '/quick-add',
-  '/tx',
-  '/tx/edit',
-  '/settings',
-  '/check',
-  '/holds',
-  '/subscriptions',
-  '/receivables',
-  '/settings/principles',
-];
 
 export default function BottomNav() {
   const pathname = usePathname();
@@ -112,7 +93,7 @@ export default function BottomNav() {
   useEffect(() => {
     const warm = () => {
       if (document.visibilityState !== 'visible') return;
-      for (const href of WARM) router.prefetch(href);
+      for (const href of WARM_ROUTES) router.prefetch(href);
     };
     warm();
     document.addEventListener('visibilitychange', warm);

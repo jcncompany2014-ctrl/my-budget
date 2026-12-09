@@ -11,7 +11,7 @@ import TopBar from '@/components/TopBar';
 import EmptyState from '@/components/ui/EmptyState';
 import Pill from '@/components/ui/Pill';
 import Section from '@/components/ui/Section';
-import { useAccounts } from '@/lib/accounts';
+import { useAccounts, useAllAccounts } from '@/lib/accounts';
 import { CATEGORIES, expenseCategoriesByScope } from '@/lib/categories';
 import { fmt, fmtSigned, isExpense } from '@/lib/format';
 import {
@@ -30,7 +30,11 @@ export default function SearchPage() {
   const router = useRouter();
   const { tx, allTx, ready } = useTransactions();
   const { accounts } = useAccounts();
+  const { accounts: everyAccount } = useAllAccounts();
   const { mode } = useMode();
+  // A row's account by id — from every account: a 대납 row is a business row on a
+  // personal card, and the account filter brings in rows of both ledgers.
+  const accById = useMemo(() => new Map(everyAccount.map((a) => [a.id, a])), [everyAccount]);
 
   // One object, kept outside the component too: the page remounts when a result
   // is opened and closed, and the stats and wallet screens open it pre-filtered.
@@ -154,7 +158,11 @@ export default function SearchPage() {
     ready,
   ]);
 
-  const totalFound = results.filter(isExpense).reduce((s, t) => s + Math.abs(t.amount), 0);
+  const totalFound = useMemo(() => {
+    let sum = 0;
+    for (const t of results) if (isExpense(t)) sum += Math.abs(t.amount);
+    return sum;
+  }, [results]);
 
   return (
     <>
@@ -406,7 +414,7 @@ export default function SearchPage() {
       )}
 
       {!query && !minAmount && !maxAmount && !catFilter && !accFilter && datePreset === 'all' && (
-        <Section title="최근 검색한 소비처">
+        <Section title="최근 소비처">
           <div className="flex flex-wrap gap-2">
             {recentMerchants.map((m) => (
               <Pill key={m} tone="neutral" onClick={() => setQuery(m)}>
@@ -446,8 +454,7 @@ export default function SearchPage() {
               style={{ background: 'var(--color-card)' }}
             >
               {results.slice(0, RESULT_LIMIT).map((t, i, arr) => {
-                const _c = CATEGORIES[t.cat];
-                const acc = accounts.find((a) => a.id === t.acc);
+                const acc = t.acc ? accById.get(t.acc) : undefined;
                 return (
                   <Link
                     key={t.id}

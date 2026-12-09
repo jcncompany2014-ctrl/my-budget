@@ -2,8 +2,10 @@
 
 import {
   ArrowDownLeft,
+  ArrowLeftRight,
   BadgeCheck,
   Banknote,
+  BarChart3,
   BellRing,
   CalendarClock,
   ChartPie,
@@ -12,11 +14,13 @@ import {
   CloudUpload,
   CreditCard,
   FileSpreadsheet,
+  Gauge,
   HandCoins,
   Hourglass,
   LayoutGrid,
   type LucideIcon,
   Palette,
+  Receipt,
   RefreshCw,
   Repeat,
   ScrollText,
@@ -24,6 +28,7 @@ import {
   ShieldCheck,
   Sparkles,
   Star,
+  Target,
   TrendingUp,
   TriangleAlert,
   Upload,
@@ -180,6 +185,7 @@ export default function SettingsPage() {
           label="내 돈 원칙"
           onClick={go('/settings/principles')}
         />
+        <Row icon={Target} iconBg="#F43F5E" label="목표" onClick={go('/goals')} />
         <Row icon={ClipboardCheck} iconBg="#00B956" label="돈 점검" onClick={go('/check')} />
         <Row
           icon={Hourglass}
@@ -367,6 +373,15 @@ export default function SettingsPage() {
 
       {mode === 'business' && (
         <Section title="사업">
+          <Row icon={Receipt} iconBg="#EF4444" label="세금" onClick={go('/business/tax')} />
+          <Row icon={BarChart3} iconBg="#8B5CF6" label="손익" onClick={go('/business/pnl')} />
+          <Row icon={Gauge} iconBg="#FF8A1F" label="예산 · 고정비" onClick={go('/budget')} />
+          <Row
+            icon={ArrowLeftRight}
+            iconBg="#3182F6"
+            label="대표 ↔ 사업 정산"
+            onClick={go('/reimburse')}
+          />
           <Row
             icon={BadgeCheck}
             iconBg="#3182F6"
