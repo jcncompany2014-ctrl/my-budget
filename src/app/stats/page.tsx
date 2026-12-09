@@ -20,6 +20,7 @@ import PaceChart from '@/components/PaceChart';
 import { SkeletonHome } from '@/components/Skeleton';
 import TopBar from '@/components/TopBar';
 import { FIXED_CATS as BIZ_FIXED_CATS } from '@/lib/biz-pnl';
+import { isThinMonth } from '@/lib/budgets';
 import { CATEGORIES } from '@/lib/categories';
 import { dayKeyOffset, localDayKey, todayKey } from '@/lib/dates';
 import { fmt, fmtShort, isExpense, spendByCategory } from '@/lib/format';
@@ -32,8 +33,9 @@ import {
   statsAggregate,
   WEEKDAY_LABEL,
 } from '@/lib/insights';
-import { ledgerIndex } from '@/lib/ledger-index';
+import { ledgerIndex, monthAgg, monthKeyOffset } from '@/lib/ledger-index';
 import { checkFor, checkMonthKey, isDone, monthLabel, useMoneyChecks } from '@/lib/money-check';
+import { usePrinciples } from '@/lib/principles';
 import { useRecurring } from '@/lib/recurring';
 import { monthRange, presetSearch } from '@/lib/search-view';
 import { useAllTransactions } from '@/lib/storage';
@@ -72,6 +74,9 @@ export default function StatsPage() {
   const idx = useMemo(() => ledgerIndex(allTx), [allTx]);
   const agg = useMemo(() => statsAggregate(idx, mode, new Date()), [idx, mode, today]);
   const pace = useMemo(() => monthPace(idx, mode, new Date()), [idx, mode, today]);
+  // Too few days recorded to read a pace from (as 결산 judges it): the total only.
+  const recordedDays = monthAgg(idx, mode, ym).days;
+  const thinPace = mode === 'personal' && isThinMonth(recordedDays, pace.today);
   const anomalies = useMemo(() => anomaliesFromIndex(idx, mode, new Date()), [idx, mode, today]);
 
   const tx = useMemo(() => allTx.filter((t) => (t.scope ?? 'personal') === mode), [allTx, mode]);
@@ -176,7 +181,7 @@ export default function StatsPage() {
                     lineHeight: 1.35,
                   }}
                 >
-                  {pace.deltaPct === null ? (
+                  {pace.deltaPct === null || thinPace ? (
                     <>
                       이번 달 <span className="tnum">{fmt(pace.thisToDate)}원</span>
                     </>
@@ -193,11 +198,13 @@ export default function StatsPage() {
                   className="tnum mt-0.5"
                   style={{ color: 'var(--color-text-3)', fontSize: 11, fontWeight: 600 }}
                 >
-                  이 페이스면 월말 약 {fmtShort(pace.projection)}원
+                  {thinPace
+                    ? `${recordedDays}/${pace.today}일 기록`
+                    : `이 페이스면 월말 약 ${fmtShort(pace.projection)}원`}
                   {pace.lastTotal > 0 && ` · 지난 달 ${fmtShort(pace.lastTotal)}원`}
                 </p>
               </div>
-              {pace.deltaPct !== null && (
+              {pace.deltaPct !== null && !thinPace && (
                 <span
                   className="tnum shrink-0 rounded-full px-2.5 py-1"
                   style={{
@@ -495,8 +502,9 @@ export default function StatsPage() {
 /** The longer views: the month being closed, the year and, for the business, its 거래처. */
 function ReportsCard({ business }: { business: boolean }) {
   const [now] = useState(() => new Date());
-  // The same month the 돈 점검 card above is about.
-  const ym = checkMonthKey(now);
+  const { value: principles } = usePrinciples();
+  // The month being closed: last month until its check week is over, then this one.
+  const ym = checkMonthKey(now, null, principles.checkDay);
   const rows = [
     { href: `/reports/closing?ym=${ym}`, label: '월말 결산', hint: monthLabel(ym, now) },
     { href: '/reports/yearly', label: '연간 리포트', hint: `${now.getFullYear()}년` },
@@ -540,18 +548,21 @@ function ReportsCard({ business }: { business: boolean }) {
   );
 }
 
-/** This month's (or, in the first week, last month's) 돈 점검: done or not, one tap to it. */
+/**
+ * Last month's 돈 점검 — the latest month that is over, the only kind a check
+ * closes: done or not, one tap to it.
+ */
 function CheckCard() {
   const { items: checks } = useMoneyChecks();
   const [now] = useState(() => new Date());
-  const ym = checkMonthKey(now);
+  const ym = monthKeyOffset(-1, now);
   const check = checkFor(checks, ym);
   const done = isDone(check);
   const doneAt = done && check ? new Date(check.doneAt) : null;
   return (
     <section className="px-5 pb-3 pt-1">
       <Link
-        href="/check"
+        href={`/check?ym=${ym}`}
         className="tap flex items-center gap-3 rounded-2xl px-4 py-3.5"
         style={{ background: 'var(--color-card)' }}
       >

@@ -15,11 +15,18 @@ export type MonthlyClosing = {
   income: number;
   expense: number;
   net: number;
-  /** net / income, null when there was no income. */
+  /** net / income; null when there was no income, and while the month runs. */
   savingsRate: number | null;
+  /** The previous month's spending — up to the same day while this month runs (asOfDay). */
   prevExpense: number;
   /** Expense change vs previous month (%), null when prev month had none. */
   expenseDeltaPct: number | null;
+  /**
+   * The month still running: its figures go up to this day of it, and last
+   * month is compared up to the same day, as the stats pace card does. Null
+   * once the month is over.
+   */
+  asOfDay: number | null;
   loggedDays: number;
   noSpendDays: number;
   avgDailySpend: number;
@@ -54,12 +61,23 @@ export function monthlyClosing(
   const monthTx = rowsOfMonth(tx, monthKeyOf(year, month));
   const prevTx = rowsOfMonth(tx, monthKeyOf(year, month - 1));
 
+  const isCurrent = now.getFullYear() === year && now.getMonth() === month;
+  const isFuture = new Date(year, month, 1) > now;
+  const elapsedDays = isFuture ? 0 : isCurrent ? now.getDate() : daysInMonth;
+  // While the month runs, last month only up to the same day (its last day at most).
+  const prevCut = isCurrent
+    ? localDayKey(
+        new Date(year, month - 1, Math.min(now.getDate(), new Date(year, month, 0).getDate())),
+      )
+    : null;
+  const prevCmp = prevCut === null ? prevTx : prevTx.filter((t) => localDayKey(t.date) <= prevCut);
+
   const expenses = monthTx.filter(isExpense);
   // Personal money in counts 대표 보수 (the owner lives on it); a 대납 settlement is not income.
   const income = monthTx.reduce((s, t) => (moneyIn(t) ? s + t.amount : s), 0);
   const expense = expenses.reduce((s, t) => s + Math.abs(t.amount), 0);
   const net = income - expense;
-  const prevExpense = prevTx.filter(isExpense).reduce((s, t) => s + Math.abs(t.amount), 0);
+  const prevExpense = prevCmp.filter(isExpense).reduce((s, t) => s + Math.abs(t.amount), 0);
 
   // Days: logged = any transaction; no-spend = no expense (only count days that
   // have already happened, so the current month doesn't get free no-spend days).
@@ -69,9 +87,6 @@ export function monthlyClosing(
     const k = localDayKey(t.date);
     spendByDay.set(k, (spendByDay.get(k) ?? 0) + Math.abs(t.amount));
   }
-  const isCurrent = now.getFullYear() === year && now.getMonth() === month;
-  const isFuture = new Date(year, month, 1) > now;
-  const elapsedDays = isFuture ? 0 : isCurrent ? now.getDate() : daysInMonth;
   let noSpendDays = 0;
   for (let d = 1; d <= elapsedDays; d++) {
     if (!spendByDay.has(localDayKey(new Date(year, month, d)))) noSpendDays += 1;
@@ -87,7 +102,7 @@ export function monthlyClosing(
     return m;
   };
   const cats = catSum(monthTx);
-  const prevCats = catSum(prevTx);
+  const prevCats = catSum(prevCmp);
   const topCategories = Array.from(cats.entries())
     .sort((a, b) => b[1] - a[1])
     .slice(0, 3)
@@ -148,10 +163,12 @@ export function monthlyClosing(
     income,
     expense,
     net,
-    savingsRate: income > 0 ? net / income : null,
+    // A rate of a part-month says nothing yet: the pay comes early, the spending all month.
+    savingsRate: income > 0 && !isCurrent ? net / income : null,
     prevExpense,
     expenseDeltaPct:
       prevExpense > 0 ? Math.round(((expense - prevExpense) / prevExpense) * 100) : null,
+    asOfDay: isCurrent ? now.getDate() : null,
     loggedDays: loggedSet.size,
     noSpendDays,
     avgDailySpend: elapsedDays > 0 ? expense / elapsedDays : 0,

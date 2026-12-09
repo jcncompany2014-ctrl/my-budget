@@ -6,6 +6,7 @@ import { useMode } from '@/components/ModeProvider';
 import TopBar from '@/components/TopBar';
 import { IconDisplay } from '@/components/ui/IconPicker';
 import { useAllAccounts } from '@/lib/accounts';
+import { floorMonths } from '@/lib/emergency';
 import { fmt, fmtShort } from '@/lib/format';
 import { type GoalProgress, goalDueText, useGoalProgress, useGoals } from '@/lib/goals';
 import type { SavingsGoal, Scope } from '@/lib/types';
@@ -54,7 +55,7 @@ export default function GoalsPage() {
  * quotes, and a price tick redraws only this.
  */
 function GoalList({ goals, scope }: { goals: SavingsGoal[]; scope: Scope }) {
-  const { progress, monthlySpend } = useGoalProgress(goals, scope);
+  const { progress, monthlySpend, spendEstimated } = useGoalProgress(goals, scope);
   const { accounts } = useAllAccounts();
   const names = useMemo(() => new Map(accounts.map((a) => [a.id, a.name])), [accounts]);
   return (
@@ -62,7 +63,14 @@ function GoalList({ goals, scope }: { goals: SavingsGoal[]; scope: Scope }) {
       {goals.map((g) => {
         const p = progress.get(g.id);
         return p ? (
-          <GoalCard key={g.id} goal={g} p={p} names={names} monthlySpend={monthlySpend} />
+          <GoalCard
+            key={g.id}
+            goal={g}
+            p={p}
+            names={names}
+            monthlySpend={monthlySpend}
+            spendEstimated={spendEstimated}
+          />
         ) : null;
       })}
     </div>
@@ -74,11 +82,13 @@ function GoalCard({
   p,
   names,
   monthlySpend,
+  spendEstimated,
 }: {
   goal: SavingsGoal;
   p: GoalProgress;
   names: Map<string, string>;
   monthlySpend: number | null;
+  spendEstimated: boolean;
 }) {
   const color = goal.color || 'var(--color-primary)';
   const due = goalDueText(p);
@@ -178,7 +188,9 @@ function GoalCard({
         >
           지출 {goal.targetMonths ?? 0}개월치
           {monthlySpend !== null && monthlySpend > 0
-            ? ` · 월 ${fmtShort(monthlySpend)}원 기준 · 지금 ${Math.max(0, p.current / monthlySpend).toFixed(1)}개월치`
+            ? ` · 월 ${fmtShort(monthlySpend)}원 ${spendEstimated ? '추정' : '기준'} · ${
+                p.cardOwed > 0 ? `카드값 ${fmtShort(p.cardOwed)} 빼고 ` : ''
+              }지금 ${floorMonths(p.current / monthlySpend).toFixed(1)}개월치`
             : ' · 월 지출 기록이 부족해요'}
         </p>
       )}

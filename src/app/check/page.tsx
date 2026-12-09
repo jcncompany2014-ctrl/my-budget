@@ -15,6 +15,8 @@ import { useAllAccounts } from '@/lib/accounts';
 import {
   checkableAccounts,
   checkedSince,
+  confirmTap,
+  correctionAmount,
   correctionRow,
   shownBalance,
   storedBalance,
@@ -25,12 +27,14 @@ import { selfName } from '@/lib/five-selves';
 import { fmt, fmtShort } from '@/lib/format';
 import { holdsReady, useHolds } from '@/lib/holds';
 import { ICS_FILENAME, moneyCheckIcs } from '@/lib/ics';
+import { monthKeyOffset } from '@/lib/ledger-index';
 import { useLoans } from '@/lib/loans';
 import {
   budgetLabel,
   buildMoneySnapshot,
   checkFor,
   checkMonthKey,
+  frozenSnapshot,
   isDone,
   isReviewMonth,
   isSubscriptionLike,
@@ -38,26 +42,32 @@ import {
   type MoneySnapshot,
   monthLabel,
   nextTaxDates,
-  snapshotOf,
+  pastMonthSnapshot,
+  reviewDone,
   summaryRows,
   useMoneyChecks,
   withCheck,
+  withReview,
   yearlyFixedCosts,
 } from '@/lib/money-check';
 import { useNetWorthHistory } from '@/lib/net-worth-history';
 import { isFriendReceivable } from '@/lib/owner-ledger';
 import { usePrinciples } from '@/lib/principles';
 import { fxRateToKRW } from '@/lib/quotes';
+import { friendReceivables } from '@/lib/receivables';
 import { isActiveAt, monthlyKRW, useAllRecurring } from '@/lib/recurring';
 import { moneyCheckMarkdown } from '@/lib/report-markdown';
 import { saveFile } from '@/lib/save-file';
 import { addTransactions, removeTransaction, useAllTransactions } from '@/lib/storage';
+import { useTaxpayerType } from '@/lib/taxpayer';
 import type { Account, Loan, RecurringItem } from '@/lib/types';
 
 /**
  * 돈 점검 — two minutes a month: confirm the balances, read the month in one
  * screen, decide up to three things, done. ?ym=YYYY-MM picks the month,
- * ?review=1 opens the 반기 점검 outside its months.
+ * ?review=1 opens the 반기 점검 outside its months. A month is closed with
+ * '점검 끝' only once it is over: the month still running shows its balances,
+ * figures and decisions, nothing to close.
  */
 export default function CheckPageWrap() {
   return (
@@ -90,8 +100,15 @@ function CheckPage() {
   const toast = useToast();
   // One "now" per visit: the figures and the month must not shift while the screen is open.
   const [now] = useState(() => new Date());
-  const ym = checkMonthKey(now, params.get('ym'));
+  const { value: principles } = usePrinciples();
+  const ym = checkMonthKey(now, params.get('ym'), principles.checkDay);
   const label = monthLabel(ym, now);
+  const thisYm = monthKeyOffset(0, now);
+  const lastYm = monthKeyOffset(-1, now);
+  // The month still running is looked at, not closed: it is checked once it is over.
+  const running = ym === thisYm;
+  // Before last month: today's balances are not that month's.
+  const older = ym < lastYm;
 
   const { tx, ready } = useAllTransactions();
   const { accounts, update: updateAccount } = useAllAccounts();
@@ -100,7 +117,6 @@ function CheckPage() {
   const { items: loans } = useLoans();
   // The personal budgets, as home shows them, whichever ledger is on screen.
   const { budgets } = useLedgerBudgets('personal');
-  const { value: principles } = usePrinciples();
   const { value: history } = useNetWorthHistory();
   const { items: checks, set: setChecks } = useMoneyChecks();
 
@@ -108,11 +124,23 @@ function CheckPage() {
   const done = isDone(record);
   const usdKrw = fxRateToKRW('USD');
 
+  // A 해지 made on this screen counts at once: the 구독 figures are taken after it.
+  const subsAt = useMemo(() => {
+    const upTo = Date.now();
+    let at = now.getTime();
+    for (const r of recurring) {
+      const off = r.cancelledAt ? Date.parse(r.cancelledAt) : Number.NaN;
+      if (off > at && off <= upTo) at = off;
+    }
+    return new Date(at);
+  }, [recurring, now]);
+
   const live = useMemo(
     () =>
       buildMoneySnapshot({
         ym,
         now,
+        subsAt,
         tx,
         accounts,
         recurring,
@@ -121,16 +149,22 @@ function CheckPage() {
         history,
         usdKrw,
       }),
-    [ym, now, tx, accounts, recurring, budgets, principles, history, usdKrw],
+    [ym, now, subsAt, tx, accounts, recurring, budgets, principles, history, usdKrw],
   );
-  const frozen = done ? snapshotOf(record) : null;
-  const snap = frozen ?? live;
+  const stored = frozenSnapshot(record);
+  // What 점검 끝 saves. An older month keeps the balance figures it was stored
+  // with; without any, there is nothing true to save.
+  const base = older ? (stored ? pastMonthSnapshot(live, stored) : null) : live;
+  const canComplete = !running && base !== null;
+  const frozen = done ? stored : null;
+  const snap = frozen ?? base ?? live;
+  const lastDone = isDone(checkFor(checks, lastYm));
 
   // A balance confirmed any time this calendar month counts for the check.
   const since = useMemo(() => new Date(now.getFullYear(), now.getMonth(), 1), [now]);
   const offered = useMemo(() => checkableAccounts(accounts, recurring), [accounts, recurring]);
   const checkedCount = offered.filter((a) => checkedSince(a, since)).length;
-  // What 맞아요 replaced, so tapping it again puts it back.
+  // The stamp each account had before this visit touched it (confirmTap).
   const prevChecked = useRef(new Map<string, string | undefined>());
 
   const subChoices = useMemo(
@@ -139,32 +173,31 @@ function CheckPage() {
         .filter(
           (r) =>
             isSubscriptionLike(r) &&
-            isActiveAt(r, now) &&
+            // Cancelled here a moment ago: gone from the list, as 유지 is.
+            isActiveAt(r, subsAt) &&
             !(r.keptAt && Date.parse(r.keptAt) >= since.getTime()),
         )
         .map((r) => ({ r, monthly: monthlyKRW(r, usdKrw) }))
         .sort((a, b) => b.monthly - a.monthly)
         .slice(0, 3),
-    [recurring, now, since, usdKrw],
+    [recurring, subsAt, since, usdKrw],
   );
-  const lentNext = useMemo(
-    () =>
-      accounts
-        .filter(
-          (a) =>
-            a.scope === 'personal' &&
-            isFriendReceivable(a) &&
-            a.balance > 0 &&
-            !checkedSince(a, since),
-        )
-        // Longest-lent first; one without a date has waited unknown time and comes first.
-        .sort((a, b) => (a.lentAt ?? '').localeCompare(b.lentAt ?? ''))[0],
-    [accounts, since],
-  );
+  // Dated as home and /receivables date it (lentAt, else the first transfer
+  // in), longest-lent first; one with no date at all has waited unknown time
+  // and comes first.
+  const lentNext = useMemo(() => {
+    const open = friendReceivables(
+      accounts.filter((a) => a.scope === 'personal'),
+      tx,
+      now,
+    ).filter((r) => r.account.balance > 0 && !checkedSince(r.account, since));
+    return open.find((r) => r.since === null) ?? open[0];
+  }, [accounts, tx, now, since]);
   const readyHolds = useMemo(() => holdsReady(holds, now.getTime()), [holds, now]);
 
-  const reviewOn = isReviewMonth(principles, ym) || params.get('review') === '1';
-  const reviewed = !!record?.review;
+  // Asked in the calendar's review months (as home asks), whichever month is on screen.
+  const reviewOn = isReviewMonth(principles, thisYm) || params.get('review') === '1';
+  const reviewed = reviewDone(checks, now);
   const [ticks, setTicks] = useState<Set<ReviewKey>>(() => new Set());
   const allTicked = reviewed || REVIEW_ITEMS.every((i) => ticks.has(i.key));
 
@@ -176,18 +209,21 @@ function CheckPage() {
   };
 
   const confirm = (a: Account) => {
-    if (checkedSince(a, since)) {
-      updateAccount(a.id, { checkedAt: prevChecked.current.get(a.id) });
-      prevChecked.current.delete(a.id);
-      return;
-    }
-    prevChecked.current.set(a.id, a.checkedAt);
-    updateAccount(a.id, { checkedAt: new Date().toISOString() });
+    const step = confirmTap(a, since, prevChecked.current);
+    updateAccount(a.id, { checkedAt: step.checkedAt });
+    if (step.undo === undefined) return;
+    const undo = step.undo;
+    toast.show('확인 취소', {
+      variant: 'info',
+      action: { label: '되돌리기', onClick: () => updateAccount(a.id, { checkedAt: undo }) },
+    });
   };
 
   const fix = (a: Account, typed: number) => {
     const row = correctionRow(a, storedBalance(a, typed));
     const prev = a.checkedAt;
+    // 맞아요 tapped after this goes back to the stamp from before the visit.
+    if (!prevChecked.current.has(a.id)) prevChecked.current.set(a.id, prev);
     // Rows before the stamp: the stamp is written over the corrected balance.
     if (row) addTransactions([row]);
     updateAccount(a.id, { checkedAt: new Date().toISOString() });
@@ -237,14 +273,17 @@ function CheckPage() {
   };
 
   const complete = () => {
+    if (!canComplete || !base) return;
     const prev = checks;
+    // The record's own 반기 점검 mark stays; ticks made here are saved with it.
+    const review = record?.review === true || (reviewOn && !reviewed && allTicked);
     const next: MoneyCheck = {
       id: ym,
       doneAt: new Date().toISOString(),
       checked: checkedCount,
       total: offered.length,
-      snapshot: live,
-      ...(reviewed || (reviewOn && allTicked) ? { review: true } : {}),
+      snapshot: base,
+      ...(review ? { review: true } : {}),
     };
     setChecks(withCheck(checks, next));
     toast.show(done ? '다시 저장했어요' : `${label} 점검 끝`, {
@@ -254,10 +293,21 @@ function CheckPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  // Kept on last month's record whichever month is on screen: no '점검 끝' needed.
   const saveReview = () => {
-    if (!record) return;
     const prev = checks;
-    setChecks(withCheck(checks, { ...record, review: true }));
+    setChecks(
+      withReview(checks, now, {
+        tx,
+        accounts,
+        recurring,
+        budgets,
+        principles,
+        history,
+        usdKrw,
+        subsAt,
+      }),
+    );
     toast.show('반기 점검 끝', {
       variant: 'success',
       action: { label: '되돌리기', onClick: () => setChecks(prev) },
@@ -334,18 +384,20 @@ function CheckPage() {
               >
                 {status}
               </p>
-              <button
-                type="button"
-                onClick={complete}
-                className="tap rounded-full px-2.5 py-1.5"
-                style={{
-                  color: 'var(--color-text-3)',
-                  fontSize: 'var(--text-xs)',
-                  fontWeight: 700,
-                }}
-              >
-                다시 저장
-              </button>
+              {canComplete && (
+                <button
+                  type="button"
+                  onClick={complete}
+                  className="tap rounded-full px-2.5 py-1.5"
+                  style={{
+                    color: 'var(--color-text-3)',
+                    fontSize: 'var(--text-xs)',
+                    fontWeight: 700,
+                  }}
+                >
+                  다시 저장
+                </button>
+              )}
             </div>
             <div className="mt-3 grid grid-cols-2 gap-2">
               <ActionButton icon={<Copy size={16} strokeWidth={2.4} />} onClick={copy}>
@@ -446,9 +498,9 @@ function CheckPage() {
                         fontWeight: 700,
                       }}
                     >
-                      {lentNext.name}{' '}
+                      {lentNext.account.name}{' '}
                       <span className="tnum" style={{ fontWeight: 800 }}>
-                        {fmt(lentNext.balance)}원
+                        {fmt(lentNext.account.balance)}원
                       </span>
                     </p>
                     <p
@@ -456,17 +508,19 @@ function CheckPage() {
                       style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
                     >
                       {[
-                        lentNext.lentAt ? `${shortKey(lentNext.lentAt)} 빌려줌` : null,
-                        lentNext.promisedAt ? `약속 ${shortKey(lentNext.promisedAt)}` : null,
-                        lentNext.checkedAt
-                          ? `확인 ${shortKey(localDayKey(lentNext.checkedAt))}`
+                        lentNext.since ? `${shortKey(lentNext.since)} 빌려줌` : null,
+                        lentNext.account.promisedAt
+                          ? `약속 ${shortKey(lentNext.account.promisedAt)}`
+                          : null,
+                        lentNext.account.checkedAt
+                          ? `확인 ${shortKey(localDayKey(lentNext.account.checkedAt))}`
                           : null,
                       ]
                         .filter(Boolean)
                         .join(' · ') || '날짜 없음'}
                     </p>
                   </div>
-                  <Pill onClick={() => confirmLent(lentNext)}>확인했어요</Pill>
+                  <Pill onClick={() => confirmLent(lentNext.account)}>확인했어요</Pill>
                   <Link
                     href="/receivables"
                     className="tap shrink-0 rounded-full px-3 py-2"
@@ -534,12 +588,12 @@ function CheckPage() {
               return next;
             })
           }
-          canSave={done && !reviewed && allTicked}
+          canSave={!reviewed && allTicked}
           onSave={saveReview}
         />
       )}
 
-      {!done && (
+      {!done && canComplete ? (
         <section className="px-5 pb-10 pt-2">
           <button
             type="button"
@@ -563,8 +617,25 @@ function CheckPage() {
             </p>
           )}
         </section>
+      ) : running && !lastDone ? (
+        // The month still running is closed once it is over; last month's check is open.
+        <section className="px-5 pb-10 pt-2">
+          <Link
+            href={`/check?ym=${lastYm}`}
+            className="tap flex h-12 w-full items-center justify-center rounded-xl"
+            style={{
+              background: 'var(--color-primary-soft)',
+              color: 'var(--color-primary)',
+              fontSize: 'var(--text-base)',
+              fontWeight: 800,
+            }}
+          >
+            {monthLabel(lastYm, now)} 돈 점검
+          </Link>
+        </section>
+      ) : (
+        <div className="pb-8" />
       )}
-      {done && <div className="pb-8" />}
     </>
   );
 }
@@ -698,7 +769,8 @@ function BalanceRow({
   const isCard = account.type === 'card';
   const typed = Number(text.replace(/[,\s원]/g, ''));
   const valid = text.trim() !== '' && Number.isFinite(typed);
-  const diff = valid ? storedBalance(account, typed) - account.balance : 0;
+  // The 보정 저장 would post: none when the two read the same to the won.
+  const diff = valid ? correctionAmount(account, storedBalance(account, typed)) : 0;
 
   useEffect(() => {
     if (editing) input.current?.select();
@@ -941,11 +1013,12 @@ function Review({
   canSave: boolean;
   onSave: () => void;
 }) {
+  const { value: taxpayer } = useTaxpayerType();
   const facts = useMemo(() => {
     const insurance = recurring.filter(
       (r) => (r.cat === 'insurance' || r.cat === 'biz_insurance') && isActiveAt(r, now),
     );
-    const tax = nextTaxDates(now);
+    const tax = nextTaxDates(now, taxpayer);
     const fixed = yearlyFixedCosts(recurring, now, usdKrw);
     const owing = loans.filter((l) => l.remaining > 0);
     const cards = accounts.filter((a) => a.type === 'card');
@@ -953,7 +1026,7 @@ function Review({
       (a) => a.scope === 'personal' && isFriendReceivable(a) && a.balance > 0,
     );
     return { insurance, tax, fixed, owing, cards, lent };
-  }, [recurring, loans, accounts, now, usdKrw]);
+  }, [recurring, loans, accounts, now, usdKrw, taxpayer]);
 
   const dday = (d: Date) => {
     const n = daysUntilKey(localDayKey(d), now);

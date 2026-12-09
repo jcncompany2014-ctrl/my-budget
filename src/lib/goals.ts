@@ -3,11 +3,14 @@
 import { useMemo } from 'react';
 import { useMode } from '@/components/ModeProvider';
 import { useAllAccounts } from '@/lib/accounts';
+import { useLedgerBudgets } from '@/lib/budgets';
 import { daysUntilKey, parseLocalDay } from '@/lib/dates';
+import { plannedMonthlySpend } from '@/lib/emergency';
 import { fmt, fmtShort } from '@/lib/format';
 import { useInvestments } from '@/lib/investments';
 import { averageMonthlySpend, ledgerIndex } from '@/lib/ledger-index';
 import { computeNetWorth } from '@/lib/net-worth';
+import { usePrinciples } from '@/lib/principles';
 import { FX_IDS, type QuoteId, useQuotes } from '@/lib/quotes';
 import { useAllTransactions } from '@/lib/storage';
 import { KEYS } from '@/lib/storage-keys';
@@ -34,8 +37,14 @@ export function useGoals() {
 }
 
 export type GoalProgress = {
-  /** What the goal holds now: its accounts' value, or the typed amount. */
+  /**
+   * What the goal holds now: its accounts' value, or the typed amount. A
+   * 비상금 (kind 'months') holds its accounts less the card bills paid from
+   * them (`cardOwed`), as home's 바로 쓸 돈 does.
+   */
   current: number;
+  /** Card bills taken off a 비상금's accounts; 0 when none. */
+  cardOwed: number;
   /** null when the goal is N months of spending and the spending is not known yet. */
   target: number | null;
   /** current ÷ target in percent (may pass 100), null without a target. */
@@ -57,13 +66,32 @@ const num = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? n : 0
 const AVG_MONTH_DAYS = 365.25 / 12;
 
 /**
+ * What the personal cards owe that is paid out of the accounts in `ids`: a
+ * card's bill comes from its 결제 계좌, or the main account when it names none.
+ */
+export function cardOwedFrom(accounts: readonly Account[], ids: ReadonlySet<string>): number {
+  const personal = (a: Account) => (a.scope ?? 'personal') === 'personal';
+  const main = accounts.find((a) => personal(a) && a.main && a.type !== 'card')?.id;
+  let owed = 0;
+  for (const a of accounts) {
+    if (!personal(a) || a.type !== 'card' || !(a.balance < 0)) continue;
+    const from = a.billingAccountId || main;
+    if (from && ids.has(from)) owed -= a.balance;
+  }
+  return owed;
+}
+
+/**
  * Where a goal stands.
  *
  * - With `accountIds`, the goal follows those accounts: their value now
  *   (an investment account at its holdings' live value, via `accountValue`).
  *   Otherwise the typed `current`.
- * - kind 'months' (비상금): the target is `targetMonths` × the average month
- *   of spending, unknown (null) while that average is.
+ * - kind 'months' (비상금): measured as home measures it — the accounts less
+ *   the card bills paid from them, against `targetMonths` × a month of
+ *   spending (`monthlySpend`: the recorded average, or the plan when that is
+ *   unknown); unknown (null) while neither is.
+ * - The percentage is rounded down: 100% only once it is 달성.
  * - due '' means no deadline: no pace. A deadline past with money still
  *   missing is overdue (daysLeft < 0, remaining > 0).
  */
@@ -79,12 +107,17 @@ export function goalProgress(
   const ids = Array.isArray(goal.accountIds) ? goal.accountIds : [];
   let current = num(goal.current);
   let missing = 0;
+  let cardOwed = 0;
   if (ids.length > 0) {
     current = 0;
     for (const id of ids) {
       const a = ctx.accounts.find((x) => x.id === id);
       if (a) current += num(ctx.accountValue(a));
       else missing += 1;
+    }
+    if (goal.kind === 'months' && (goal.scope ?? 'personal') === 'personal') {
+      cardOwed = cardOwedFrom(ctx.accounts, new Set(ids));
+      current -= cardOwed;
     }
   }
 
@@ -94,14 +127,14 @@ export function goalProgress(
     const spend = ctx.monthlySpend;
     target =
       months > 0 && spend !== null && Number.isFinite(spend) && spend > 0
-        ? Math.round(months * spend)
+        ? Math.ceil(months * spend)
         : null;
   } else {
     const t = num(goal.target);
     target = t > 0 ? t : null;
   }
 
-  const pct = target !== null ? Math.max(0, Math.round((current / target) * 100)) : null;
+  const pct = target !== null ? Math.max(0, Math.floor((current / target) * 100 + 1e-9)) : null;
   const remaining = target !== null ? Math.max(0, target - current) : null;
 
   const today = ctx.today ?? new Date();
@@ -110,7 +143,7 @@ export function goalProgress(
   const due = valid ? dueKey : null;
   const daysLeft = due ? daysUntilKey(due, today) : null;
 
-  const out: GoalProgress = { current, target, pct, remaining, due, daysLeft, missing };
+  const out: GoalProgress = { current, cardOwed, target, pct, remaining, due, daysLeft, missing };
   if (daysLeft !== null && daysLeft > 0 && remaining !== null && remaining > 0) {
     out.perMonth = Math.ceil(remaining / Math.max(1, daysLeft / AVG_MONTH_DAYS));
   }
@@ -151,11 +184,15 @@ export function useGoalProgress(
 ): {
   progress: Map<string, GoalProgress>;
   monthlySpend: number | null;
+  /** `monthlySpend` is the plan (지출 상한, else the budgets), not recorded months — '추정'. */
+  spendEstimated: boolean;
   accountValue: (a: Account) => number;
 } {
   const { accounts } = useAllAccounts();
   const { items: investments } = useInvestments();
   const { tx } = useAllTransactions();
+  const { value: principles } = usePrinciples();
+  const { budgets } = useLedgerBudgets('personal');
 
   // Quotes only for holdings inside accounts a goal follows — nothing to poll otherwise.
   const liveIds = useMemo<QuoteId[]>(() => {
@@ -171,10 +208,14 @@ export function useGoalProgress(
   }, [goals, investments]);
   const { quotes } = useQuotes(liveIds);
 
-  const monthlySpend = useMemo(
-    () => averageMonthlySpend(ledgerIndex(tx), scope)?.avg ?? null,
-    [tx, scope],
-  );
+  // A month of spending as home's 비상금 takes it: recorded months, else (personal) the plan.
+  const spend = useMemo(() => {
+    const avg = averageMonthlySpend(ledgerIndex(tx), scope)?.avg ?? 0;
+    if (avg > 0) return { monthly: avg, estimated: false };
+    const plan = scope === 'personal' ? plannedMonthlySpend(principles, budgets) : 0;
+    return plan > 0 ? { monthly: plan, estimated: true } : { monthly: null, estimated: false };
+  }, [tx, scope, principles, budgets]);
+  const monthlySpend = spend.monthly;
 
   const { accountValue } = computeNetWorth({
     accounts,
@@ -186,5 +227,5 @@ export function useGoalProgress(
   const progress = new Map(
     goals.map((g) => [g.id, goalProgress(g, { accounts, accountValue, monthlySpend })]),
   );
-  return { progress, monthlySpend, accountValue };
+  return { progress, monthlySpend, spendEstimated: spend.estimated, accountValue };
 }

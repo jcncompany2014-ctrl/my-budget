@@ -26,17 +26,18 @@ import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import EmptyState from '@/components/ui/EmptyState';
 import { findAccount, useAllAccounts } from '@/lib/accounts';
-import { useLedgerBudgets } from '@/lib/budgets';
+import { isThinMonth, useLedgerBudgets } from '@/lib/budgets';
 import { CATEGORIES } from '@/lib/categories';
 import { monthKeyOf, monthlyClosing, parseMonthKey, rowsOfMonth } from '@/lib/closing';
 import { downloadCSV, transactionsToCSV } from '@/lib/csv';
 import { fmt, fmtShort } from '@/lib/format';
+import { monthKeyOffset } from '@/lib/ledger-index';
 import {
   buildMoneySnapshot,
   checkFor,
+  frozenSnapshot,
   isDone,
   type MoneySnapshot,
-  snapshotOf,
   summaryRows,
   useMoneyChecks,
 } from '@/lib/money-check';
@@ -108,6 +109,14 @@ function ClosingPage() {
   const isFutureNext = new Date(year, month + 1, 1) > now;
   const label = `${month + 1}월`;
   const positive = data.net >= 0;
+  // The month still running reads 'N일까지', compared with last month up to the same day.
+  const asOf = data.asOfDay;
+  const elapsed = asOf ?? data.daysInMonth;
+  // Card capture off for most of the month: its rate and quiet days say nothing (personal only —
+  // a business records on its own rhythm).
+  const thin = mode === 'personal' && isThinMonth(data.loggedDays, elapsed);
+  const logged = `${data.loggedDays}/${elapsed}일 기록`;
+  const prevWord = asOf ? '지난 달 이맘때' : '지난 달';
 
   const exportCsv = async () => {
     const rows = rowsOfMonth(tx, ym);
@@ -193,9 +202,11 @@ function ClosingPage() {
                   <p
                     style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.04em', opacity: 0.9 }}
                   >
-                    {label} {mode === 'business' ? '영업이익' : '순수익'}
+                    {label}
+                    {asOf ? ` ${asOf}일까지` : ''} {mode === 'business' ? '영업이익' : '순수익'}
+                    {thin ? ` · ${logged}` : ''}
                   </p>
-                  {data.savingsRate !== null && (
+                  {data.savingsRate !== null && !thin && (
                     <span
                       className="tnum inline-flex items-center gap-1 rounded-full px-2.5 py-1"
                       style={{
@@ -246,15 +257,15 @@ function ClosingPage() {
 
           {/* Stat tiles */}
           <section className="grid grid-cols-2 gap-2.5 px-5 pb-3">
+            <Tile label="기록한 날" value={`${data.loggedDays}일`} sub={`${elapsed}일 중`} />
             <Tile
-              label="기록한 날"
-              value={`${data.loggedDays}일`}
-              sub={`${data.daysInMonth}일 중`}
+              label="무지출 데이"
+              value={thin ? '—' : `${data.noSpendDays}일`}
+              sub={thin ? logged : '지출 0원인 날'}
             />
-            <Tile label="무지출 데이" value={`${data.noSpendDays}일`} sub="지출 0원인 날" />
             <Tile label="하루 평균" value={`${fmtShort(data.avgDailySpend)}원`} sub="지출 기준" />
             <Tile
-              label="지난 달 대비"
+              label={`${prevWord} 대비`}
               value={
                 data.expenseDeltaPct === null
                   ? '—'
@@ -262,7 +273,7 @@ function ClosingPage() {
               }
               sub={
                 data.prevExpense > 0
-                  ? `지난 달 ${fmtShort(data.prevExpense)}원`
+                  ? `지난 달${asOf ? ` ${asOf}일까지` : ''} ${fmtShort(data.prevExpense)}원`
                   : '비교할 기록 없음'
               }
             />
@@ -298,8 +309,8 @@ function ClosingPage() {
                         >
                           {data.expense > 0 ? Math.round((c.amount / data.expense) * 100) : 0}% ·{' '}
                           {c.deltaPct === null
-                            ? '지난 달 없음'
-                            : `지난 달 ${fmtShort(c.prevAmount)}원`}
+                            ? `${prevWord} 없음`
+                            : `${prevWord} ${fmtShort(c.prevAmount)}원`}
                         </p>
                       </div>
                       <div className="text-right">
@@ -313,7 +324,7 @@ function ClosingPage() {
                           <p
                             style={{ color: 'var(--color-text-3)', fontSize: 11, fontWeight: 700 }}
                           >
-                            지난 달과 같음
+                            {asOf ? '지난 달 이맘때와 같음' : '지난 달과 같음'}
                           </p>
                         )}
                         {c.deltaPct !== null && c.deltaPct !== 0 && (
@@ -414,7 +425,7 @@ function ClosingPage() {
 
 /**
  * 골격 점검: the month's 돈 점검 figures — frozen when the check was done (or
- * written automatically), otherwise computed now.
+ * written automatically) after the month ended, otherwise computed now.
  */
 function MoneyFrame({ ym, now }: { ym: string; now: Date }) {
   const toast = useToast();
@@ -426,7 +437,8 @@ function MoneyFrame({ ym, now }: { ym: string; now: Date }) {
   const { value: history } = useNetWorthHistory();
   const { items: checks } = useMoneyChecks();
   const record = checkFor(checks, ym);
-  const frozen = snapshotOf(record);
+  // A record saved before the month was over holds part of it: not this month's figures.
+  const frozen = frozenSnapshot(record);
   const live = useMemo<MoneySnapshot | null>(
     () =>
       frozen
@@ -468,7 +480,7 @@ function MoneyFrame({ ym, now }: { ym: string; now: Date }) {
               className="tnum"
               style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 2 }}
             >
-              {done ? '점검 때 숫자' : record?.auto ? '자동 기록 숫자' : '지금 숫자'}
+              {frozen ? (done ? '점검 때 숫자' : '자동 기록 숫자') : '지금 숫자'}
             </p>
           </div>
           <button
@@ -485,7 +497,9 @@ function MoneyFrame({ ym, now }: { ym: string; now: Date }) {
             <Copy size={12} strokeWidth={2.6} />
             요약 복사
           </button>
-          {!done && (
+          {/* Only last month is checked from here: the month running is not over, and an
+              older one has no balances of its own left to confirm. */}
+          {!done && ym === monthKeyOffset(-1, now) && (
             <Link
               href={`/check?ym=${ym}`}
               className="tap rounded-full px-3 py-1.5 print:hidden"

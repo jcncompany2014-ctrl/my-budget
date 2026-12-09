@@ -11,7 +11,7 @@ export default function MonthLine({ footer }: { footer: SkeletonFooter }) {
   const strong = { color: 'var(--color-text-1)', fontWeight: 800 } as const;
   return (
     <Link
-      href="/reports/monthly"
+      href={`/reports/closing?ym=${footer.ym}`}
       className="tap tnum mt-1.5 block rounded-xl px-3 py-2.5"
       style={{
         background: 'var(--color-gray-50)',

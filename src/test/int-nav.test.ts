@@ -166,18 +166,12 @@ describe('every screen can be reached', () => {
   });
 
   it('keeps links off redirect-only routes', () => {
-    // MonthLine (home) still points at /reports/monthly — noted for its owner.
-    const known = new Set([
-      `/reports/monthly|${path.join(SRC, 'components', 'home', 'MonthLine.tsx')}`,
-    ]);
     const stray: string[] = [];
     for (const [file, links] of LINKS) {
       const owner = ownerOf(file);
       if (owner !== null && REDIRECT_ONLY.has(owner)) continue;
       for (const l of links) {
-        if (REDIRECT_ONLY.has(l) && !known.has(`${l}|${file}`)) {
-          stray.push(`${l} in ${path.relative(ROOT, file)}`);
-        }
+        if (REDIRECT_ONLY.has(l)) stray.push(`${l} in ${path.relative(ROOT, file)}`);
       }
     }
     expect(stray).toEqual([]);

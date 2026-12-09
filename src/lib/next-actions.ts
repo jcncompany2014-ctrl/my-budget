@@ -1,12 +1,19 @@
 'use client';
 
-import { isSpendable } from '@/lib/account-kinds';
+import { checkableAccounts } from '@/lib/balance-check';
 import { hasBilling } from '@/lib/card-billing';
-import { daysUntilKey, localDayKey } from '@/lib/dates';
+import { daysUntilKey } from '@/lib/dates';
 import { fmtShort } from '@/lib/format';
 import { holdsReady } from '@/lib/holds';
 import { monthKeyOffset } from '@/lib/ledger-index';
-import { checkFor, checkMonthKey, isDone, type MoneyCheck } from '@/lib/money-check';
+import {
+  checkFor,
+  checkMonthKey,
+  checkWindow,
+  isDone,
+  type MoneyCheck,
+  reviewDone,
+} from '@/lib/money-check';
 import { isOwnerLoanDebt } from '@/lib/owner-ledger';
 import type { Principles } from '@/lib/principles';
 import { KEYS } from '@/lib/storage-keys';
@@ -47,25 +54,8 @@ function subjectParticle(word: string): '이' | '가' {
   return code % 28 === 0 ? '가' : '이';
 }
 
-/**
- * The days of the month last month's 돈 점검 is offered: the check day
- * (principles.checkDay, 1–28) and the six after it, within the month — days
- * 1–7 with the check on the 1st.
- */
-export function checkWindow(checkDay: number, now: Date): { from: number; to: number } {
-  const from = Math.min(28, Math.max(1, Math.round(checkDay) || 1));
-  const last = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  return { from, to: Math.min(from + 6, last) };
-}
-
-/** Whether a check marked as the twice-yearly review covers this month. */
-function reviewDone(checks: readonly MoneyCheck[], ym: string, lastYm: string): boolean {
-  return checks.some((c) => {
-    if (c.review !== true) return false;
-    if (c.id === ym || c.id === lastYm) return true;
-    return typeof c.doneAt === 'string' && localDayKey(c.doneAt).slice(0, 7) === ym;
-  });
-}
+/** The check week (lib/money-check.ts), where it was first defined. */
+export { checkWindow };
 
 const isStale = (checkedAt: string | undefined, now: Date) => {
   if (!checkedAt) return true;
@@ -95,24 +85,30 @@ export function nextActions(input: NextActionInput): NextAction[] {
     });
   }
 
+  // Last month's check screen: a plain /check opens it in the first week
+  // whatever the check day; past that the link names the month.
+  const lastCheck = checkMonthKey(now) === lastYm ? '/check' : `/check?ym=${lastYm}`;
+
   // 2. The week from the check day: last month's 돈 점검. The automatic record
-  // written from the 8th (a skipped check) does not count: the check replaces it.
+  // written from the 8th (a skipped check) does not count: the check replaces
+  // it. Neither does one saved before the month was over (isDone).
   if (checkWeek && !isDone(checkFor(input.checks, lastYm))) {
     out.push({
       id: `check:${lastYm}`,
       text: `${Number(lastYm.slice(5))}월 돈 점검 · 2분`,
-      // Past the first week the check screen opens this month unless told otherwise.
-      href: checkMonthKey(now) === lastYm ? '/check' : `/check?ym=${lastYm}`,
+      href: lastCheck,
     });
   }
 
-  // 3. The twice-yearly 보험 · 세금 · 고정비 review.
+  // 3. The twice-yearly 보험 · 세금 · 고정비 review. It opens on last month's
+  // check — a month that is over — and is kept there (withReview), so it
+  // never asks to close the month still running.
   const month = now.getMonth() + 1;
-  if (input.principles.reviewMonths.includes(month) && !reviewDone(input.checks, ym, lastYm)) {
+  if (input.principles.reviewMonths.includes(month) && !reviewDone(input.checks, now)) {
     out.push({
       id: `review:${ym}`,
       text: `${month <= 6 ? '상반기' : '하반기'} 점검 · 보험 · 세금 · 고정비`,
-      href: '/check?review=1',
+      href: lastCheck === '/check' ? '/check?review=1' : `${lastCheck}&review=1`,
     });
   }
 
@@ -126,10 +122,11 @@ export function nextActions(input: NextActionInput): NextAction[] {
     });
   }
 
-  // 5. A loan without its rate or payment day: interest and payments are not counted.
+  // 5. A loan without its rate or payment day: interest and payments are not
+  // counted. A 0% rate (가족 무이자) is a rate: the editor starts at 4%.
   for (const l of loans) {
     if (!(l.remaining > 0) || isOwnerLoanDebt(l)) continue;
-    if (l.rate > 0 && l.paymentDay) continue;
+    if (Number.isFinite(l.rate) && l.rate >= 0 && l.paymentDay) continue;
     out.push({
       id: `loan-terms:${l.id}`,
       text: `${l.name} 조건이 비어 있어요`,
@@ -161,10 +158,11 @@ export function nextActions(input: NextActionInput): NextAction[] {
     });
   }
 
-  // 8. Outside the check's week: balances nobody has confirmed for a while.
+  // 8. Outside the check's week: balances nobody has confirmed for a while —
+  // counted over the accounts /check lists, so confirming them there clears it.
   if (!checkWeek) {
-    const stale = accounts.filter(
-      (a) => isSpendable(a, input.recurring) && isStale(a.checkedAt, now),
+    const stale = checkableAccounts(accounts, input.recurring).filter((a) =>
+      isStale(a.checkedAt, now),
     ).length;
     if (stale > 0) out.push({ id: `balances:${ym}`, text: `잔액 확인 ${stale}개`, href: '/check' });
   }

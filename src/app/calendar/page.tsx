@@ -10,7 +10,7 @@ import TopBar from '@/components/TopBar';
 import TxRow from '@/components/TxRow';
 import { useAllAccounts } from '@/lib/accounts';
 import { localDayKey, todayKey } from '@/lib/dates';
-import { fmt, fmtShort } from '@/lib/format';
+import { fmt, fmtShort, isIncome, isPersonalInflow } from '@/lib/format';
 import { type Scheduled, scheduledByDay } from '@/lib/insights';
 import { type DayAgg, dayAgg, ledgerIndex, monthAgg } from '@/lib/ledger-index';
 import { useLoans } from '@/lib/loans';
@@ -26,9 +26,26 @@ const MAX_AHEAD = 1;
 
 // Month and day in view. The page remounts when a row is opened and closed;
 // this keeps the user's place across that. `undefined` = not chosen yet.
-const view: { offset: number; day: string | null | undefined } = { offset: 0, day: undefined };
+// `base` is the month the place was kept in.
+const view: { base: string; offset: number; day: string | null | undefined } = {
+  base: '',
+  offset: 0,
+  day: undefined,
+};
 
-type DayEntry = { agg: DayAgg; rows: Transaction[] };
+/** The kept place — unless it was kept in another month: then this month, and today. */
+function keptView(today: string) {
+  const ym = today.slice(0, 7);
+  if (view.base !== ym) {
+    view.base = ym;
+    view.offset = 0;
+    view.day = undefined;
+  }
+  return view;
+}
+
+/** A day's totals and rows; `inflow` is money in as the month's totals count it. */
+type DayEntry = { agg: DayAgg; rows: Transaction[]; inflow: number };
 
 export default function CalendarPage() {
   const router = useRouter();
@@ -39,11 +56,12 @@ export default function CalendarPage() {
   const { accounts } = useAllAccounts();
   // A string, not a Date: the memos below follow the day, not every render.
   const today = todayKey();
-  const [offset, setOffsetState] = useState(view.offset);
+  const [offset, setOffsetState] = useState(() => keptView(today).offset);
   // Today is open by default so the day's transactions show without a tap.
-  const [selectedDay, setSelectedDayState] = useState<string | null>(() =>
-    view.day !== undefined ? view.day : today,
-  );
+  const [selectedDay, setSelectedDayState] = useState<string | null>(() => {
+    const kept = keptView(today);
+    return kept.day !== undefined ? kept.day : today;
+  });
   const setOffset = (fn: (o: number) => number) => {
     view.offset = fn(view.offset);
     setOffsetState(view.offset);
@@ -79,16 +97,22 @@ export default function CalendarPage() {
     return rows;
   }, [month]);
 
-  // One pass per ledger change: each day's totals (ledger index) and its rows.
+  // One pass per ledger change: each day's totals (ledger index), its rows and
+  // its money in — personal counts 대표 보수, as home and 결산 do (monthAgg.inflow).
   const idx = useMemo(() => ledgerIndex(allTx), [allTx]);
   const byDay = useMemo(() => {
+    const moneyIn = mode === 'personal' ? isPersonalInflow : isIncome;
     const map = new Map<string, DayEntry>();
     for (const t of allTx) {
       if ((t.scope ?? 'personal') !== mode) continue;
       const k = localDayKey(t.date);
-      const e = map.get(k);
+      let e = map.get(k);
       if (e) e.rows.push(t);
-      else map.set(k, { agg: dayAgg(idx, mode, k), rows: [t] });
+      else {
+        e = { agg: dayAgg(idx, mode, k), rows: [t], inflow: 0 };
+        map.set(k, e);
+      }
+      if (moneyIn(t)) e.inflow += t.amount;
     }
     return map;
   }, [allTx, idx, mode]);
@@ -216,13 +240,13 @@ export default function CalendarPage() {
         </div>
         <div className="rounded-2xl p-3" style={{ background: 'var(--color-card)' }}>
           <p className="text-[11px] font-medium" style={{ color: 'var(--color-text-3)' }}>
-            수입
+            {mode === 'personal' ? '들어온 돈' : '수입'}
           </p>
           <p
             className="tnum mt-0.5 text-sm font-extrabold"
             style={{ color: 'var(--color-primary)' }}
           >
-            +{fmt(monthTotals.income)}원
+            +{fmt(monthTotals.inflow)}원
           </p>
         </div>
       </section>
@@ -258,7 +282,8 @@ export default function CalendarPage() {
                   if (!cell.day || !cell.key) {
                     return <div key={ci} />;
                   }
-                  const data = byDay.get(cell.key)?.agg;
+                  const entry = byDay.get(cell.key);
+                  const data = entry?.agg;
                   const due = scheduled.get(cell.key);
                   const dueOut = due
                     ? due.reduce((s, x) => (x.amount < 0 ? s - x.amount : s), 0)
@@ -306,12 +331,12 @@ export default function CalendarPage() {
                             -{fmtShort(data.expense)}
                           </span>
                         )}
-                        {data && data.income > 0 && (
+                        {entry && entry.inflow > 0 && (
                           <span
                             className="tnum font-bold"
                             style={{ color: isSelected ? onTint : 'var(--color-primary)' }}
                           >
-                            +{fmtShort(data.income)}
+                            +{fmtShort(entry.inflow)}
                           </span>
                         )}
                         {dueOut > 0 && (

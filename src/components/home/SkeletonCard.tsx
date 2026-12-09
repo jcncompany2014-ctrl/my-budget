@@ -78,11 +78,17 @@ export default function SkeletonCard() {
   });
   const debt = nw.loanDebt + nw.creditLineUsed - nw.cardDebt;
   const empty = mine.accounts.length === 0 && mine.investments.length === 0 && debt === 0;
-  // Home is where the app opens, so this is where the day's value is kept.
+  // Home is where the app opens, so this is where the day's value is kept —
+  // never one worked out while a holding's exchange rate is missing.
   useRecordNetWorth(
     'personal',
     nw.net,
-    accountsReady && investmentsReady && loansReady && creditLinesReady && !empty,
+    accountsReady &&
+      investmentsReady &&
+      loansReady &&
+      creditLinesReady &&
+      !empty &&
+      nw.fxWaiting === 0,
   );
 
   // The investment accounts' live values as one key: a tick that moves none of them recomputes nothing.

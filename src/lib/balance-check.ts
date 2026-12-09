@@ -197,3 +197,26 @@ export function checkedSince(a: Pick<Account, 'checkedAt'>, since: Date): boolea
   const t = Date.parse(a.checkedAt);
   return Number.isFinite(t) && t >= since.getTime();
 }
+
+/**
+ * What a tap on '맞아요' writes. Not confirmed since `since`: a stamp, and
+ * `visit` remembers the stamp it replaced (once per visit — a 고치기 records
+ * it too). Confirmed: off again — back to that remembered stamp when it was
+ * not a confirmation itself, else no stamp, with `undo` holding the one that
+ * was there so the caller can offer it back. A confirmation from before the
+ * visit is never erased silently.
+ */
+export function confirmTap(
+  a: Pick<Account, 'id' | 'checkedAt'>,
+  since: Date,
+  visit: Map<string, string | undefined>,
+  now: Date = new Date(),
+): { checkedAt: string | undefined; undo?: string } {
+  if (!checkedSince(a, since)) {
+    if (!visit.has(a.id)) visit.set(a.id, a.checkedAt);
+    return { checkedAt: now.toISOString() };
+  }
+  const before = visit.get(a.id);
+  if (visit.has(a.id) && !checkedSince({ checkedAt: before }, since)) return { checkedAt: before };
+  return { checkedAt: undefined, undo: a.checkedAt };
+}

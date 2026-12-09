@@ -14,10 +14,11 @@ import EmptyState from '@/components/ui/EmptyState';
 import Sheet from '@/components/ui/Sheet';
 import { CATEGORIES, expenseCategoriesByScope } from '@/lib/categories';
 import { localDayKey } from '@/lib/dates';
-import { fmt, isExpense, isIncome } from '@/lib/format';
+import { fmt, isExpense, isIncome, isPersonalInflow } from '@/lib/format';
 import {
   patchTransactions,
   removeTransactions,
+  updateTransactions,
   useAllTransactions,
   useTransactions,
 } from '@/lib/storage';
@@ -101,9 +102,11 @@ export default function ListPage() {
     });
   }, [tx, inMonth, filter, query]);
 
-  // The month's totals, whatever filter or search is applied below them.
+  // The month's totals, whatever filter or search is applied below them. Personal
+  // money in counts 대표 보수, as home and 결산 do.
+  const moneyIn = mode === 'personal' ? isPersonalInflow : isIncome;
   const expense = inMonth.filter(isExpense).reduce((s, t) => s + Math.abs(t.amount), 0);
-  const income = inMonth.filter(isIncome).reduce((s, t) => s + t.amount, 0);
+  const income = inMonth.filter(moneyIn).reduce((s, t) => s + t.amount, 0);
 
   // Future-dated rows (a planned payment) must be reachable too.
   const maxOffset = useMemo(() => {
@@ -150,9 +153,23 @@ export default function ListPage() {
   };
 
   const bulkChangeCategory = (catId: string) => {
-    patchTransactions([...selected], { cat: catId });
-    toast.show(`${selected.size}건 카테고리 변경 완료`, 'success');
+    // The picker offers spending categories: money in and transfer legs keep theirs.
+    const fit = tx.filter((t) => selected.has(t.id) && t.amount < 0 && !t.transferPairId);
     exitBulk();
+    if (fit.length === 0) {
+      toast.show('지출만 바꿀 수 있어요', 'info');
+      return;
+    }
+    const skipped = selected.size - fit.length;
+    const before = fit.map((t): [string, Partial<Transaction>] => [t.id, { cat: t.cat }]);
+    patchTransactions(
+      fit.map((t) => t.id),
+      { cat: catId },
+    );
+    toast.show(`${fit.length}건 카테고리 변경 완료${skipped > 0 ? ` · ${skipped}건 제외` : ''}`, {
+      variant: 'success',
+      action: { label: '되돌리기', onClick: () => updateTransactions(before) },
+    });
   };
 
   const bulkDelete = () => {
@@ -256,7 +273,7 @@ export default function ListPage() {
         </div>
         <div className="rounded-2xl p-3" style={{ background: 'var(--color-card)' }}>
           <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}>
-            수입
+            {mode === 'personal' ? '들어온 돈' : '수입'}
           </p>
           <Money
             value={income}
