@@ -10,14 +10,20 @@ import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { useAccounts } from '@/lib/accounts';
-import { noticeTwin, noticeTwinTitle } from '@/lib/auto-categorize';
+import { noticeTwinTitle } from '@/lib/auto-categorize';
 import { CATEGORIES, expenseCategoriesByScope, incomeCategoriesByScope } from '@/lib/categories';
 import { useCategoryRules } from '@/lib/category-rules';
 import { defaultAccountId } from '@/lib/default-account';
+import { handEntryTwin } from '@/lib/dup-guard';
 import { useFavorites } from '@/lib/favorites';
 import { fmt } from '@/lib/format';
 import { addHold, decideAtLabel, makeHold, useHolds } from '@/lib/holds';
-import { previewNotification } from '@/lib/inbox';
+import {
+  cancelCategory,
+  closeLogEntryByHand,
+  previewNotification,
+  takeQuickAddNotice,
+} from '@/lib/inbox';
 import { parseHoldText, parseQuickText, quickCategory, resolveQuick } from '@/lib/quick-parse';
 import { canReimburse, toBusinessPatch } from '@/lib/reimburse';
 import { allTransactions, useAllTransactions } from '@/lib/storage';
@@ -34,6 +40,8 @@ type Parsed = {
   type: 'expense' | 'income';
   /** Set when a pasted card notification named the card. */
   acc?: string;
+  /** A pasted 승인취소: money back, filed as 환불 or against a business cost — never 매출. */
+  cancel?: boolean;
 };
 
 /** A pasted card/pay notification ("신한카드(1234)승인 … 12,500원 … GS25") read by the inbox parser. */
@@ -51,6 +59,7 @@ function parseNotificationText(raw: string): Parsed | null {
     catScope: cat ? (account?.scope ?? 'personal') : null,
     type: n.kind === 'cancel' ? 'income' : 'expense',
     acc: account?.id,
+    cancel: n.kind === 'cancel' || undefined,
   };
 }
 
@@ -79,12 +88,21 @@ function QuickAddPage() {
     row: Transaction;
     tx: Transaction;
     message: string;
+    entry?: string;
   } | null>(null);
-  // ?text= arrives from the auto-record inbox ("못 읽은 알림 → 직접 입력"). Applied
+  // The auto-record entry this was opened from (자동 기록 내역 → 기록 · 직접 입력):
+  // it closes on the row saved here.
+  const [entry, setEntry] = useState<string | null>(null);
+  // Its text is handed over in this tab's storage, never in the address (that
+  // reaches request logs); ?text= still works for a link from elsewhere. Applied
   // after mount: parsing reads accounts from localStorage, which the server render lacks.
   const presetText = search.get('text');
   useEffect(() => {
-    if (presetText) setText(presetText);
+    const handed = takeQuickAddNotice();
+    if (handed) {
+      setText(handed.text);
+      setEntry(handed.id);
+    } else if (presetText) setText(presetText);
   }, [presetText]);
 
   // "보류 에어팟 35만": written down for the 보류함, not recorded as spent.
@@ -128,10 +146,11 @@ function QuickAddPage() {
   }, [parsed, accPick, allAccounts, accounts, history, mode]);
 
   const scope = account?.scope ?? mode;
+  // A business 승인취소 lowers the cost it came back from: picked among the costs.
+  const asCost = parsed?.type !== 'income' || (!!parsed.cancel && scope === 'business');
   const catChoices = useMemo(
-    () =>
-      parsed?.type === 'income' ? incomeCategoriesByScope(scope) : expenseCategoriesByScope(scope),
-    [parsed?.type, scope],
+    () => (asCost ? expenseCategoriesByScope(scope) : incomeCategoriesByScope(scope)),
+    [asCost, scope],
   );
   // A pick made for spending does not carry over once the line reads as income,
   // and a guess made for one ledger is made again when the account is in the other.
@@ -139,6 +158,7 @@ function QuickAddPage() {
     if (!parsed) return '';
     if (catPick && catChoices.some((c) => c.id === catPick)) return catPick;
     if (parsed.cat && parsed.catScope === scope) return parsed.cat;
+    if (parsed.cancel) return cancelCategory(parsed.merchant, scope);
     return quickCategory(parsed.merchant, scope, parsed.type, history, rules);
   }, [parsed, catPick, catChoices, scope, history, rules]);
   const accChoices = useMemo(
@@ -148,21 +168,19 @@ function QuickAddPage() {
 
   const myFavorites = favorites.filter((f) => f.scope === mode);
 
-  const save = (tx: Transaction, message: string, force = false) => {
+  /** `from`: the auto-record entry this row writes down — it closes on the row. */
+  const save = (tx: Transaction, message: string, force = false, from?: string) => {
     if (!force) {
-      // The card notice may have recorded this payment already — on that day,
-      // for a back-dated line; for a 대납 one, in the card's ledger too.
-      const rows = allTransactions();
-      const draft = { amount: tx.amount, date: tx.date };
-      const row =
-        noticeTwin(rows, { ...draft, scope: tx.scope ?? 'personal' }) ??
-        (tx.reimburse ? noticeTwin(rows, { ...draft, scope: 'personal' }) : undefined);
+      // The card notice may have recorded this payment already: in this ledger
+      // or on this very account — that day, for a back-dated line.
+      const row = handEntryTwin(allTransactions(), tx);
       if (row) {
-        setTwin({ row, tx, message });
+        setTwin({ row, tx, message, entry: from });
         return;
       }
     }
     add(tx);
+    const reopen = from ? closeLogEntryByHand(from, tx) : undefined;
     toast.show(message, {
       variant: 'success',
       durationMs: 4500,
@@ -170,6 +188,7 @@ function QuickAddPage() {
         label: '되돌리기',
         onClick: () => {
           remove(tx.id);
+          reopen?.();
           toast.show('취소됨', 'info');
         },
       },
@@ -214,8 +233,12 @@ function QuickAddPage() {
         memo: '',
         acc: account.id,
         scope: account.scope,
+        // When it was saved: a notice that comes in later knows it was typed after.
+        createdAt: new Date().toISOString(),
       },
       '저장 완료',
+      false,
+      entry ?? undefined,
     );
   };
 
@@ -230,15 +253,17 @@ function QuickAddPage() {
       toast.show('계좌가 없어요', 'error');
       return;
     }
+    const now = new Date().toISOString();
     const tx: Transaction = {
       id: 'tn-' + Date.now().toString(36),
-      date: new Date().toISOString(),
+      date: now,
       amount: f.type === 'expense' ? -f.amount : f.amount,
       cat: f.cat,
       merchant: f.name,
       memo: '',
       acc,
       scope: f.scope,
+      createdAt: now,
     };
     // Saved from a 사업 대납 entry: filed as 대납 again, paid with the personal card.
     if (f.reimburse && canReimburse(tx, allAccounts)) {
@@ -536,7 +561,7 @@ function QuickAddPage() {
         onConfirm={() => {
           const pending = twin;
           setTwin(null);
-          if (pending) save(pending.tx, pending.message, true);
+          if (pending) save(pending.tx, pending.message, true, pending.entry);
         }}
       />
     </>

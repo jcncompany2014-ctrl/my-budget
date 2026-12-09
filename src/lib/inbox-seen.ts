@@ -12,7 +12,9 @@ import { readStorageValue, writeStorageValue } from '@/lib/store-factory';
  * lacks rows this device imported; without this, their notices — still on the
  * server — would be skipped as "already imported" and then acknowledged, i.e.
  * deleted without ever reaching the ledger. Rows that do exist are not added
- * twice: import checks for the `ntf-<id>` row first.
+ * twice: import checks for the `ntf-<id>` row first — and for the row the
+ * notice's own log entry points at, under whatever id the app gave it since
+ * (a 정기결제 or loan payment it took the row as, a row typed by hand).
  *
  * Notices the restored log says were dealt with without a row to bring back
  * (matched to another row, cancelled, skipped) stay seen: planning one again

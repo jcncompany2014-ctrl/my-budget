@@ -1,7 +1,6 @@
 'use client';
 
 import { ensureAutoRecurring } from '@/lib/auto-recurring';
-import { SERVER_BACKUP_KEY } from '@/lib/backup';
 import { BACKUP_STALLED, parseServerQueues, type ServerQueues } from '@/lib/capture-health';
 import { issuerKind, type ParseResult, parseCardNotification } from '@/lib/card-notification';
 import { CATEGORY_RULES_KEY, type CategoryRule, withRule } from '@/lib/category-rules';
@@ -18,6 +17,7 @@ import {
   resolveAccount,
   resolveCategory,
   sameCard,
+  skipLabel,
 } from '@/lib/inbox-import';
 import { colorFor } from '@/lib/institutions';
 import { adjustAccountBalance, isHistoryOnly } from '@/lib/integrity';
@@ -25,8 +25,10 @@ import { fxIdOf, fxRateToKRW, latestQuoteTs } from '@/lib/quotes';
 import { canReimburse, toBusinessPatch } from '@/lib/reimburse';
 import {
   type BackupResult,
+  backupUnusable,
   forgetServerBackups,
-  type ServerBackupState,
+  GIVE_UP_AFTER,
+  serverBackupState,
   syncServerBackup,
 } from '@/lib/server-backup';
 import {
@@ -44,7 +46,15 @@ import {
   readStorageValue,
   writeStorageValue,
 } from '@/lib/store-factory';
-import type { Account, CardRef, CustomCategory, Scope, Transaction } from '@/lib/types';
+import type {
+  Account,
+  CardRef,
+  CustomCategory,
+  Loan,
+  RecurringItem,
+  Scope,
+  Transaction,
+} from '@/lib/types';
 
 /**
  * Client half of card-notification auto-record: owns the secret inbox key,
@@ -73,6 +83,11 @@ export type SyncSummary = {
   cancelled: number;
   refunds: number;
   duplicates: number;
+  /**
+   * Notices that found their charge already in the ledger from before this
+   * batch — typed in, posted by the app, or recorded by an earlier notice.
+   */
+  matched?: number;
   unparsed: number;
   /** Texts that were not payments (bill notices, transfers). */
   skipped: number;
@@ -91,6 +106,7 @@ const NOTHING: SyncSummary = {
   cancelled: 0,
   refunds: 0,
   duplicates: 0,
+  matched: 0,
   unparsed: 0,
   skipped: 0,
   bills: 0,
@@ -154,21 +170,17 @@ function failStatus(error: string) {
   });
 }
 
-/** Failures in a row after which the server backup gives up (server-backup.ts GIVE_UP_AFTER). */
-const BACKUP_GIVE_UP = 5;
-/** Answers trying again does not change (server-backup.ts upload): too large, bad request, no store. */
-const BACKUP_UNUSABLE = /^http-(400|413|503)$/;
-
 /**
  * Whether the server backup has stopped taking this ledger, from its own
- * state. Once marked it stays so until an upload goes through; before that,
- * only a backup that has given up counts — a retry under way is not news.
- * Switched off or waiting on the user's pick (home says that one itself): no.
+ * state for this address. Once marked it stays so until an upload goes
+ * through; before that, only a backup that has given up counts — a retry
+ * under way is not news. Switched off or waiting on the user's pick (home
+ * says that one itself): no.
  */
 function backupStalled(marked: boolean): boolean {
-  const st = readStorageValue<ServerBackupState>(SERVER_BACKUP_KEY, {});
+  const st = serverBackupState();
   if (st.off || st.held || !st.lastError) return false;
-  return marked || (st.fails ?? 0) >= BACKUP_GIVE_UP || BACKUP_UNUSABLE.test(st.lastError);
+  return marked || (st.fails ?? 0) >= GIVE_UP_AFTER || backupUnusable(st);
 }
 
 /** What an upload said, for capture health: a refused one is shown, one that went through clears it. */
@@ -319,6 +331,8 @@ function buildContext(): ImportContext {
     log,
     claimed: log.flatMap((e) => (e.status === 'duplicate' && e.txId ? [e.txId] : [])),
     ignore: readStorageValue<IgnoredCard[]>(KEYS.cardIgnore, []),
+    recurring: readStorageValue<RecurringItem[]>(KEYS.recurring, []),
+    loans: readStorageValue<Loan[]>(KEYS.loans, []),
   };
 }
 
@@ -372,9 +386,26 @@ function applyRows(plan: ImportPlan): string[] {
   return linked;
 }
 
+/** Earlier entries the plan settled, changed in place: a 승인취소 whose approval came in after it. */
+function relogEntries(relog: ImportPlan['relog']) {
+  if (!relog?.length) return;
+  const patches = new Map<string, Partial<InboxLogEntry>>();
+  for (const { id, patch } of relog) patches.set(id, { ...patches.get(id), ...patch });
+  const log = readStorageValue<InboxLogEntry[]>(KEYS.inboxLog, []);
+  if (!log.some((e) => patches.has(e.id))) return;
+  writeStorageValue(
+    KEYS.inboxLog,
+    log.map((e) => {
+      const patch = patches.get(e.id);
+      return patch ? { ...e, ...patch } : e;
+    }),
+  );
+}
+
 function applyPlan(plan: ImportPlan): string[] {
   const linked = applyRows(plan);
   prependLog([...plan.log].reverse()); // newest first
+  relogEntries(plan.relog);
   return linked;
 }
 
@@ -385,12 +416,26 @@ function summarize(plan: ImportPlan, linked: string[]): SyncSummary {
     const t = l.status === 'added' && l.txId ? kept.get(l.txId) : undefined;
     return t ? [t] : [];
   });
+  // A second notice for a charge this batch recorded is only the same news twice;
+  // one whose row is gone (deleted, cancelled) found nothing written down.
+  const recorded = new Set(plan.log.flatMap((l) => (l.status === 'added' ? [l.txId] : [])));
+  const echoes = plan.log.flatMap((l) =>
+    l.status === 'duplicate' && l.txId && !recorded.has(l.txId) ? [l.txId] : [],
+  );
+  let matched = 0;
+  if (echoes.length > 0) {
+    const ids = new Set(allTransactions().map((t) => t.id));
+    matched = echoes.filter((id) => ids.has(id)).length;
+  }
   return {
     // A charge cancelled within the same batch never reached the ledger.
     added: rows.length,
-    cancelled: count('cancelled'),
+    // …and a 승인취소 from an earlier pull that its approval settled now.
+    cancelled:
+      count('cancelled') + (plan.relog ?? []).filter((r) => r.patch.status === 'cancelled').length,
     refunds: count('refund'),
     duplicates: count('duplicate'),
+    matched,
     unparsed: count('unparsed'),
     skipped: count('skipped'),
     bills: plan.learn.filter((l) => l.patch.announcedBill).length,
@@ -401,8 +446,10 @@ function summarize(plan: ImportPlan, linked: string[]): SyncSummary {
 }
 
 /**
- * The toast after a sync — only what changed the ledger or needs the user.
- * Notices that were only skipped or already recorded say nothing.
+ * The toast after a sync — what changed the ledger or needs the user, and
+ * notices that found their charge already written down (so a payment that
+ * seems missing can be looked for). Texts that were not payments, and the
+ * same charge told twice within the batch, say nothing.
  */
 export function describeSync(s: SyncSummary): string | null {
   const parts: string[] = [];
@@ -412,8 +459,27 @@ export function describeSync(s: SyncSummary): string | null {
   if (s.unparsed) parts.push(`${s.unparsed}건 확인 필요`);
   if (s.asks) parts.push(`새 카드 ${s.asks}장`);
   if (s.bills) parts.push(`결제예정 ${s.bills}건 반영`);
-  if (parts.length === 0) return s.linked.length > 0 ? `${s.linked[0]} 연결` : null;
-  return `카드 알림 ${parts.join(' · ')}${s.linked.length > 0 ? ` · ${s.linked[0]} 연결` : ''}`;
+  const linked = s.linked.length > 0 ? `${s.linked[0]} 연결` : '';
+  const matched = s.matched ? `${s.matched}건은 이미 적은 거래라 건너뛰었어요` : '';
+  if (parts.length === 0) {
+    if (matched) return `카드 알림 ${[matched, linked].filter(Boolean).join(' · ')}`;
+    return linked || null;
+  }
+  return `카드 알림 ${[parts.join(' · '), linked, matched].filter(Boolean).join(' · ')}`;
+}
+
+/**
+ * Notices left for the user, by why: '금액을 못 읽음 2건', '취소할 거래 없음 1건'
+ * — in the order they first appear in the log (newest first).
+ */
+export function unreadLabels(log: readonly InboxLogEntry[]): string[] {
+  const counts = new Map<string, number>();
+  for (const e of log) {
+    if (e.status !== 'unparsed') continue;
+    const label = skipLabel(e.reason);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return [...counts].map(([label, n]) => `${label} ${n}건`);
 }
 
 // ── Cards no account is known to own ─────────────────────────────
@@ -692,7 +758,13 @@ async function runSync(key: string, force: boolean, drain: boolean): Promise<Syn
       return null;
     }
     summary = summarize(plan, applyPlan(plan));
-    writeStorageValue(KEYS.inboxSeen, [...fresh.map((i) => i.id), ...seen].slice(0, SEEN_MAX));
+    // At most SEEN_MAX ids — but never one the server still lists: forgotten,
+    // it would be imported again (a row deleted since would come back).
+    const listed = new Set(items.map((i) => i.id));
+    writeStorageValue(
+      KEYS.inboxSeen,
+      [...fresh.map((i) => i.id), ...seen].filter((id, i) => i < SEEN_MAX || listed.has(id)),
+    );
   }
   const now = new Date().toISOString();
   const newest = fresh.reduce<string>((m, i) => (i.at > m ? i.at : m), status.lastImportAt ?? '');
@@ -903,31 +975,65 @@ export type RecordResult =
   | { ok: true; entry: InboxLogEntry }
   | {
       ok: false;
-      /** `amount`: none it can read (or none in won) — ask for it. `account`: nowhere to put it. */
-      reason: 'amount' | 'account' | 'not-payment';
+      /**
+       * `amount`: none it can read (or none in won) — ask for it. `account`: nowhere
+       * to put it. `no-charge`: a 승인취소 with nothing in the ledger to take back.
+       */
+      reason: 'amount' | 'account' | 'not-payment' | 'no-charge';
     };
 
 /** Room for the amount line inside the log's 500 characters of the notice. */
 const RAW_MAX = 500;
 
 /**
+ * Numbers in a notice that are not the charge ("누적 1,234,567", "총누적…",
+ * "잔여한도 …"), label and all: taken out before the amount asked for goes in,
+ * so they are not read as the shop — and no label is left to claim that amount.
+ */
+const TOTALS =
+  /(?:총\s?)?(?:누적|잔액|잔여|잔고|한도|가능|예정|합계|포인트|적립|할인|캐시백|청구|총)\s?(?:금액|한도|잔액)?\s?:?\s?(?:₩|KRW)?\s?\d[\d,]*(?:\.\d+)?\s?원?/g;
+
+/** 기록 under way, by entry: a second tap waits for the first instead of recording again. */
+const recording = new Map<string, Promise<RecordResult>>();
+
+/**
  * 기록 on a notice the import could not record: it is read again exactly as a
  * sync reads it — with `amount` (won) added when it had none to read — so the
  * row gets the notice's own time and card, a twin already in the ledger is
- * found, and its entry closes in place.
+ * found, and its entry closes in place. One at a time per entry; an entry
+ * closed meanwhile (a sync, an earlier tap) is not recorded again.
  */
-export async function recordLogEntry(entry: InboxLogEntry, amount?: number): Promise<RecordResult> {
+export function recordLogEntry(entry: InboxLogEntry, amount?: number): Promise<RecordResult> {
+  const running = recording.get(entry.id);
+  if (running) return running;
+  const run = recordOnce(entry, amount).finally(() => recording.delete(entry.id));
+  recording.set(entry.id, run);
+  return run;
+}
+
+async function recordOnce(entry: InboxLogEntry, amount?: number): Promise<RecordResult> {
   const won = amount !== undefined && Number.isFinite(amount) ? Math.round(amount) : 0;
   const line = won > 0 ? `\n${won.toLocaleString('ko-KR')}원` : '';
+  const body = line ? entry.raw.replace(TOTALS, '') : entry.raw;
   const item: InboxItem = {
     id: entry.id,
     at: entry.at,
-    text: line ? `${entry.raw.slice(0, RAW_MAX - line.length)}${line}` : entry.raw,
+    text: line ? `${body.slice(0, RAW_MAX - line.length)}${line}` : body,
   };
   await prefetchFx(currenciesNeeded([item]));
   const base = buildContext();
-  // This entry is in the log as left for review: it must not read as settled.
-  const ctx: ImportContext = { ...base, log: (base.log ?? []).filter((e) => e.id !== entry.id) };
+  // Closed meanwhile: what this tap carries is out of date.
+  const current = (base.log ?? []).find((e) => e.id === entry.id);
+  if (current && current.status !== 'unparsed' && current.status !== 'skipped') {
+    return { ok: true, entry: current };
+  }
+  // This entry is in the log as left for review: it must not read as settled, or as holding a row.
+  const log = (base.log ?? []).filter((e) => e.id !== entry.id);
+  const ctx: ImportContext = {
+    ...base,
+    log,
+    claimed: log.flatMap((e) => (e.status === 'duplicate' && e.txId ? [e.txId] : [])),
+  };
   // Recorded meanwhile (a sync, an earlier tap): only the entry was behind.
   const row = ctx.history.find((t) => t.id === `ntf-${entry.id}`);
   if (row) {
@@ -948,15 +1054,67 @@ export async function recordLogEntry(entry: InboxLogEntry, amount?: number): Pro
       reason:
         next?.reason === 'no-account'
           ? 'account'
-          : next?.status === 'unparsed'
-            ? 'amount'
-            : 'not-payment',
+          : next?.reason === 'no-charge'
+            ? 'no-charge'
+            : next?.status === 'unparsed'
+              ? 'amount'
+              : 'not-payment',
     };
   }
   applyRows(plan);
   // Its raw text keeps the amount it was recorded with: 그래도 추가 reads it again.
   replaceLogEntry(next);
+  relogEntries(plan.relog);
   return { ok: true, entry: next };
+}
+
+/**
+ * A notice written down by hand in 빠른 입력: its entry closes on the row
+ * typed, and is no longer asked about. Returns the undo.
+ */
+export function closeLogEntryByHand(
+  id: string,
+  tx: Pick<Transaction, 'id' | 'amount'>,
+): () => void {
+  const before = readStorageValue<InboxLogEntry[]>(KEYS.inboxLog, []).find((e) => e.id === id);
+  if (!before || (before.status !== 'unparsed' && before.status !== 'skipped')) return () => {};
+  replaceLogEntry({
+    ...before,
+    status: tx.amount > 0 ? 'refund' : 'added',
+    reason: undefined,
+    txId: tx.id,
+  });
+  return () => replaceLogEntry(before);
+}
+
+/** Where a notice waits for 빠른 입력: this tab only, never in an address (those reach logs). */
+const QUICK_ADD_NOTICE = 'asset/quick-add-notice';
+
+/** Hand a notice's text to 빠른 입력, which opens next. */
+export function handNoticeToQuickAdd(entry: Pick<InboxLogEntry, 'id' | 'raw'>) {
+  try {
+    window.sessionStorage.setItem(
+      QUICK_ADD_NOTICE,
+      JSON.stringify({ id: entry.id, text: entry.raw }),
+    );
+  } catch {
+    // Storage off: 빠른 입력 opens empty.
+  }
+}
+
+/** The notice handed to 빠른 입력, once: it is cleared as it is read. */
+export function takeQuickAddNotice(): { id: string; text: string } | null {
+  try {
+    const raw = window.sessionStorage.getItem(QUICK_ADD_NOTICE);
+    if (raw === null) return null;
+    window.sessionStorage.removeItem(QUICK_ADD_NOTICE);
+    const v = JSON.parse(raw) as { id?: unknown; text?: unknown } | null;
+    return typeof v?.id === 'string' && typeof v.text === 'string'
+      ? { id: v.id, text: v.text }
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /** An entry read again: it keeps its place in the log (and so its day). */
@@ -989,16 +1147,24 @@ export function previewNotification(text: string): {
   const result = parseCardNotification(text);
   if (!result.ok) return { result };
   const ctx = buildContext();
-  const account = resolveAccount(result.notice, ctx.accounts);
+  const account = resolveAccount(result.notice, ctx.accounts, ctx.recurring);
   let cat: string | undefined;
   if (result.notice.kind === 'cancel') {
-    // A business refund lowers the cost it came back from — it is not 매출.
-    cat =
-      account?.scope === 'business'
-        ? resolveCategory(result.notice.merchant, 'business', ctx)
-        : 'refund';
+    cat = cancelCategory(result.notice.merchant, account?.scope ?? 'personal', ctx);
   } else if (account) cat = resolveCategory(result.notice.merchant, account.scope, ctx);
   return { result, account, cat };
+}
+
+/**
+ * A 승인취소 written down by hand: my own 환불 — or, in the business, the
+ * cost it came back from, which it lowers. Never 매출.
+ */
+export function cancelCategory(
+  merchant: string,
+  scope: Scope,
+  ctx: ImportContext = buildContext(),
+): string {
+  return scope === 'business' ? resolveCategory(merchant, 'business', ctx) : 'refund';
 }
 
 /**
