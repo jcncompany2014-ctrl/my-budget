@@ -82,6 +82,21 @@ const STRONG_TX = /승인|결제했|결제\s?완료|결제되었|사용했|사�
 const TRANSFER = /이체|송금|보냈어요|받았어요|입금/;
 const TX_HINT = /승인|결제|사용|이용|출금|구매|지출|paid|payment|purchase/i;
 const CANCEL = /취소|환불/;
+/** A word that is itself a cancellation status ("출금취소", "환불됐어요"), not part of a name. */
+const CANCEL_WORD =
+  /^(?:해외|국내|국외|체크|신용|부분|전체|출금|카드)?(?:승인|결제|사용|이용|매출|구매|거래)?(?:취소|환불)(?:완료|승인|처리|접수|요청|금액|내역|알림|안내|건|분|됨|된|돼요|됐어요|됐습니다|되었어요|되었습니다|했어요|했습니다|하였습니다|합니다|됩니다)?[.!]*$/;
+
+/**
+ * Whether the notice is a 승인취소 / 환불: a cancel word anywhere but in the
+ * shop's name — "환불원정대" or "취소불가호텔" is an approval at that shop. When
+ * the name can't be found as printed, any cancel word counts.
+ */
+function isCancel(s: string, merchant: string | undefined): boolean {
+  const at = merchant ? s.indexOf(merchant) : -1;
+  if (!merchant || at < 0) return CANCEL.test(s);
+  if (CANCEL.test(`${s.slice(0, at)}\n${s.slice(at + merchant.length)}`)) return true;
+  return merchant.split(' ').some((w) => CANCEL_WORD.test(w));
+}
 
 const NUM = String.raw`\d{1,3}(?:,\d{3})+|\d+`;
 const DEC = String.raw`\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?`;
@@ -256,7 +271,7 @@ const STOP_TOKEN = new RegExp(
     '^(?:',
     '(?:해외|국내|국외|체크|신용)?(?:승인|결제|사용|이용|매출|구매)(?:취소|완료|승인|알림|내역|금액|일시)?',
     '|취소(?:승인|완료)?|환불|완료|일시불|할부|누적|총누적|잔액|체크카드|신용카드|체크|신용|카드',
-    '|국내|해외|국외|일반|님|원|출금|지출|알림|안내|금액|가맹점|가맹점명|사용처|결제처|일시|거래|내역',
+    '|국내|해외|국외|일반|님|원|출금(?:취소)?|지출|알림|안내|금액|가맹점|가맹점명|사용처|결제처|일시|거래|내역',
     '|결제(?:했어요|했습니다|되었습니다|됐어요)|사용(?:했어요|하셨습니다|되었습니다)',
     '|승인(?:되었습니다|됐어요)|[을를이가은는의에]',
     ')$',
@@ -730,7 +745,7 @@ export function parseCardNotification(raw: string, now: Date = new Date()): Pars
   return {
     ok: true,
     notice: {
-      kind: CANCEL.test(s) ? 'cancel' : 'approval',
+      kind: isCancel(s, picked) ? 'cancel' : 'approval',
       amount: useKrw ? (krw as number) : (fx as { amount: number }).amount,
       currency: useKrw ? 'KRW' : (fx as { currency: string }).currency,
       merchant,

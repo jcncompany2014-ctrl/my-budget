@@ -109,6 +109,11 @@ export type Transaction = {
 
   /** Recorded automatically from a card/pay notification (iPhone Shortcut → inbox). */
   source?: 'notification';
+  /**
+   * When a row typed by hand was saved (ISO). Rows without it are read by the
+   * time in their id ('tn' + base-36 ms), else by their date.
+   */
+  createdAt?: string;
 
   /**
    * A business expense I paid with personal money (사업 대납): the row sits in
