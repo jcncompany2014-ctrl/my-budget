@@ -3,6 +3,7 @@ import { fallbackCategory, guessCategory } from '@/lib/auto-categorize';
 import { CATEGORIES, isIncomeCategory, isTransferCategory } from '@/lib/categories';
 import type { CategoryRule } from '@/lib/category-rules';
 import { isHistoryOnly } from '@/lib/integrity';
+import { principalOf } from '@/lib/loan-principal';
 import type { Account, RecurringItem, Scope, Transaction } from '@/lib/types';
 
 /**
@@ -21,10 +22,15 @@ export const isDue = (t: Transaction) => t.reimburse === 'due' && t.amount < 0;
 export const dueTotal = (txs: Transaction[]) =>
   txs.reduce((s, t) => (isDue(t) ? s - t.amount : s), 0);
 
-/** Can this row be flagged as paid on behalf of the business? */
+/**
+ * Can this row be flagged as paid on behalf of the business? Never a loan
+ * repayment the app took off its loan (principalOf): filed as a business cost,
+ * it would no longer be the 원금 that paid the loan down.
+ */
 export function canReimburse(t: Transaction, accounts: Account[]): boolean {
   if (t.amount >= 0 || t.transferPairId || isTransferCategory(t.cat)) return false;
   if ((t.scope ?? 'personal') !== 'personal') return false;
+  if (principalOf(t) !== 0) return false;
   return accounts.find((a) => a.id === t.acc)?.scope === 'personal';
 }
 

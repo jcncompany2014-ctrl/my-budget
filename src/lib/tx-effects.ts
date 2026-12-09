@@ -1,8 +1,9 @@
 'use client';
 
-import { installmentPlan } from '@/lib/card-billing';
+import { hasBilling, installmentPlan, installmentProgress } from '@/lib/card-billing';
 import { notificationTwin } from '@/lib/dup-guard';
 import { isHistoryOnly } from '@/lib/integrity';
+import { principalOf } from '@/lib/loan-principal';
 import { isOwnerLoanDebt, isOwnerLoanReceivable } from '@/lib/owner-ledger';
 import { KEYS } from '@/lib/storage-keys';
 import { readStorageValue, writeStorageValue } from '@/lib/store-factory';
@@ -63,34 +64,11 @@ export function linkKey(t: Pick<Transaction, 'id' | 'transferPairId'>): string |
   return m ? `xfer-${m[1]}` : t.transferPairId;
 }
 
-const PRINCIPAL_CATS = new Set(['loan_principal', 'biz_loan_principal']);
-
-/**
- * The principal a row moved its loan by, signed like the row (0 for any other
- * row). Only the app's own loan rows count: the generator's
- * `loan-{year}-{month}-{loanId}` (or `…-p`), a recorded payment the engine
- * adopted under those ids, and an owner-loan move's `loan-repay-…` /
- * `loan-lend-…`. A row split by hand counts its 대출 원금 parts — the engine
- * took those off the loan when it adopted the row — any other row its whole
- * amount while it is filed as 대출 원금. A history-only copy (an opening row,
- * a statement import, a row a synced device kept as history) never moved its
- * loan, so it never moves it back.
- */
-export function principalOf(t: Transaction): number {
-  if (!t.id.startsWith('loan-') || isHistoryOnly(t)) return 0;
-  if (t.splits && t.splits.length > 0) {
-    let parts = 0;
-    for (const s of t.splits) if (PRINCIPAL_CATS.has(s.cat)) parts += Math.abs(s.amount);
-    return t.amount < 0 ? -parts : parts;
-  }
-  return PRINCIPAL_CATS.has(t.cat) ? t.amount : 0;
-}
-
 /**
  * Give back (`+1`, the rows were removed) or take again (`-1`, they were
- * restored) what principal rows did to their loans. A repayment (money out,
- * negative) lowered the remaining balance; money borrowed (in, positive — a
- * 대여 from the owner) raised it, and the principal with it.
+ * restored) what principal rows (principalOf) did to their loans. A repayment
+ * (money out, negative) lowered the remaining balance; money borrowed (in,
+ * positive — a 대여 from the owner) raised it, and the principal with it.
  */
 export function movePrincipal(rows: Transaction[], sign: 1 | -1) {
   shiftPrincipal(rows.map((t) => [t, sign] as const));
@@ -208,19 +186,53 @@ export function copyTwin(
   );
 }
 
+type Installment = Transaction['installment'];
+
+/**
+ * The parts of a 할부 row billed before the card's next payment — the 이미 낸
+ * 회차 the 할부 sheet starts from. Counted as the bill counts them, so a count
+ * saved months ago reads as what it is now, and saved again (installmentToSave
+ * counts to that same next payment) the plan stays where it was. With no
+ * payment day to count to, the count as it was saved.
+ */
+export function paidSoFar(card: Account, row: Transaction, now: Date = new Date()): number {
+  const progress = installmentProgress(card, row, now);
+  if (progress) return progress.months - progress.left;
+  return Math.max(0, Math.floor(row.installment?.paidBefore ?? 0));
+}
+
 /**
  * The 할부 a card row is saved with: `months` parts and, for a row loaded with
- * the opening balances, the parts already paid — counted to the card's next
- * payment (installmentPlan's firstDue), so the bill picks up at the next part
- * whatever the row's date. Undefined for 일시불.
+ * the opening balances, the parts paid by now (paidSoFar) — counted to the
+ * card's next payment (installmentPlan's firstDue), so the bill picks up at the
+ * next part whatever the row's date. A card with no payment day has no next
+ * payment: a count left as it `was` keeps the payment it was counted to.
+ * Undefined for 일시불.
  */
 export function installmentToSave(
   card: Account,
-  picked: Transaction['installment'],
+  picked: Installment,
   now: Date = new Date(),
-): Transaction['installment'] {
+  was?: Installment,
+): Installment {
   if (!picked || !(picked.months > 1)) return undefined;
-  return installmentPlan(card, picked.months, picked.paidBefore ?? 0, now);
+  const paid = picked.paidBefore ?? 0;
+  if (!hasBilling(card) && was && paid > 0 && paid === (was.paidBefore ?? 0)) {
+    return {
+      months: picked.months,
+      paidBefore: paid,
+      ...(was.firstDue ? { firstDue: was.firstDue } : {}),
+    };
+  }
+  return installmentPlan(card, picked.months, paid, now);
+}
+
+/** Whether two 할부 plans are the same: months, parts paid, and the payment they are counted to. */
+export function samePlan(a: Installment, b: Installment): boolean {
+  const months = (i: Installment) => (i && i.months > 1 ? i.months : 1);
+  const paid = (i: Installment) => (months(i) > 1 ? (i?.paidBefore ?? 0) : 0);
+  const due = (i: Installment) => (paid(i) > 0 ? (i?.firstDue ?? '') : '');
+  return months(a) === months(b) && paid(a) === paid(b) && due(a) === due(b);
 }
 
 /**

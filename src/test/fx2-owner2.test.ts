@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { installmentPlan, nextBill } from '@/lib/card-billing';
+import { installmentPlan, installmentProgress, nextBill } from '@/lib/card-billing';
 import { KEYS } from '@/lib/storage-keys';
 import type { Account, Loan, Scope, Transaction } from '@/lib/types';
 
@@ -139,6 +139,29 @@ describe('a recorded loan payment the engine adopted moves its loan like one it 
     expect(loanOf('car')?.remaining).toBe(11_740_000);
   });
 
+  it('its 원금 is never offered as 사업 대납 — filed as a business cost it would give the principal back', async () => {
+    await adopt(notice({ cat: 'loan_payment' }));
+    const { canReimburse, toBusinessPatch } = await import('@/lib/reimburse');
+    const { editPrincipal } = await import('@/lib/tx-effects');
+    const piece = rows().find((t) => t.id === 'loan-2026-11-car-p') as Transaction;
+    const interest = rows().find((t) => t.id === 'loan-2026-11-car') as Transaction;
+    expect(canReimburse(piece, accounts())).toBe(false);
+    // What the flag would do once category edits move loans: the payment made, the loan back up.
+    editPrincipal([[piece, { ...piece, ...toBusinessPatch(piece, []) }]]);
+    expect(loanOf('car')?.remaining).toBe(12_000_000);
+    // The interest is a cost like any other; a row split by hand only with its 원금 out.
+    expect(canReimburse(interest, accounts())).toBe(true);
+    const split = { ...interest, splits: parts(60_000, 300_000) };
+    expect(canReimburse(split, accounts())).toBe(false);
+    const noPrincipal = [
+      { cat: 'loan_payment', amount: -60_000 },
+      { cat: 'etc', amount: -300_000 },
+    ];
+    expect(canReimburse({ ...split, splits: noPrincipal }, accounts())).toBe(true);
+    // Typed by hand, it never moved a loan.
+    expect(canReimburse({ ...piece, id: 'tn-1' }, accounts())).toBe(true);
+  });
+
   it('the engine renaming a recorded row, or a sync keeping a row as history, moves nothing', async () => {
     await adopt(notice());
     const { editPrincipal } = await import('@/lib/tx-effects');
@@ -150,7 +173,7 @@ describe('a recorded loan payment the engine adopted moves its loan like one it 
   });
 
   it('what a row moved its loan by', async () => {
-    const { principalOf } = await import('@/lib/tx-effects');
+    const { principalOf } = await import('@/lib/loan-principal');
     const row = (over: Partial<Transaction> & { id: string }): Transaction => ({
       date: iso(2026, 11, 17),
       amount: -360_000,
@@ -210,6 +233,100 @@ describe('할부 changed on the detail screen counts paid parts to the next paym
 
     expect(installmentToSave(card, { months: 3 }, now)).toEqual({ months: 3 });
     expect(installmentToSave(card, undefined, now)).toBeUndefined();
+  });
+});
+
+describe('할부 changed again months later starts from the parts paid by then', () => {
+  const card = acc({
+    id: 'card',
+    scope: 'personal',
+    type: 'card',
+    balance: -333_333,
+    billingDay: 14,
+  });
+  const oct = new Date(2026, 9, 5, 12);
+  const dec = new Date(2026, 11, 20, 12);
+  const opening: Transaction = {
+    id: 'open-tv',
+    date: oct.toISOString(),
+    amount: -1_000_000,
+    cat: 'living',
+    merchant: '가전',
+    acc: 'card',
+    scope: 'personal',
+    opening: true,
+  };
+
+  it('10개월·5회 saved in October, made 12개월 in December: 4 parts left, not 7', async () => {
+    const { installmentToSave, paidSoFar, samePlan } = await import('@/lib/tx-effects');
+    const october = installmentToSave(card, { months: 10, paidBefore: 5 }, oct);
+    expect(october).toEqual({ months: 10, paidBefore: 5, firstDue: '2026-10' });
+    const row = { ...opening, installment: october };
+    expect(installmentProgress(card, row, dec)?.left).toBe(2);
+
+    // The sheet opens on 8회: five before October, then October, November and December.
+    const shown = paidSoFar(card, row, dec);
+    expect(shown).toBe(8);
+    // 12개월 picked; the sheet keeps the count under the new months.
+    const saved = installmentToSave(
+      card,
+      { months: 12, paidBefore: Math.min(shown, 11) },
+      dec,
+      october,
+    );
+    expect(saved).toEqual({ months: 12, paidBefore: 8, firstDue: '2027-01' });
+    const after = { ...row, installment: saved };
+    expect(installmentProgress(card, after, dec)).toMatchObject({ left: 4, leftAmount: 333_333 });
+    // January's bill takes one part and leaves three.
+    expect(nextBill(card, [after], dec)).toMatchObject({
+      amount: 83_333,
+      installmentLeft: 250_000,
+    });
+    expect(samePlan(october, saved)).toBe(false);
+  });
+
+  it('a row saved before the payment month was kept counts from its own bill, then from the next payment', async () => {
+    const { installmentToSave, paidSoFar } = await import('@/lib/tx-effects');
+    // 5 parts before the October purchase's own bill (November).
+    const row = { ...opening, installment: { months: 10, paidBefore: 5 } };
+    expect(installmentProgress(card, row, dec)?.left).toBe(3);
+    expect(paidSoFar(card, row, dec)).toBe(7);
+    const saved = installmentToSave(card, { months: 12, paidBefore: 7 }, dec, row.installment);
+    expect(installmentProgress(card, { ...row, installment: saved }, dec)?.left).toBe(5);
+  });
+
+  it('with no payment day, a count left as it was keeps the payment it was counted to', async () => {
+    const { installmentToSave, paidSoFar } = await import('@/lib/tx-effects');
+    const noDay = { ...card, billingDay: undefined };
+    const was = { months: 10, paidBefore: 5, firstDue: '2026-10' };
+    expect(paidSoFar(noDay, { ...opening, installment: was }, dec)).toBe(5);
+    expect(installmentToSave(noDay, { months: 12, paidBefore: 5 }, dec, was)).toEqual({
+      months: 12,
+      paidBefore: 5,
+      firstDue: '2026-10',
+    });
+    // A count typed again is as of now.
+    expect(installmentToSave(noDay, { months: 12, paidBefore: 6 }, dec, was)).toEqual({
+      months: 12,
+      paidBefore: 6,
+      firstDue: '2027-01',
+    });
+  });
+
+  it('saves only a plan that changed', async () => {
+    const { samePlan } = await import('@/lib/tx-effects');
+    expect(samePlan({ months: 10 }, { months: 10 })).toBe(true);
+    expect(samePlan(undefined, { months: 1 })).toBe(true);
+    expect(samePlan({ months: 10, paidBefore: 5, firstDue: '2026-10' }, { months: 10 })).toBe(
+      false,
+    );
+    expect(
+      samePlan(
+        { months: 10, paidBefore: 5, firstDue: '2026-10' },
+        { months: 10, paidBefore: 5, firstDue: '2026-12' },
+      ),
+    ).toBe(false);
+    expect(samePlan({ months: 6 }, undefined)).toBe(false);
   });
 });
 
