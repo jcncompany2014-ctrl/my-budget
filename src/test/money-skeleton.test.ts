@@ -184,8 +184,9 @@ describe('돈의 골격 · 비상금', () => {
     expect(r?.value).toBe('2.6개월치');
     expect(r?.estimate).toBeUndefined();
     expect(r?.tone).toBe('warn');
-    // Fixed on top: 적금 70만 + 청약 2만 out of this cash, car 459,285 not in the recorded spending.
-    expect(r?.sub).toBe('목표 3 → 6개월 · 바로 쓸 돈 520만 · 고정 지출까지 1.6개월');
+    // Fixed on top: 적금 70만 + 청약 2만 out of this cash, car 459,285 not in the recorded
+    // spending — named for what it adds.
+    expect(r?.sub).toBe('목표 3 → 6개월 · 바로 쓸 돈 520만 · 저축·대출 포함 1.6개월');
   });
 
   it('does not count the loan twice when the recorded months already carry its instalments', () => {
@@ -202,7 +203,8 @@ describe('돈의 골격 · 비상금', () => {
     const r = find(computeSkeleton(input({ tx: withLoan })).rows, 'emergency');
     // 520만 / 240만 = 2.16…; with 72만 of savings on top 520 / 312 = 1.66…
     expect(r?.value).toBe('2.1개월치');
-    expect(r?.sub).toContain('고정 지출까지 1.6개월');
+    // Only the savings are added now.
+    expect(r?.sub).toContain('저축 이체 포함 1.6개월');
   });
 
   it('estimates — and says so — when capture was too thin to measure a month', () => {

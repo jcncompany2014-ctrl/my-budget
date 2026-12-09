@@ -11,18 +11,23 @@ import { fmtShort } from '@/lib/format';
 import { ledgerIndex, monthAgg, monthKeyOffset } from '@/lib/ledger-index';
 import type { NetWorthHistory } from '@/lib/net-worth-history';
 import { isFriendReceivable, ownerOwed } from '@/lib/owner-ledger';
+import { pledgeKeyword } from '@/lib/pledge';
 import { type Principles, readPrinciples } from '@/lib/principles';
 import { fxRateToKRW } from '@/lib/quotes';
 import { isActiveAt, monthlyKRW } from '@/lib/recurring';
 import { allTransactions } from '@/lib/storage';
 import { KEYS } from '@/lib/storage-keys';
 import { createListStore, readStorageValue, writeStorageValue } from '@/lib/store-factory';
+import type { TaxpayerType } from '@/lib/taxpayer';
 import type { Account, Budget, RecurringItem, Scope, Transaction } from '@/lib/types';
+import { upcomingVatPeriod } from '@/lib/vat';
 
 /**
  * Monthly 돈 점검 — one record per month, frozen when the check is done (or
  * written automatically from day 8 when it was skipped, so every month keeps
  * its figures). The figures are a MoneySnapshot, built by buildMoneySnapshot.
+ * A month is checked once it is over; the month still running only has its
+ * balances confirmed. The 반기 점검 is kept on last month's record (withReview).
  */
 
 /** A budget line as a snapshot keeps it: lib/budgets.ts BudgetLine, `cat` being its key. */
@@ -107,8 +112,23 @@ export function checkFor(checks: readonly MoneyCheck[], ym: string): MoneyCheck 
   return checks.find((c) => c.id === ym);
 }
 
-/** Done by the user (an automatic record means the check was skipped). */
-export const isDone = (c: MoneyCheck | undefined): boolean => !!c && !c.auto;
+/**
+ * Saved before its month was over — an earlier screen let '점검 끝' close the
+ * month still running. Such a record holds part of a month: it is not the
+ * month's check, and its figures are not the month's.
+ */
+export function savedEarly(c: Pick<MoneyCheck, 'id' | 'doneAt'>): boolean {
+  const p = parseMonthKey(c.id);
+  const at = typeof c.doneAt === 'string' ? Date.parse(c.doneAt) : Number.NaN;
+  return !!p && Number.isFinite(at) && at < new Date(p.year, p.month + 1, 1).getTime();
+}
+
+/** Done by the user (an automatic record means the check was skipped; a part-month is not done). */
+export const isDone = (c: MoneyCheck | undefined): boolean => !!c && !c.auto && !savedEarly(c);
+
+/** The record's figures when they are the month's: done or automatic, not saved before it ended. */
+export const frozenSnapshot = (c: MoneyCheck | undefined): MoneySnapshot | null =>
+  c && !savedEarly(c) ? snapshotOf(c) : null;
 
 /** The record's figures, or null when it holds none this version can read. */
 export function snapshotOf(c: MoneyCheck | undefined): MoneySnapshot | null {
@@ -124,14 +144,25 @@ export function snapshotOf(c: MoneyCheck | undefined): MoneySnapshot | null {
 }
 
 /**
- * The month a check is about: last month during the first week (its books
- * have just closed), this month after that. A valid `ym` that is not in the
- * future wins.
+ * The days of the month last month's 돈 점검 is offered: the check day
+ * (principles.checkDay, 1–28) and the six after it, within the month — days
+ * 1–7 with the check on the 1st.
  */
-export function checkMonthKey(now: Date = new Date(), ym?: string | null): string {
+export function checkWindow(checkDay: number, now: Date): { from: number; to: number } {
+  const from = Math.min(28, Math.max(1, Math.round(checkDay) || 1));
+  const last = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  return { from, to: Math.min(from + 6, last) };
+}
+
+/**
+ * The month a check is about: last month until its check week is over (its
+ * books have just closed — checkWindow of `checkDay`), this month after that.
+ * A valid `ym` that is not in the future wins.
+ */
+export function checkMonthKey(now: Date = new Date(), ym?: string | null, checkDay = 1): string {
   const current = monthKeyOffset(0, now);
   if (ym && parseMonthKey(ym) && ym <= current) return ym;
-  return now.getDate() <= 7 ? monthKeyOffset(-1, now) : current;
+  return now.getDate() <= checkWindow(checkDay, now).to ? monthKeyOffset(-1, now) : current;
 }
 
 /** '11월', or '2025년 11월' outside the current year. */
@@ -185,6 +216,10 @@ const monthStart = (ym: string) => {
   return p ? new Date(p.year, p.month, 1) : new Date(Number.NaN);
 };
 
+/**
+ * The 구독 as of `now` — the moment the check reads them: what runs, and what
+ * was cancelled since the month began (a 해지 made during the check included).
+ */
 export function subscriptionSummary(
   recurring: readonly RecurringItem[],
   ym: string,
@@ -207,16 +242,17 @@ export function subscriptionSummary(
   return { monthly: Math.round(monthly), count, cancelled };
 }
 
-/**
- * Betting and crypto-exchange shops — the 다짐 to stay away from them. Names
- * only, so a 코인노래방 or a 경정비 shop is not caught.
- */
-export const PLEDGE_MERCHANT =
-  /스포츠\s?토토|betman|베트맨|배트맨|마사회|렛츠런|경마|경륜|카지노|강원랜드|바카라|파워볼|업비트|upbit|두나무|빗썸|bithumb|코인원|coinone|코빗|korbit|고팍스|gopax|바이낸스|binance|바이비트|bybit|비트겟|bitget/i;
+/** Betting and crypto-exchange shops (lib/pledge.ts) — the same list home's 다짐 uses. */
+export { PLEDGE_MERCHANT } from '@/lib/pledge';
 
 export type SnapshotInput = {
   ym: string;
   now: Date;
+  /**
+   * When the 구독 part is taken; `now` when not given. The check screen moves
+   * it to a 해지 made while it is open, so the figures include it.
+   */
+  subsAt?: Date;
   /** The store's full array (both ledgers), so the ledger index is shared. */
   tx: readonly Transaction[];
   accounts: readonly Account[];
@@ -266,7 +302,8 @@ export function buildMoneySnapshot(input: SnapshotInput): MoneySnapshot {
     if ((t.scope ?? 'personal') === 'personal') outRows.push(t);
     // The outgoing leg of a 대납 settlement (the business paying me back).
     if (t.transferPairId?.startsWith('settle-')) settled += 1;
-    if (PLEDGE_MERCHANT.test(t.merchant ?? '')) pledge += 1;
+    // Personal rows only, as home's 다짐 row counts them.
+    if (pledgeKeyword(t)) pledge += 1;
   }
   const { lines } = monthBudgetLines({
     budgets,
@@ -290,7 +327,7 @@ export function buildMoneySnapshot(input: SnapshotInput): MoneySnapshot {
     spendable: Math.round(fund.spendable),
     emergency: { months: fund.months, estimated: fund.months !== null && fund.estimated },
     budgets: lines.map((l) => ({ cat: l.key, limit: l.limit, used: Math.round(l.used) })),
-    subs: subscriptionSummary(recurring, ym, now, usdKrw),
+    subs: subscriptionSummary(recurring, ym, input.subsAt ?? now, usdKrw),
     lent: {
       count: lentAccounts.length,
       total: Math.round(lentAccounts.reduce((s, a) => s + a.balance, 0)),
@@ -345,7 +382,8 @@ export function summaryRows(s: MoneySnapshot): SummaryRow[] {
       value: `월 ${won(s.subs.monthly)}`,
       sub: `${s.subs.count}개${s.subs.cancelled.length > 0 ? ` · 해지 ${s.subs.cancelled.length}` : ''}`,
     },
-    { key: 'lent', label: '받을 돈', value: won(s.lent.total), sub: `${s.lent.count}건` },
+    // Friends only, as home's row and /receivables say it; 받을 돈 on 자산 also counts the business.
+    { key: 'lent', label: '빌려준 돈', value: won(s.lent.total), sub: `${s.lent.count}건` },
     { key: 'owed', label: '사업이 갚을 돈', value: won(s.owed.total) },
     { key: 'settled', label: '대납 정산', value: `${s.settled}건` },
   ];
@@ -366,21 +404,52 @@ export function withCheck(
     .slice(-keep);
 }
 
-/** From the 8th, last month without any record is due an automatic one. */
+/**
+ * A month before last month, checked late: the figures read off balances
+ * (바로 쓸 돈, 비상금, 구독, 빌려준 돈, 사업이 갚을 돈) stay as `stored` kept
+ * them — today's balances say nothing about that month. The ledger's figures
+ * are counted again.
+ */
+export function pastMonthSnapshot(live: MoneySnapshot, stored: MoneySnapshot): MoneySnapshot {
+  return {
+    ...live,
+    spendable: stored.spendable,
+    emergency: stored.emergency,
+    subs: stored.subs,
+    lent: stored.lent,
+    owed: stored.owed,
+  };
+}
+
+/** Whether month `ym` has a row in either ledger. */
+function hasRows(tx: readonly Transaction[], ym: string): boolean {
+  const idx = ledgerIndex(tx);
+  return monthAgg(idx, 'personal', ym).count + monthAgg(idx, 'business', ym).count > 0;
+}
+
+/**
+ * From the 8th, last month is due an automatic record when it has none, or
+ * only one saved before the month was over (its figures are a part-month).
+ */
 export function autoCheckDue(now: Date, checks: readonly MoneyCheck[]): string | null {
   if (now.getDate() < 8) return null;
   const ym = monthKeyOffset(-1, now);
-  return checkFor(checks, ym) ? null : ym;
+  const c = checkFor(checks, ym);
+  return !c || savedEarly(c) ? ym : null;
 }
 
-/** The automatic record for a skipped check, or null when none is due. */
+/**
+ * The automatic record for a skipped check, or null when none is due — or
+ * when the month has no row at all (a new install has nothing to keep). A
+ * 반기 점검 marked on the record it replaces stays marked.
+ */
 export function autoCheckRecord(
   now: Date,
   checks: readonly MoneyCheck[],
   data: Omit<SnapshotInput, 'ym' | 'now'>,
 ): MoneyCheck | null {
   const ym = autoCheckDue(now, checks);
-  if (!ym) return null;
+  if (!ym || !hasRows(data.tx, ym)) return null;
   return {
     id: ym,
     doneAt: now.toISOString(),
@@ -388,6 +457,7 @@ export function autoCheckRecord(
     checked: 0,
     total: checkableAccounts(data.accounts, data.recurring).length,
     snapshot: buildMoneySnapshot({ ...data, ym, now }),
+    ...(checkFor(checks, ym)?.review ? { review: true } : {}),
   };
 }
 
@@ -418,7 +488,9 @@ export function ensureMonthlySnapshot(now: Date = new Date()): void {
   if (typeof window === 'undefined') return;
   try {
     const checks = readMoneyChecks();
-    if (!autoCheckDue(now, checks)) return;
+    const ym = autoCheckDue(now, checks);
+    // Nothing recorded that month: no record, and nothing else read.
+    if (!ym || !hasRows(allTransactions(), ym)) return;
     const record = autoCheckRecord(now, checks, readSnapshotData());
     if (record) writeStorageValue(KEYS.moneyChecks, withCheck(checks, record));
   } catch {
@@ -432,6 +504,45 @@ export function ensureMonthlySnapshot(now: Date = new Date()): void {
 export const isReviewMonth = (p: Pick<Principles, 'reviewMonths'>, ym: string) =>
   p.reviewMonths.includes(Number(ym.slice(5, 7)));
 
+/**
+ * Whether this half's 반기 점검 is done, as of `now`: marked on this month's
+ * or last month's record, or on any record during this month.
+ */
+export function reviewDone(checks: readonly MoneyCheck[], now: Date): boolean {
+  const ym = monthKeyOffset(0, now);
+  const lastYm = monthKeyOffset(-1, now);
+  return checks.some((c) => {
+    if (c.review !== true) return false;
+    if (c.id === ym || c.id === lastYm) return true;
+    return typeof c.doneAt === 'string' && localDayKey(c.doneAt).slice(0, 7) === ym;
+  });
+}
+
+/**
+ * `checks` with the 반기 점검 marked done. It is kept on last month's record:
+ * that month is over, so the review never needs '점검 끝' and never closes the
+ * month still running. Without a record for last month, its automatic record
+ * is written now and carries the mark.
+ */
+export function withReview(
+  checks: readonly MoneyCheck[],
+  now: Date,
+  data: Omit<SnapshotInput, 'ym' | 'now'>,
+): MoneyCheck[] {
+  const ym = monthKeyOffset(-1, now);
+  const c = checkFor(checks, ym);
+  if (c) return withCheck(checks, { ...c, review: true });
+  return withCheck(checks, {
+    id: ym,
+    doneAt: now.toISOString(),
+    auto: true,
+    checked: 0,
+    total: checkableAccounts(data.accounts, data.recurring).length,
+    snapshot: buildMoneySnapshot({ ...data, ym, now }),
+    review: true,
+  });
+}
+
 /** A deadline on a Saturday or Sunday moves to the Monday after. */
 function rollWeekend(d: Date): Date {
   const w = d.getDay();
@@ -440,8 +551,14 @@ function rollWeekend(d: Date): Date {
   return d;
 }
 
-/** Next 부가세 확정신고 (1/25 · 7/25) and 종합소득세 (5/31) deadlines, weekends rolled forward. */
-export function nextTaxDates(now: Date = new Date()): { vat: Date; income: Date } {
+/**
+ * Next 부가세 확정신고 (일반: 1/25 · 7/25; 간이: 1/25 only — its 7/25 is a
+ * 예정부과) and 종합소득세 (5/31) deadlines, weekends rolled forward.
+ */
+export function nextTaxDates(
+  now: Date = new Date(),
+  taxpayer: TaxpayerType = 'general',
+): { vat: Date; income: Date } {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const next = (dates: [number, number][]) => {
     for (let y = now.getFullYear(); y <= now.getFullYear() + 1; y++) {
@@ -452,11 +569,9 @@ export function nextTaxDates(now: Date = new Date()): { vat: Date; income: Date 
     }
     return rollWeekend(new Date(now.getFullYear() + 2, dates[0][0] - 1, dates[0][1]));
   };
+  const vat = upcomingVatPeriod(now, taxpayer).due;
   return {
-    vat: next([
-      [1, 25],
-      [7, 25],
-    ]),
+    vat: new Date(vat.getFullYear(), vat.getMonth(), vat.getDate()),
     income: next([[5, 31]]),
   };
 }

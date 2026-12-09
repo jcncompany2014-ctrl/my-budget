@@ -28,7 +28,9 @@ import {
   isOwnerLoanReceivable,
   ownerOwed,
 } from '@/lib/owner-ledger';
+import { pledgeKeyword } from '@/lib/pledge';
 import type { Principles } from '@/lib/principles';
+import { ageLabel, lentSince } from '@/lib/receivables';
 import { chargeKRW, isActiveAt, monthlyKRW, occurrenceIn, runsInMonth } from '@/lib/recurring';
 import { isDue } from '@/lib/reimburse';
 import { monthRange, type SearchView } from '@/lib/search-view';
@@ -36,7 +38,7 @@ import type { Account, Budget, Loan, RecurringItem, Scope, Transaction } from '@
 
 /**
  * 돈의 골격 — the user's own money rules, each measured against the ledger:
- * 비상금 · 자동 저축 · 투자 계좌 · 사업이 갚을 돈 · 빚 · 받을 돈 · 다짐, and the
+ * 비상금 · 자동 저축 · 투자 계좌 · 사업이 갚을 돈 · 빚 · 빌려준 돈 · 다짐, and the
  * month's money in and out. A figure that rests on a guess says so ('추정');
  * one that can't be computed shows '—' and why.
  *
@@ -91,8 +93,6 @@ export type SkeletonInput = {
   usdKrw?: number | null;
 };
 
-/** 베팅 · 코인 거래소. '토토' also covers 스포츠토토. */
-const VOW = /토토|베트맨|betman|업비트|upbit|빗썸|bithumb|코인원|코빗|바이낸스|binance/i;
 const NORANUSAN = /노란\s*우산/;
 
 const nf = new Intl.NumberFormat('ko-KR');
@@ -119,12 +119,14 @@ const toDay = (s: string | undefined): Date | null => {
 export type LedgerScan = {
   /** 사업 대납 the business has not paid back (reimburse.isDue rows). */
   reimburseDue: number;
-  /** This month's personal payments at betting or crypto merchants. */
+  /** This month's personal payments at betting or crypto merchants (lib/pledge.ts). */
   vow: { count: number; amount: number; keyword: string | null };
   /** Today's personal spending per category, splits expanded. */
   todayByCat: Map<string, number>;
   /** This month's personal rows, in ledger order (rowsOfMonth(tx, 'personal', ym)). */
   monthRows: Transaction[];
+  /** The first transfer into each account (ISO) — when money lent to a friend went out. */
+  firstIn: Map<string, string>;
 };
 
 const scans = new WeakMap<readonly Transaction[], { day: string; scan: LedgerScan }>();
@@ -144,8 +146,14 @@ export function scanLedger(tx: readonly Transaction[], today: Date): LedgerScan 
   const keywords = new Map<string, number>();
   const todayByCat = new Map<string, number>();
   const monthRows: Transaction[] = [];
+  const firstIn = new Map<string, string>();
   for (const t of tx) {
     if (isDue(t)) reimburseDue -= t.amount;
+    // As receivables.ts dates a loan: transfers only, a 잔액 보정 is not lending.
+    if (t.transferPairId && t.amount > 0) {
+      const at = firstIn.get(t.acc);
+      if (at === undefined || t.date < at) firstIn.set(t.acc, t.date);
+    }
     if ((t.scope ?? 'personal') !== 'personal') continue;
     const key = localDayKey(t.date);
     if (key.slice(0, 7) !== ym) continue;
@@ -155,14 +163,11 @@ export function scanLedger(tx: readonly Transaction[], today: Date): LedgerScan 
         todayByCat.set(p.cat, (todayByCat.get(p.cat) ?? 0) + Math.abs(p.amount));
       }
     }
-    if (t.amount < 0) {
-      const m = VOW.exec(t.merchant ?? '');
-      if (m) {
-        count += 1;
-        amount -= t.amount;
-        const kw = m[0].toLowerCase();
-        keywords.set(kw, (keywords.get(kw) ?? 0) + 1);
-      }
+    const kw = pledgeKeyword(t);
+    if (kw) {
+      count += 1;
+      amount -= t.amount;
+      keywords.set(kw, (keywords.get(kw) ?? 0) + 1);
     }
   }
   let keyword: string | null = null;
@@ -178,6 +183,7 @@ export function scanLedger(tx: readonly Transaction[], today: Date): LedgerScan 
     vow: { count, amount, keyword },
     todayByCat,
     monthRows,
+    firstIn,
   };
   scans.set(tx, { day, scan });
   return scan;
@@ -313,14 +319,15 @@ function emergencyRow(ctx: Ctx): SkeletonRow {
 
   // Fixed commitments on top: savings transfers out of this cash, and loan
   // instalments unless the recorded months already carry them as spending.
-  let fixed = 0;
+  let saving = 0;
   for (const r of recurring) {
     if ((r.mode ?? 'post') === 'none' || !isActiveAt(r, today) || !isAutoSaving(r, ctx)) continue;
     const from = ctx.sourceOf(r);
     if (from && from.scope === 'personal' && isSpendable(from, recurring)) {
-      fixed += monthlyKRW(r, usdKrw);
+      saving += monthlyKRW(r, usdKrw);
     }
   }
+  let loanPay = 0;
   const loansRecorded = fund.measured.some((ym) => {
     const byCat = monthAgg(ctx.idx, 'personal', ym).byCat;
     return (byCat.get('loan_payment') ?? 0) + (byCat.get('loan_principal') ?? 0) > 0;
@@ -328,13 +335,15 @@ function emergencyRow(ctx: Ctx): SkeletonRow {
   if (!loansRecorded) {
     for (const l of loans) {
       if (l.scope !== 'personal' || !(l.remaining > 0) || isOwnerLoanDebt(l)) continue;
-      fixed += l.monthlyPayment ?? computeMonthlyPayment(l.principal, l.rate, l.termMonths);
+      loanPay += l.monthlyPayment ?? computeMonthlyPayment(l.principal, l.rate, l.termMonths);
     }
   }
 
-  if (fixed > 0) {
-    const withFixed = floorMonths(spendable / (monthly + fixed));
-    if (withFixed !== months) parts.push(`고정 지출까지 ${withFixed.toFixed(1)}개월`);
+  if (saving + loanPay > 0) {
+    const withFixed = floorMonths(spendable / (monthly + saving + loanPay));
+    // Named for what is added on top of a month's spending.
+    const added = saving > 0 && loanPay > 0 ? '저축·대출' : saving > 0 ? '저축 이체' : '대출';
+    if (withFixed !== months) parts.push(`${added} 포함 ${withFixed.toFixed(1)}개월`);
   }
   if (fund.estimated) parts.push(`월 ${fmtShort(monthly)} 추정`);
   return {
@@ -459,35 +468,30 @@ function debtRow(ctx: Ctx): SkeletonRow | null {
   };
 }
 
-/** How long ago `from` was, in the largest sensible unit. */
-function ageLabel(from: Date, today: Date): string {
-  let months = (today.getFullYear() - from.getFullYear()) * 12 + today.getMonth() - from.getMonth();
-  if (today.getDate() < from.getDate()) months -= 1;
-  if (months < 1) {
-    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
-    return `${Math.max(0, Math.round((start - from.getTime()) / 86_400_000))}일`;
-  }
-  return months < 24 ? `${months}개월` : `${Math.floor(months / 12)}년`;
-}
-
-/** Money lent to friends: how much, to how many, and how long the oldest has been out. */
+/**
+ * Money lent to friends: how much, to how many, and how long the oldest has
+ * been out — dated as /receivables dates it (lentAt, else the first transfer in).
+ */
 function receivableRow(ctx: Ctx): SkeletonRow | null {
   const { today } = ctx.input;
   const lent = ctx.personal.filter((a) => isFriendReceivable(a) && a.balance > 0);
   if (lent.length === 0) return null;
   const total = lent.reduce((s, a) => s + a.balance, 0);
   const parts: string[] = [];
-  const oldest = lent
-    .map((a) => toDay(a.lentAt))
-    .filter((d): d is Date => !!d)
-    .sort((a, b) => a.getTime() - b.getTime())[0];
-  if (oldest) parts.push(`가장 오래된 돈 ${ageLabel(oldest, today)}째`);
+  let oldest: string | null = null;
+  for (const a of lent) {
+    const since = lentSince(a, ctx.scan.firstIn.get(a.id));
+    if (since && (oldest === null || since < oldest)) oldest = since;
+  }
+  const age = oldest ? ageLabel(oldest, today) : null;
+  if (age) parts.push(`가장 오래된 돈 ${age}`);
   const todayKey = localDayKey(today);
   const overdue = lent.filter((a) => a.promisedAt && a.promisedAt.slice(0, 10) < todayKey).length;
   if (overdue > 0) parts.push(`약속일 지남 ${overdue}명`);
   return {
     id: 'receivable',
-    label: '받을 돈',
+    // Friends only — 자산's 받을 돈 also holds what the business owes.
+    label: '빌려준 돈',
     value: `${fmtShort(total)} · ${lent.length}명`,
     ...(parts.length > 0 ? { sub: parts.join(' · ') } : {}),
     tone: 'muted',
@@ -495,7 +499,7 @@ function receivableRow(ctx: Ctx): SkeletonRow | null {
   };
 }
 
-/** 토토 · 코인 this month — shown only when there was any. */
+/** 베팅 · 코인 this month — shown only when there was any. */
 function vowRow(ctx: Ctx): SkeletonRow | null {
   const { count, amount, keyword } = ctx.scan.vow;
   if (count < 1 || !keyword) return null;
@@ -503,7 +507,7 @@ function vowRow(ctx: Ctx): SkeletonRow | null {
     id: 'vow',
     label: '다짐',
     value: `${count}건 · ${fmtShort(amount)}`,
-    sub: '이번 달 토토 · 코인',
+    sub: '이번 달 베팅 · 코인',
     tone: 'muted',
     href: '/search',
     search: { query: keyword, ...monthRange(0, ctx.input.today) },

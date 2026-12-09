@@ -20,6 +20,7 @@ import {
   REST_KEY,
   useMonthBudget,
 } from '@/lib/budgets';
+import { daysLeftInMonth } from '@/lib/daily-allowance';
 import { localDayKey } from '@/lib/dates';
 import { fmt } from '@/lib/format';
 import { monthKeyOffset } from '@/lib/ledger-index';
@@ -78,7 +79,8 @@ export default function BudgetPage() {
           <PlanCard
             plan={month.plan}
             out={month.out}
-            daysLeft={isCurrent ? total - elapsed : null}
+            // Today included, as home's 오늘 쓸 수 있는 돈 counts it.
+            daysLeft={isCurrent ? daysLeftInMonth(today) : null}
             recorded={month.days}
             elapsed={elapsed}
             switcher={

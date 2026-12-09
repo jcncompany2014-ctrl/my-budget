@@ -55,6 +55,19 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const validDay = (s: string | undefined) => (s && DAY.test(s) ? s : null);
 
 /**
+ * When the money went out ('YYYY-MM-DD'): the day typed in (`lentAt`), else
+ * the first transfer into the account (receivableActivity's `firstIn`, an
+ * ISO time); null when neither is known. Home, /receivables and the 돈 점검
+ * all date a loan this way.
+ */
+export function lentSince(
+  account: Pick<Account, 'lentAt'>,
+  firstIn: string | null | undefined,
+): string | null {
+  return validDay(account.lentAt) ?? (firstIn ? localDayKey(firstIn) : null);
+}
+
+/**
  * Whole months from a 'YYYY-MM-DD' day to `today`: a month counts once its day
  * of the month has come round (2025-06-20 → 2026-12-09 = 17, as home reads it).
  */
@@ -66,7 +79,7 @@ export function monthsSince(day: string, today: Date = new Date()): number {
 }
 
 /**
- * How long money has been out, the way home's 받을 돈 row reads it: '2년째'
+ * How long money has been out, the way home's 빌려준 돈 row reads it: '2년째'
  * from 24 months, '17개월째' once a whole month has passed, '9일째' before
  * that. Null on the day it was lent (or for a day still ahead) — nothing to say.
  */
@@ -97,7 +110,7 @@ export function friendReceivables(
   return list
     .map((account) => {
       const act = activity.get(account.id);
-      const since = validDay(account.lentAt) ?? (act?.firstIn ? localDayKey(act.firstIn) : null);
+      const since = lentSince(account, act?.firstIn);
       return {
         account,
         since,

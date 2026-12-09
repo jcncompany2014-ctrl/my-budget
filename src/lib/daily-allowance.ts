@@ -62,6 +62,11 @@ export function fixedCosts(args: {
   return { reserved, chargedToday };
 }
 
+/** The days left in the month of `now`, today included — every 'N일 남음' reads this. */
+export function daysLeftInMonth(now: Date = new Date()): number {
+  return new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1;
+}
+
 /**
  * "오늘 쓸 수 있는 돈" — Toss / 하루가계부-style daily allowance.
  *
@@ -89,8 +94,7 @@ export function dailyAllowance(input: {
   const now = input.now ?? new Date();
   const reserved = Math.max(0, input.reserved ?? 0);
   const chargedToday = Math.max(0, input.chargedToday ?? 0);
-  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  const daysLeft = daysInMonth - now.getDate() + 1; // including today
+  const daysLeft = daysLeftInMonth(now);
   const remainingAtStartOfDay =
     input.budgetTotal - input.spentBeforeToday - reserved - chargedToday;
   const todayAllowance =

@@ -2,12 +2,12 @@
 
 import { MoreHorizontal } from 'lucide-react';
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useToast } from '@/components/Toast';
 import Sheet from '@/components/ui/Sheet';
 import { useAllAccounts } from '@/lib/accounts';
 import { todayKey } from '@/lib/dates';
-import { useHolds } from '@/lib/holds';
+import { holdLeftMs, useHolds } from '@/lib/holds';
 import { useLoans } from '@/lib/loans';
 import { useMoneyChecks } from '@/lib/money-check';
 import {
@@ -39,6 +39,19 @@ export default function NextActionRow() {
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const day = todayKey();
+  // A hold whose 24 hours run out while home stays open shows then, not at the next store change.
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const at = Date.now();
+    let next = Number.POSITIVE_INFINITY;
+    for (const h of holds) {
+      const left = h.decision ? 0 : holdLeftMs(h, at);
+      if (left > 0 && left < next) next = left;
+    }
+    if (!Number.isFinite(next)) return;
+    const id = window.setTimeout(() => setTick((n) => n + 1), next + 1_000);
+    return () => window.clearTimeout(id);
+  }, [holds, tick]);
 
   const afterCancel = useMemo(() => chargedAfterCancel(recurring, tx), [recurring, tx]);
   const { actions, now } = useMemo(() => {
@@ -56,7 +69,7 @@ export default function NextActionRow() {
         now,
       }),
     };
-  }, [holds, checks, principles, accounts, recurring, loans, afterCancel, day]);
+  }, [holds, checks, principles, accounts, recurring, loans, afterCancel, day, tick]);
   const visible = useMemo(() => visibleActions(actions, hidden, now), [actions, hidden, now]);
 
   if (visible.length === 0) return null;
