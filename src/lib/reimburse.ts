@@ -3,6 +3,7 @@ import { fallbackCategory, guessCategory } from '@/lib/auto-categorize';
 import { CATEGORIES, isIncomeCategory, isTransferCategory } from '@/lib/categories';
 import type { CategoryRule } from '@/lib/category-rules';
 import { isHistoryOnly } from '@/lib/integrity';
+import { principalOf } from '@/lib/loan-principal';
 import type { Account, RecurringItem, Scope, Transaction } from '@/lib/types';
 
 /**
@@ -21,10 +22,15 @@ export const isDue = (t: Transaction) => t.reimburse === 'due' && t.amount < 0;
 export const dueTotal = (txs: Transaction[]) =>
   txs.reduce((s, t) => (isDue(t) ? s - t.amount : s), 0);
 
-/** Can this row be flagged as paid on behalf of the business? */
+/**
+ * Can this row be flagged as paid on behalf of the business? Never a loan
+ * repayment the app took off its loan (principalOf): filed as a business cost,
+ * it would no longer be the 원금 that paid the loan down.
+ */
 export function canReimburse(t: Transaction, accounts: Account[]): boolean {
   if (t.amount >= 0 || t.transferPairId || isTransferCategory(t.cat)) return false;
   if ((t.scope ?? 'personal') !== 'personal') return false;
+  if (principalOf(t) !== 0) return false;
   return accounts.find((a) => a.id === t.acc)?.scope === 'personal';
 }
 
@@ -214,9 +220,11 @@ export function planPartialSettlement(
  * deleting the piece later never moves a balance.
  *
  * A 할부 purchase keeps its plan on both pieces, each billed in the same parts
- * of its own amount: what the card bills each month and the 할부 left add up
- * to the purchase's (within a won of rounding while parts remain, exactly at
- * the end) — see splitFamily for keeping the plan one.
+ * of its own amount — see splitFamily for keeping the plan one. Each piece is
+ * rounded on its own, so while parts remain, the 할부 left (and what has been
+ * billed so far) of a purchase cut into n pieces can differ from the whole
+ * purchase's by up to ⌊n/2⌋ won, one month's bill by up to twice that; once
+ * every part is billed it is exact.
  */
 export function splitPiecePatch(row: Transaction): Partial<Transaction> {
   return isHistoryOnly(row) ? { opening: true } : {};

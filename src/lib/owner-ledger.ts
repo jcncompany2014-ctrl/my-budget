@@ -33,22 +33,45 @@ export function isOwnerLoanDebt(l: Loan): boolean {
 export const isFriendReceivable = (a: Account) =>
   a.type === 'receivable' && !isOwnerLoanReceivable(a);
 
+/**
+ * Accounts a plain transfer (/transfer) moves between: all but the 사업자
+ * 대여금. A plain transfer would move it with no business side; it moves by
+ * 대여 or 대여금 돌려받기, which write the 대표 차입금 too.
+ */
+export const plainTransferAccounts = (accounts: readonly Account[]): Account[] =>
+  accounts.filter((a) => !isOwnerLoanReceivable(a));
+
 export type OwnerOwed = {
   /** Unsettled 사업 대납 rows. */
   reimburse: number;
-  /** 사업자 대여금 still outstanding. */
+  /** 사업자 대여금 still outstanding (or, asked with the loans, see ownerOwed). */
   loans: number;
   total: number;
 };
 
-/** What the business owes its owner right now. */
-export function ownerOwed(tx: readonly Transaction[], accounts: readonly Account[]): OwnerOwed {
+/**
+ * What the business owes its owner right now. Given the business's `loans`
+ * too — the business screens' rule (biz-forecast's ownerDebt) — the 대표
+ * 차입금 still owed counts when there is no 사업자 대여금 account to mirror it.
+ * The two are one sum; never both counted.
+ */
+export function ownerOwed(
+  tx: readonly Transaction[],
+  accounts: readonly Account[],
+  loans?: readonly Loan[],
+): OwnerOwed {
   const reimburse = dueTotal(tx as Transaction[]);
-  const loans = accounts.reduce(
-    (s, a) => (isOwnerLoanReceivable(a) && a.balance > 0 ? s + a.balance : s),
-    0,
-  );
-  return { reimburse, loans, total: reimburse + loans };
+  let lent = 0;
+  let receivable = false;
+  for (const a of accounts) {
+    if (!isOwnerLoanReceivable(a)) continue;
+    receivable = true;
+    if (a.balance > 0) lent += a.balance;
+  }
+  if (!receivable && loans) {
+    for (const l of loans) if (isOwnerLoanDebt(l) && l.remaining > 0) lent += l.remaining;
+  }
+  return { reimburse, loans: lent, total: reimburse + lent };
 }
 
 /** The personal 사업자 대여금 account still owed something (the largest when there are several). */
@@ -111,6 +134,32 @@ export function defaultTransferTarget(
   const cash = accounts.filter((a) => a.scope === 'business' && isCashLike(a));
   const into = cash.find((a) => a.id === lend?.acc) ?? cash.find((a) => a.main) ?? cash[0];
   return into?.id ?? '';
+}
+
+/**
+ * Personal → business cash with neither 대여 nor 출자 picked: the kind of the
+ * owner's last such move — a 대여 (its `loan-lend-` row) or a 출자 (the
+ * business leg filed 출자금) — and with neither on record, a 대여 while an
+ * owner loan is still owed something. One 대여 long paid back does not make
+ * every later 출자 start as a 대여.
+ */
+export function lendsByDefault(
+  history: readonly Transaction[],
+  accounts: readonly Account[],
+  loans: readonly Loan[],
+): boolean {
+  let lend = '';
+  let capital = '';
+  for (const t of history) {
+    if (t.amount <= 0) continue;
+    if (t.id.startsWith(LEND_ID_PREFIX)) {
+      if (t.date > lend) lend = t.date;
+    } else if (t.cat === 'biz_capital' && t.transferPairId && t.date > capital) {
+      capital = t.date;
+    }
+  }
+  if (lend || capital) return lend > capital;
+  return !!ownerLoanReceivable(accounts) || !!ownerLoanDebt(loans);
 }
 
 /** A 사업자 대여금 account, for the first 대여 when there is none yet. */
@@ -249,7 +298,8 @@ export function overdrawMessage(account: Account | undefined, amount: number): s
  * Why a repayment of `amount` can't be recorded as it stands, or null when it
  * can. A business balance the payment would take below zero is no reason: the
  * money has already moved, and the app's balance may only be behind the bank —
- * overdrawMessage says so beside the button instead.
+ * overdrawMessage says so beside the button instead. With no 사업자 대여금
+ * (`receivable`) yet, the loan alone bounds it: the repayment makes one.
  */
 export function ownerRepaymentProblem(args: {
   amount: number;
@@ -259,11 +309,12 @@ export function ownerRepaymentProblem(args: {
   personal?: Account;
 }): string | null {
   const { amount, receivable, loan, business, personal } = args;
-  if (!receivable) return '사업자 대여금 계좌 없음';
   if (!loan) return '사업 쪽 대표 차입금 미등록';
   if (!business || !personal) return '계좌를 골라 주세요';
   if (!(amount > 0)) return null;
-  if (amount > receivable.balance) return `대여금 ${fmtShort(receivable.balance)}보다 많아요`;
+  if (receivable && amount > receivable.balance) {
+    return `대여금 ${fmtShort(receivable.balance)}보다 많아요`;
+  }
   if (amount > loan.remaining) return `대표 차입금 남은 ${fmtShort(loan.remaining)}보다 많아요`;
   return null;
 }

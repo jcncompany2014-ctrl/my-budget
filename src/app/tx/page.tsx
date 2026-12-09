@@ -11,6 +11,7 @@ import { SkeletonHome } from '@/components/Skeleton';
 import { useToast } from '@/components/Toast';
 import Sheet from '@/components/ui/Sheet';
 import { useAccounts } from '@/lib/accounts';
+import { noticeTwinTitle } from '@/lib/auto-categorize';
 import { installmentProgress } from '@/lib/card-billing';
 import {
   CATEGORIES,
@@ -37,7 +38,15 @@ import {
 } from '@/lib/reimburse';
 import { patchTransactions, updateTransactions, useAllTransactions } from '@/lib/storage';
 import { readStorageValue } from '@/lib/store-factory';
-import { accountChoices, copyAsNew, isOwnerMoveRow } from '@/lib/tx-effects';
+import {
+  accountChoices,
+  copyAsNew,
+  copyTwin,
+  installmentToSave,
+  isOwnerMoveRow,
+  paidSoFar,
+  samePlan,
+} from '@/lib/tx-effects';
 import type { Transaction } from '@/lib/types';
 import { reopenSettled } from '@/lib/use-reimburse';
 
@@ -77,10 +86,20 @@ function TxDetailPage() {
   const { items: rules, set: setRules } = useCategoryRules();
   const [picking, setPicking] = useState<null | 'cat' | 'acc' | 'inst'>(null);
 
-  const onCopy = () => {
+  const onCopy = (force = false) => {
     if (!item) return;
     // A new purchase made now: it moves its balance, and a 할부 starts at part 1.
     const copy = copyAsNew(item);
+    // The card notice may have recorded this payment already, as on the add screen.
+    const twin = force ? undefined : copyTwin(tx, item, copy);
+    if (twin) {
+      toast.show(noticeTwinTitle(twin), {
+        variant: 'info',
+        durationMs: 5000,
+        action: { label: '그래도 복사', onClick: () => onCopy(true) },
+      });
+      return;
+    }
     add(copy);
     toast.show('거래 복사됨 (오늘 날짜로)', 'success');
     router.replace(`/tx?id=${copy.id}`);
@@ -232,19 +251,17 @@ function TxDetailPage() {
   const changeInstallment = (next: Installment) => {
     setPicking(null);
     const prev = item.installment;
-    if (
-      (prev?.months ?? 1) === (next?.months ?? 1) &&
-      (prev?.paidBefore ?? 0) === (next?.paidBefore ?? 0)
-    ) {
-      return;
-    }
+    // The 회차 the sheet showed are the parts paid by now (paidSoFar), counted
+    // to the card's next payment (firstDue) — never a count saved months ago.
+    const saved = account ? installmentToSave(account, next, new Date(), prev) : next;
+    if (samePlan(prev, saved)) return;
     // A purchase cut in two by 일부 돌려받기 is still one plan on the card.
     const family = splitFamily(item, tx);
     const plan = (to: (t: Transaction) => Installment) =>
       updateTransactions(
         family.map((t): [string, Partial<Transaction>] => [t.id, { installment: to(t) }]),
       );
-    plan(() => next);
+    plan(() => saved);
     toast.show(next ? `${next.months}개월 할부로 바꿨어요` : '일시불로 바꿨어요', {
       variant: 'success',
       action: { label: '되돌리기', onClick: () => plan((t) => t.installment) },
@@ -289,7 +306,7 @@ function TxDetailPage() {
           {!item.transferPairId && !isOwnerMoveRow(item) && (
             <button
               type="button"
-              onClick={onCopy}
+              onClick={() => onCopy()}
               className="tap h-10 rounded-full px-3 text-sm font-semibold"
               style={{ color: 'var(--color-text-2)' }}
             >
@@ -529,7 +546,9 @@ function TxDetailPage() {
               if (!r) return;
               toast.show(
                 r.transfer === 'removed'
-                  ? `정산 취소 · 이체 ${fmt(r.from)}원도 지웠어요`
+                  ? `정산 취소 · 이체 ${fmt(r.from)}원도 지웠어요${
+                      r.others > 0 ? ` · 외 ${r.others}건도 정산 대기로` : ''
+                    }`
                   : r.transfer === 'shrunk'
                     ? `정산 취소 · 이체 ${fmt(r.from)} → ${fmt(r.to)}원`
                     : '정산 대기로 되돌렸어요',
@@ -601,6 +620,7 @@ function TxDetailPage() {
       {picking === 'inst' && (
         <InstallmentSheet
           value={inst}
+          paid={account ? paidSoFar(account, item) : (inst?.paidBefore ?? 0)}
           amount={-item.amount}
           opening={isHistoryOnly(item)}
           onClose={() => setPicking(null)}
@@ -613,29 +633,34 @@ function TxDetailPage() {
 
 /**
  * 일시불 or N개월. A row loaded with the opening balances may already have had
- * some parts billed (이미 낸 회차); the bill then picks up from the next one.
+ * some parts billed (이미 낸 회차, `paid` by now); the bill then picks up from
+ * the next one.
  */
 function InstallmentSheet({
   value,
+  paid: paidNow,
   amount,
   opening,
   onClose,
   onPick,
 }: {
   value: Installment;
+  paid: number;
   amount: number;
   opening: boolean;
   onClose: () => void;
   onPick: (next: Installment) => void;
 }) {
   const [months, setMonths] = useState(value?.months ?? 1);
-  const [paid, setPaid] = useState(value?.paidBefore ?? 0);
+  const [paid, setPaid] = useState(paidNow);
   const choices = MONTH_CHOICES.includes(months)
     ? MONTH_CHOICES
     : [...MONTH_CHOICES, months].sort((a, b) => a - b);
   const plan = (m: number, p: number): Installment =>
     m > 1 ? { months: m, ...(p > 0 ? { paidBefore: Math.min(p, m - 1) } : {}) } : undefined;
-  const dirty = months !== (value?.months ?? 1) || paid !== (value?.paidBefore ?? 0);
+  const dirty = months !== (value?.months ?? 1) || paid !== paidNow;
+  // One part still owed at most — or, on its own months, a plan paid off by now.
+  const most = months === (value?.months ?? 1) ? Math.max(months - 1, paidNow) : months - 1;
 
   return (
     <Sheet open onClose={onClose} title="할부" keep={opening && dirty}>
@@ -648,8 +673,11 @@ function InstallmentSheet({
               type="button"
               onClick={() => {
                 // A purchase made in the app picks and closes; an opening row also needs its 회차.
-                if (!opening || m === 1) onPick(plan(m, 0));
-                else {
+                // The months it already has change nothing.
+                if (!opening || m === 1) {
+                  if (m === (value?.months ?? 1)) onClose();
+                  else onPick(plan(m, 0));
+                } else if (m !== months) {
                   setMonths(m);
                   setPaid((p) => Math.min(p, m - 1));
                 }
@@ -705,8 +733,8 @@ function InstallmentSheet({
               </span>
               <button
                 type="button"
-                onClick={() => setPaid(Math.min(months - 1, paid + 1))}
-                disabled={paid >= months - 1}
+                onClick={() => setPaid(Math.min(most, paid + 1))}
+                disabled={paid >= most}
                 aria-label="한 회 늘리기"
                 className="tap flex h-9 w-9 items-center justify-center rounded-full disabled:opacity-40"
                 style={{ background: 'var(--color-card)' }}
@@ -717,7 +745,7 @@ function InstallmentSheet({
           </div>
           <button
             type="button"
-            onClick={() => onPick(plan(months, paid))}
+            onClick={() => (dirty ? onPick(plan(months, paid)) : onClose())}
             className="tap mt-4 h-12 w-full rounded-xl"
             style={{
               background: 'var(--color-primary)',
