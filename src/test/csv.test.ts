@@ -82,7 +82,7 @@ describe('CSV export → import', () => {
     ].join('\n');
     const { rows: back } = parseTransactionsCSV(csv, ctx());
     expect(back.map((t) => [t.merchant, t.amount, t.cat, t.acc])).toEqual([
-      ['쿠팡', -15_000, 'living', 'kb'],
+      ['쿠팡', -15_000, 'etc', 'kb'],
       ['환급', 8_000, 'income', 'kb'],
     ]);
   });

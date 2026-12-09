@@ -139,6 +139,11 @@ function emptyJson(p: PersistedKey): string {
   return 'null';
 }
 
+/** A key kept as plain text (the mode, a generator's last run) travels as a JSON string. */
+function textJson(raw: string | null, valid: (v: string) => boolean): string {
+  return raw !== null && valid(raw) ? JSON.stringify(raw) : 'null';
+}
+
 type BackupDocument = { text: string; blank: boolean };
 
 /**
@@ -154,7 +159,10 @@ export function backupDocument(
   const fields = new Map<string, string>();
   for (const p of PERSISTED) {
     if (p.key === KEYS.inboxKey && !opts.withInboxKey) continue;
-    fields.set(p.field, storedJson(raw(p.key)) ?? emptyJson(p));
+    fields.set(
+      p.field,
+      p.text ? textJson(raw(p.key), p.text) : (storedJson(raw(p.key)) ?? emptyJson(p)),
+    );
   }
   const parts = [
     '"version":6',

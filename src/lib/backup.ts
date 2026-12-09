@@ -6,7 +6,7 @@ import { isHistoryOnly } from '@/lib/integrity';
 import { DATA_FIXES, fitsShape, PERSISTED, type PersistedKey } from '@/lib/persisted-keys';
 import { saveFile } from '@/lib/save-file';
 import { KEYS } from '@/lib/storage-keys';
-import { writeStorageValue } from '@/lib/store-factory';
+import { writeStorageText, writeStorageValue } from '@/lib/store-factory';
 import type {
   Account,
   Budget,
@@ -67,6 +67,9 @@ export type BackupFile = {
   cardIgnore?: unknown[];
   inboxPaused?: unknown;
   dataFixes?: unknown[];
+  /** When the 정기결제 / 대출 generators last ran (plain ISO text). */
+  autoRecurringLast?: string | null;
+  autoLoanLast?: string | null;
 };
 
 function read<T>(key: string, fallback: T): T {
@@ -88,10 +91,19 @@ function emptyFor(p: PersistedKey): unknown {
   return null;
 }
 
+/** A key kept as plain text (`text` in lib/persisted-keys.ts): the text, or null. */
+function readText(p: PersistedKey): string | null {
+  if (typeof window === 'undefined' || !p.text) return null;
+  const raw = window.localStorage.getItem(p.key);
+  return raw !== null && p.text(raw) ? raw : null;
+}
+
 /** Everything the app keeps, as one backup file (see lib/persisted-keys.ts for the list). */
 export function exportAll(): BackupFile {
   const out: Record<string, unknown> = { version: 6, exportedAt: new Date().toISOString() };
-  for (const p of PERSISTED) out[p.field] = read<unknown>(p.key, emptyFor(p));
+  for (const p of PERSISTED) {
+    out[p.field] = p.text ? readText(p) : read<unknown>(p.key, emptyFor(p));
+  }
   return out as BackupFile;
 }
 
@@ -105,60 +117,117 @@ export type ImportResult = { transactions: number } & Record<string, number>;
 
 /**
  * Notices are acknowledged (deleted from the server) once a backup holds their
- * rows, so a row recorded from a card notice after a file was made may exist
- * nowhere but on this device. A restore keeps those rows: payments recorded
- * from notices, absent from the file, dated within two days before the file
- * was made or later.
+ * rows, so what was recorded from card notices after a file was made may exist
+ * nowhere but on this device. A restore keeps it: every notice this device
+ * recorded that the file's auto-record log never saw — its row, and its log
+ * entry (a 승인취소, a notice that could not be read). Where neither log knows
+ * a notice (a file without a log, an entry long trimmed), its row is kept when
+ * it arrived within two days before the file was made, or later.
  */
 const LATE_WINDOW_MS = 2 * 86_400_000;
 
-function lateNotificationRows(fileTx: Transaction[], exportedAt: unknown): Transaction[] {
-  if (typeof exportedAt !== 'string') return [];
-  const since = Date.parse(exportedAt) - LATE_WINDOW_MS;
-  if (!Number.isFinite(since)) return [];
+type LogEntry = { id?: unknown; at?: unknown; status?: unknown; txId?: unknown; undone?: unknown };
+
+const entriesOf = (v: unknown): LogEntry[] =>
+  Array.isArray(v) ? v.filter((e): e is LogEntry => !!e && typeof e === 'object') : [];
+
+type FromDevice = {
+  /** Notice rows the file never had: kept, their balance with them. */
+  rows: Transaction[];
+  /** Log entries the file never had — null when the file has no log to add them to. */
+  log: LogEntry[] | null;
+  /** Rows in the file that a 승인취소 on this device has taken out since. */
+  cancelled: Set<string>;
+};
+
+/** `fileTx`: the file's rows, or null when it has none — this device's ledger then stays. */
+function fromDevice(body: Record<string, unknown>, fileTx: Transaction[] | null): FromDevice {
+  const deviceLog = entriesOf(read<unknown>(KEYS.inboxLog, []));
+  const fileLog = Array.isArray(body.inboxLog) ? entriesOf(body.inboxLog) : null;
+  const known = new Set(fileLog?.map((e) => e.id));
+  const log = fileLog ? deviceLog.filter((e) => !known.has(e.id)) : null;
+  if (!fileTx) return { rows: [], log, cancelled: new Set() };
+
   const inFile = new Set(fileTx.map((t) => t.id));
-  return read<Transaction[]>(KEYS.transactions, []).filter(
+  const arrived = new Map(deviceLog.map((e) => [e.id, e.at]));
+  const since =
+    typeof body.exportedAt === 'string' ? Date.parse(body.exportedAt) - LATE_WINDOW_MS : NaN;
+  const late = (noticeId: string, t: Transaction) => {
+    // The file saw the notice: what it has (or not) stands.
+    if (known.has(noticeId)) return false;
+    if (fileLog && arrived.has(noticeId)) return true;
+    const at = arrived.get(noticeId);
+    return Date.parse(typeof at === 'string' ? at : t.date) >= since;
+  };
+  const rows = read<Transaction[]>(KEYS.transactions, []).filter(
     (t) =>
       t.source === 'notification' &&
+      typeof t.id === 'string' &&
       t.id.startsWith('ntf-') &&
       !inFile.has(t.id) &&
-      Date.parse(t.date) >= since,
+      late(t.id.slice(4), t),
   );
+
+  const cancelled = new Set<string>();
+  for (const e of log ?? []) {
+    if (e.status === 'cancelled' && !e.undone && typeof e.txId === 'string' && inFile.has(e.txId)) {
+      cancelled.add(e.txId);
+    }
+  }
+  return { rows, log, cancelled };
 }
 
-/** The file's balances don't include the kept rows: apply them. */
-function withRows(accounts: Account[], rows: Transaction[]): Account[] {
+/**
+ * The file's balances with what happened since on this device: kept rows moved
+ * their account (unless history only); a cancelled charge's money came back —
+ * a history-only row's too, as the import does it.
+ */
+function withDeltas(accounts: Account[], kept: Transaction[], gone: Transaction[]): Account[] {
   const delta = new Map<string, number>();
-  for (const t of rows) {
-    if (isHistoryOnly(t)) continue;
-    delta.set(t.acc, (delta.get(t.acc) ?? 0) + t.amount);
-  }
+  const add = (acc: string, v: number) => delta.set(acc, (delta.get(acc) ?? 0) + v);
+  for (const t of kept) if (!isHistoryOnly(t)) add(t.acc, t.amount);
+  for (const t of gone) add(t.acc, -t.amount);
   if (delta.size === 0) return accounts;
   return accounts.map((a) =>
-    delta.has(a.id)
+    a && delta.has(a.id)
       ? { ...a, balance: Math.round((a.balance + (delta.get(a.id) ?? 0)) * 100) / 100 }
       : a,
   );
 }
 
-/** The file's auto-record log plus this device's entries for the kept rows. */
-function withLog(fileLog: unknown[], kept: Transaction[]): unknown[] {
-  if (kept.length === 0) return fileLog;
-  const keptIds = new Set(kept.map((t) => t.id));
-  const inFile = new Set(
-    fileLog.map((e) => (e && typeof e === 'object' ? (e as { id?: unknown }).id : undefined)),
+/* ─── What a restore may write ───────────────────────────────────────── */
+
+/** A row the screens can index: an id, an amount and a date. */
+function isRow(v: unknown): boolean {
+  if (!v || typeof v !== 'object') return false;
+  const t = v as Record<string, unknown>;
+  return (
+    typeof t.id === 'string' &&
+    t.id !== '' &&
+    typeof t.amount === 'number' &&
+    Number.isFinite(t.amount) &&
+    typeof t.date === 'string' &&
+    Number.isFinite(Date.parse(t.date))
   );
-  const mine = read<unknown[]>(KEYS.inboxLog, []).filter((e) => {
-    if (!e || typeof e !== 'object') return false;
-    const entry = e as { id?: unknown; txId?: unknown };
-    return typeof entry.txId === 'string' && keptIds.has(entry.txId) && !inFile.has(entry.id);
-  });
-  return [...mine, ...fileLog];
 }
 
 /**
- * Replace the stored data with a parsed backup. Throws when it is not one.
- * Only what the file contains is written — a key it lacks keeps its value.
+ * A ledger name the app knows. Another spelling ('Business') is read as the
+ * one it means, anything else as 개인 — where the row shows and can be fixed,
+ * instead of in no ledger at all.
+ */
+function withScope<T>(x: T): T {
+  if (!x || typeof x !== 'object') return x;
+  const scope = (x as { scope?: unknown }).scope;
+  if (scope === undefined || scope === 'personal' || scope === 'business') return x;
+  const s = typeof scope === 'string' ? scope.trim().toLowerCase() : '';
+  return { ...x, scope: s === 'business' ? 'business' : 'personal' };
+}
+
+/**
+ * Replace the stored data with a parsed backup. Throws when it is not one —
+ * before anything is written, so a bad file never half-restores. Only what the
+ * file contains is written — a key it lacks keeps its value.
  */
 export function applyBackup(parsed: unknown): ImportResult {
   let body: Record<string, unknown>;
@@ -170,19 +239,28 @@ export function applyBackup(parsed: unknown): ImportResult {
     throw new Error('잘못된 백업 파일이에요');
   }
 
-  const fileTx = Array.isArray(body.transactions) ? (body.transactions as Transaction[]) : null;
-  const late = fileTx ? lateNotificationRows(fileTx, body.exportedAt) : [];
+  const fileTx = Array.isArray(body.transactions)
+    ? ((body.transactions as unknown[]).map(withScope) as Transaction[])
+    : null;
+  if (fileTx && !fileTx.every(isRow)) throw new Error('잘못된 백업 파일이에요');
+  const dev = fromDevice(body, fileTx);
+  const gone = fileTx?.filter((t) => dev.cancelled.has(t.id)) ?? [];
 
   const result: ImportResult = { transactions: 0 };
   for (const p of PERSISTED) {
     let value = body[p.field];
+    if (p.text) {
+      // Plain text, the way the app reads it back — never JSON-quoted.
+      if (typeof value === 'string' && p.text(value)) writeStorageText(p.key, value);
+      continue;
+    }
     if (!fitsShape(p.shape, value)) continue;
-    if (p.key === KEYS.transactions && late.length > 0) {
-      value = [...late, ...(value as Transaction[])];
-    } else if (p.key === KEYS.accounts && late.length > 0) {
-      value = withRows(value as Account[], late);
-    } else if (p.key === KEYS.inboxLog) {
-      value = withLog(value as unknown[], late);
+    if (p.key === KEYS.transactions && fileTx) {
+      value = [...dev.rows, ...fileTx.filter((t) => !dev.cancelled.has(t.id))];
+    } else if (p.key === KEYS.accounts) {
+      value = withDeltas((value as Account[]).map(withScope), dev.rows, gone);
+    } else if (p.key === KEYS.inboxLog && dev.log) {
+      value = [...dev.log, ...(value as unknown[])];
     }
     writeStorageValue(p.key, value);
     if (Array.isArray(value)) result[p.field] = value.length;

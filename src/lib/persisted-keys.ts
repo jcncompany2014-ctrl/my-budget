@@ -16,6 +16,8 @@ import { KEYS } from '@/lib/storage-keys';
  *  - `mirror` — uploaded to the cloud mirror, and the collection name a
  *               remote edit may use for it (`list` for id'd arrays, `value`
  *               for whole values). `true` = mirrored, not remotely editable.
+ *  - `text`   — stored as plain text, not JSON (it travels as a string and is
+ *               written back as one); says which texts are valid.
  */
 export type Shape = 'array' | 'object' | 'value' | 'string';
 
@@ -25,7 +27,10 @@ export type PersistedKey = {
   shape: Shape;
   server: boolean;
   mirror?: true | { list: string } | { value: string };
+  text?: (v: string) => boolean;
 };
+
+const isStamp = (v: string) => Number.isFinite(Date.parse(v));
 
 /** One-off data fixes already applied (lib/data-fixes.ts) — restored with the data they changed. */
 export const DATA_FIXES = 'asset/data-fixes/v1';
@@ -172,10 +177,29 @@ export const PERSISTED: readonly PersistedKey[] = [
    */
   { key: KEYS.inboxKey, field: 'inboxKey', shape: 'string', server: false },
   { key: KEYS.activeLocation, field: 'activeLocation', shape: 'value', server: false },
-  { key: KEYS.mode, field: 'mode', shape: 'value', server: false },
+  {
+    key: KEYS.mode,
+    field: 'mode',
+    shape: 'string',
+    server: false,
+    text: (v) => v === 'personal' || v === 'business',
+  },
   { key: KEYS.language, field: 'language', shape: 'value', server: false },
   { key: KEYS.currency, field: 'currency', shape: 'value', server: false },
   { key: DATA_FIXES, field: 'dataFixes', shape: 'array', server: false },
+  /**
+   * When the 정기결제 and 대출 generators last ran — what an item saved without
+   * its own cursor counts from. Restored with the items, so a re-added app
+   * does not post the last three months again.
+   */
+  {
+    key: KEYS.autoRecurringLast,
+    field: 'autoRecurringLast',
+    shape: 'string',
+    server: false,
+    text: isStamp,
+  },
+  { key: KEYS.autoLoanLast, field: 'autoLoanLast', shape: 'string', server: false, text: isStamp },
 ];
 
 /** Keys whose change is worth a new server backup. */

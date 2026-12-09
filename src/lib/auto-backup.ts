@@ -1,10 +1,8 @@
 'use client';
 
 import { applyBackup } from '@/lib/backup';
+import { AUTO_BACKUP_KEY as KEY, AUTO_BACKUP_META_KEY as META_KEY } from '@/lib/safe-storage';
 import { backupDocument, serverBackupActive } from '@/lib/server-backup';
-
-const KEY = 'asset/auto-backup/v1';
-const META_KEY = 'asset/auto-backup-meta/v1';
 
 const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -33,6 +31,8 @@ export function performAutoBackup() {
 
 export function lastAutoBackupAt(): Date | null {
   if (typeof window === 'undefined') return null;
+  // A date without its copy is no restore point.
+  if (!window.localStorage.getItem(KEY)) return null;
   const meta = window.localStorage.getItem(META_KEY);
   if (!meta) return null;
   try {

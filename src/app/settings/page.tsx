@@ -13,13 +13,13 @@ import {
   CloudDownload,
   CloudUpload,
   CreditCard,
+  FileInput,
   FileSpreadsheet,
   Gauge,
   HandCoins,
   Hourglass,
   LayoutGrid,
   type LucideIcon,
-  Palette,
   Receipt,
   RefreshCw,
   Repeat,
@@ -47,14 +47,12 @@ import Sheet from '@/components/ui/Sheet';
 import { lastAutoBackupAt, restoreLastAutoBackup } from '@/lib/auto-backup';
 import { clearAll, downloadBackup, importBackup } from '@/lib/backup';
 import { cloudSyncConfigured } from '@/lib/cloud-sync';
-import { useCreditLines } from '@/lib/credit-lines';
 import { downloadCSV, transactionsToCSV } from '@/lib/csv';
+import { parseTransactionsCSV } from '@/lib/csv-import';
 import { localDayKey } from '@/lib/dates';
-import { useEmployees } from '@/lib/employees';
 import { useFavorites } from '@/lib/favorites';
 import { holdsReady, useHolds } from '@/lib/holds';
 import { useInboxKey } from '@/lib/inbox';
-import { useProfile } from '@/lib/profile';
 import {
   claimServerBackup,
   describeBackup,
@@ -66,10 +64,10 @@ import {
   setServerBackupOff,
   useServerBackup,
 } from '@/lib/server-backup';
-import { allTransactions } from '@/lib/storage';
+import { addTransactions, allTransactions } from '@/lib/storage';
 import { KEYS, localStorageBytes, STORAGE_LIMIT_BYTES } from '@/lib/storage-keys';
 import { readStorageValue } from '@/lib/store-factory';
-import type { Account } from '@/lib/types';
+import type { Account, CustomCategory } from '@/lib/types';
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -79,6 +77,7 @@ export default function SettingsPage() {
   const { value: inboxKey } = useInboxKey();
   const inboxOn = !!inboxKey;
   const fileInput = useRef<HTMLInputElement>(null);
+  const csvInput = useRef<HTMLInputElement>(null);
   const [confirming, setConfirming] = useState<null | 'reset' | 'restore-auto'>(null);
   // A backup file waiting for the user to confirm that it may replace current data.
   const [pendingFile, setPendingFile] = useState<File | null>(null);
@@ -92,9 +91,8 @@ export default function SettingsPage() {
   const [serverOpen, setServerOpen] = useState(false);
   const [serverPick, setServerPick] = useState<ServerBackupMeta | null>(null);
   const [heldOpen, setHeldOpen] = useState(false);
+  const [offOpen, setOffOpen] = useState(false);
 
-  const { items: creditLines } = useCreditLines();
-  const { items: employees } = useEmployees();
   const { items: favorites } = useFavorites();
   const { items: holds } = useHolds();
   const holdsWaiting = useMemo(() => holdsReady(holds).length, [holds]);
@@ -139,9 +137,38 @@ export default function SettingsPage() {
     try {
       const r = await importBackup(file);
       toast.show(`거래 ${r.transactions}건 복원 완료`, 'success');
-      window.location.reload();
+      // Long enough for the toast to be seen, as the other restores do.
+      setTimeout(() => window.location.reload(), 400);
     } catch (e) {
       toast.show(e instanceof Error ? e.message : '복원 실패', 'error');
+    }
+  };
+
+  // Statement rows are history: the balances typed in already include them (imp- ids).
+  const importCSV = async (file: File) => {
+    try {
+      const { rows, skipped } = parseTransactionsCSV(await file.text(), {
+        accounts: readStorageValue<Account[]>(KEYS.accounts, []).map((a) =>
+          a.scope ? a : { ...a, scope: 'personal' as const },
+        ),
+        scope: mode,
+        existing: allTransactions(),
+        customCategories: readStorageValue<CustomCategory[]>(KEYS.customCategories, []),
+      });
+      if (rows.length === 0) {
+        toast.show(
+          skipped > 0 ? '새로 가져올 내역이 없어요' : 'CSV에서 거래를 찾지 못했어요',
+          'error',
+        );
+        return;
+      }
+      addTransactions(rows);
+      toast.show(
+        skipped > 0 ? `${rows.length}건 가져옴 · ${skipped}건 건너뜀` : `${rows.length}건 가져옴`,
+        'success',
+      );
+    } catch {
+      toast.show('CSV를 읽지 못했어요', 'error');
     }
   };
 
@@ -207,14 +234,13 @@ export default function SettingsPage() {
           label="투자"
           onClick={go('/settings/investments')}
         />
-        {creditLines.length > 0 && (
-          <Row
-            icon={CreditCard}
-            iconBg="#BE185D"
-            label="마이너스 통장"
-            onClick={go('/settings/credit-line')}
-          />
-        )}
+        {/* Always here: it is the only way to add the first one. */}
+        <Row
+          icon={CreditCard}
+          iconBg="#BE185D"
+          label="마이너스 통장"
+          onClick={go('/settings/credit-line')}
+        />
       </Section>
 
       <Section title="기록">
@@ -291,9 +317,11 @@ export default function SettingsPage() {
             }
             right={<MiniSwitch on={!serverBackup.off} />}
             onClick={() =>
-              serverBackup.held && !serverBackup.off
-                ? setHeldOpen(true)
-                : setServerBackupOff(!serverBackup.off)
+              serverBackup.off
+                ? setServerBackupOff(false)
+                : serverBackup.held
+                  ? setHeldOpen(true)
+                  : setOffOpen(true)
             }
           />
         )}
@@ -357,6 +385,23 @@ export default function SettingsPage() {
           onClick={() => void exportCSV()}
         />
         <Row
+          icon={FileInput}
+          iconBg="#94A3B8"
+          label="CSV 가져오기"
+          onClick={() => csvInput.current?.click()}
+        />
+        <input
+          ref={csvInput}
+          type="file"
+          accept=".csv,text/csv"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void importCSV(f);
+            e.target.value = '';
+          }}
+        />
+        <Row
           icon={ShieldCheck}
           iconBg="#14B8A6"
           label="데이터 점검"
@@ -389,20 +434,12 @@ export default function SettingsPage() {
             onClick={go('/business/profile')}
           />
           <Row icon={Users} iconBg="#0EA5E9" label="거래처" onClick={go('/settings/vendors')} />
-          {employees.length > 0 && (
-            <Row
-              icon={UserIcon}
-              iconBg="#3182F6"
-              label="직원"
-              onClick={go('/settings/employees')}
-            />
-          )}
+          {/* Always here: it is the only way to add the first one. */}
+          <Row icon={UserIcon} iconBg="#3182F6" label="직원" onClick={go('/settings/employees')} />
         </Section>
       )}
 
       <Section title="앱">
-        <NameRow />
-        <Row icon={Palette} iconBg="#94A3B8" label="테마" right={<State text="라이트" />} />
         {cloudSyncConfigured() && (
           <Row
             icon={Sparkles}
@@ -460,32 +497,52 @@ export default function SettingsPage() {
             className="mb-2 overflow-hidden rounded-2xl"
             style={{ background: 'var(--color-gray-50)' }}
           >
-            {serverDays.map((b, i) => (
-              <button
-                key={b.id}
-                type="button"
-                onClick={() => setServerPick(b)}
-                className="tap flex w-full items-center justify-between px-4 py-3.5 text-left"
-                style={{
-                  borderBottom:
-                    i === serverDays.length - 1 ? 'none' : '1px solid var(--color-divider)',
-                }}
-              >
-                <span style={{ color: 'var(--color-text-1)', fontSize: 15, fontWeight: 700 }}>
-                  {shortDateTime(b.at)}
-                </span>
-                <span className="tnum" style={{ color: 'var(--color-text-3)', fontSize: 12 }}>
-                  {Math.max(1, Math.round(b.size / 1024)).toLocaleString('ko-KR')}KB
-                </span>
-              </button>
-            ))}
+            {serverDays.map((b, i) => {
+              // A copy that never uploaded has no id yet: every backup is another one's.
+              const mine = !!serverBackup.device && b.device === serverBackup.device;
+              return (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => setServerPick(b)}
+                  className="tap flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left"
+                  style={{
+                    borderBottom:
+                      i === serverDays.length - 1 ? 'none' : '1px solid var(--color-divider)',
+                  }}
+                >
+                  <span className="min-w-0">
+                    <span style={{ color: 'var(--color-text-1)', fontSize: 15, fontWeight: 700 }}>
+                      {shortDateTime(b.at)}
+                    </span>
+                    <span
+                      className="ml-2"
+                      style={{
+                        color: mine ? 'var(--color-primary)' : 'var(--color-text-3)',
+                        fontSize: 12,
+                        fontWeight: 700,
+                      }}
+                    >
+                      {mine ? '이 기기' : '다른 기기'}
+                    </span>
+                  </span>
+                  <span className="tnum" style={{ color: 'var(--color-text-3)', fontSize: 12 }}>
+                    {Math.max(1, Math.round(b.size / 1024)).toLocaleString('ko-KR')}KB
+                  </span>
+                </button>
+              );
+            })}
           </div>
         )}
       </Sheet>
       <ConfirmDialog
         open={serverPick !== null}
         title={`${serverPick ? shortDateTime(serverPick.at) : ''} 백업으로 되돌릴까요?`}
-        description="그 뒤에 기록한 내용은 사라져요."
+        description={
+          serverPick && !(serverBackup.device && serverPick.device === serverBackup.device)
+            ? '이 기기 내용 전체가 다른 기기의 백업으로 바뀌어요.'
+            : '그 뒤에 기록한 내용은 사라져요.'
+        }
         confirmLabel="되돌리기"
         danger
         onCancel={() => setServerPick(null)}
@@ -497,12 +554,33 @@ export default function SettingsPage() {
         }}
       />
       <ConfirmDialog
+        open={offOpen}
+        title="서버 백업을 끌까요?"
+        description="이 기기 내용이 서버에 올라가지 않아요. 앱을 다시 추가하면 끈 뒤 기록은 복원되지 않아요."
+        confirmLabel="끄기"
+        danger
+        onCancel={() => setOffOpen(false)}
+        onConfirm={() => {
+          setOffOpen(false);
+          setServerBackupOff(true);
+          toast.show('서버 백업을 껐어요', {
+            variant: 'info',
+            action: { label: '되돌리기', onClick: () => setServerBackupOff(false) },
+          });
+        }}
+      />
+      {/* Held: keep this copy's ledger, or switch backup off (asked again first). */}
+      <ConfirmDialog
         open={heldOpen}
         title="서버에 더 새 백업이 있어요"
         description="다른 기기나 예전에 쓰던 앱에서 올린 백업이에요. 이 기기 내용으로 계속 백업하거나, '서버 백업에서 복원'으로 그 백업을 가져올 수 있어요."
         confirmLabel="이 기기로 계속"
-        cancelLabel="닫기"
-        onCancel={() => setHeldOpen(false)}
+        cancelLabel="백업 끄기"
+        onCancel={() => {
+          setHeldOpen(false);
+          setOffOpen(true);
+        }}
+        onDismiss={() => setHeldOpen(false)}
         onConfirm={() => {
           setHeldOpen(false);
           void claimServerBackup().then((r) =>
@@ -529,49 +607,6 @@ export default function SettingsPage() {
         }}
       />
     </>
-  );
-}
-
-/** The name the home screen greets with — saved when the field is left. */
-function NameRow() {
-  const toast = useToast();
-  const { profile, setName } = useProfile();
-  const [draft, setDraft] = useState(profile.name);
-  useEffect(() => {
-    setDraft(profile.name);
-  }, [profile.name]);
-  const commit = () => {
-    const next = draft.trim();
-    const prev = profile.name;
-    if (next === prev) return;
-    setName(next);
-    toast.show('저장했어요', {
-      action: { label: '되돌리기', onClick: () => setName(prev) },
-    });
-  };
-  return (
-    <div
-      className="flex w-full items-center gap-3 px-4 py-2.5"
-      style={{ borderBottom: '1px solid var(--color-divider)' }}
-    >
-      <RowIcon icon={UserIcon} tint="#3182F6" />
-      <label htmlFor="profile-name" className="flex-1 text-[15px] font-semibold">
-        이름
-      </label>
-      <input
-        id="profile-name"
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') e.currentTarget.blur();
-        }}
-        placeholder="없음"
-        enterKeyHint="done"
-        className="h-9 w-36 rounded-lg px-3 text-right text-[15px] font-medium outline-none"
-        style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
-      />
-    </div>
   );
 }
 
