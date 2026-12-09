@@ -103,21 +103,43 @@ describe('real merchants, nothing learned yet: rules → history → built-in ta
     ['전기요금', 'living'],
     ['서울도시가스', 'living'],
     ['수도요금', 'living'],
+    ['한국전력공사', 'living'],
+    ['넷플릭스', 'subs'],
+    ['NETFLIX.COM', 'subs'],
+    ['유튜브 프리미엄', 'subs'],
+    ['Spotify', 'subs'],
     ['처음 보는 가게', 'etc'],
   ])('%s → %s', (merchant, cat) => {
     expect(fresh(merchant)).toBe(cat);
   });
 
-  // categories.ts and brands.ts are outside this change: see the integration notes.
-  it.todo('넷플릭스·유튜브·Spotify → subs (the brand table files them under culture: BRAND_CAT)');
-  it.todo('한국전력공사 → living (the 생활 hint knows 전기, not 전력·한전)');
-  it.todo('business: 정육점·OO축산·OO농산·식자재 → biz_purchase (no built-in hints for 사업)');
-  it.todo('business: 포장재·보냉백·아이스팩 → biz_packaging (no built-in hints for 사업)');
-  it.todo('business: CJ대한통운·우체국택배·로젠택배 → biz_shipping (no built-in hints for 사업)');
-  it.todo('business: 토스페이먼츠·네이버페이 수수료 → biz_fee (no built-in hints for 사업)');
+  it.each([
+    ['정육점', 'biz_purchase'],
+    ['OO축산', 'biz_purchase'],
+    ['OO농산', 'biz_purchase'],
+    ['식자재마트', 'biz_purchase'],
+    ['포장재', 'biz_packaging'],
+    ['OO포장', 'biz_packaging'],
+    ['보냉백', 'biz_packaging'],
+    ['아이스팩', 'biz_packaging'],
+    ['CJ대한통운', 'biz_shipping'],
+    ['우체국택배', 'biz_shipping'],
+    ['로젠택배', 'biz_shipping'],
+    ['토스페이먼츠', 'biz_fee'],
+    ['네이버페이 수수료', 'biz_fee'],
+  ])('business %s → %s', (merchant, cat) => {
+    expect(fresh(merchant, 'business')).toBe(cat);
+  });
 
   it('the business ledger files what nothing knows under 기타 경비, never a personal category', () => {
-    for (const m of ['스타벅스', '쿠팡', 'SK텔레콤', '처음 보는 가게']) {
+    for (const m of [
+      '스타벅스',
+      '쿠팡',
+      'SK텔레콤',
+      '처음 보는 가게',
+      '포장마차',
+      '배민 포장 주문',
+    ]) {
       expect(fresh(m, 'business')).toBe('biz_etc');
     }
   });

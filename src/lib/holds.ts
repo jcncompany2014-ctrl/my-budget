@@ -1,5 +1,6 @@
 'use client';
 
+import { isExpense } from '@/lib/format';
 import { KEYS } from '@/lib/storage-keys';
 import { createListStore, readStorageValue, writeStorageValue } from '@/lib/store-factory';
 import { sameShop } from '@/lib/subscriptions';
@@ -16,6 +17,12 @@ export const MAX_HOLDS = 200;
 
 /** A card charge this close to the held amount counts as buying it. */
 const PAID_SHARE = 0.9;
+/** …and one more than twice the amount is something else. */
+const PAID_MAX = 2;
+/** A hold named for the thing ('에어팟'), not the shop: a lone charge this close to the amount, either way. */
+const NEAR_SHARE = 0.1;
+/** On its own, a charge is linked to a hold only within this long of writing it down. */
+const LINK_MS = 30 * 86_400_000;
 
 export const useHolds = createListStore<Hold>(KEYS.holds, []);
 
@@ -23,10 +30,15 @@ export function readHolds(): Hold[] {
   return readStorageValue<Hold[]>(KEYS.holds, []);
 }
 
-/** Holds whose 24 hours are up and that are still undecided, oldest first. */
+/**
+ * Holds whose 24 hours are up and that are still undecided, oldest first. One
+ * the card already paid for is not asked about.
+ */
 export function holdsReady(holds: readonly Hold[], now = Date.now()): Hold[] {
   return holds
-    .filter((h) => !h.decision && now - Date.parse(h.createdAt) >= HOLD_MS)
+    .filter(
+      (h) => !h.decision && !h.paidEarly && !h.txId && now - Date.parse(h.createdAt) >= HOLD_MS,
+    )
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
@@ -56,9 +68,19 @@ export function decideAtLabel(createdAt: string, now = new Date()): string {
   return `${when} ${hhmm(at)}`;
 }
 
-/** A new hold for `amount` at `name`, written down now. */
+/**
+ * A new hold for `amount` at `name`, written down now. A 사업 대납 purchase is
+ * held in the ledger of the card that pays for it, marked `reimburse`.
+ */
 export function makeHold(
-  input: { name: string; amount: number; scope: Scope; cat?: string },
+  input: {
+    name: string;
+    amount: number;
+    scope: Scope;
+    cat?: string;
+    acc?: string;
+    reimburse?: boolean;
+  },
   now = new Date(),
 ): Hold {
   return {
@@ -67,6 +89,8 @@ export function makeHold(
     amount: Math.round(input.amount),
     scope: input.scope,
     ...(input.cat ? { cat: input.cat } : {}),
+    ...(input.acc ? { acc: input.acc } : {}),
+    ...(input.reimburse ? { reimburse: true as const } : {}),
     createdAt: now.toISOString(),
   };
 }
@@ -120,6 +144,98 @@ export function markPaidEarly(holds: Hold[], tx: readonly Transaction[]): Hold[]
   return holds.map((h) => (paid.has(h.id) ? { ...h, paidEarly: true } : h));
 }
 
+/**
+ * The card charge that paid for a hold: a card-notice purchase in its ledger
+ * (a 대납 hold's may already sit in the business ledger as 대납), from the
+ * moment it was written down, at the same shop (name or brand) for 90% to
+ * twice the amount — the first such. A hold is often named for the thing
+ * ('에어팟', paid at 'APPLE STORE'): with `byAmount`, a charge within 10% of
+ * the amount counts too, when it is the only one. `taken` are rows already
+ * linked to other holds.
+ */
+export function holdCharge(
+  h: Hold,
+  tx: readonly Transaction[],
+  opts: { byAmount?: boolean; taken?: ReadonlySet<string> } = {},
+): Transaction | undefined {
+  const from = Date.parse(h.createdAt);
+  if (!Number.isFinite(from) || !(h.amount > 0)) return undefined;
+  let shop: Transaction | undefined;
+  let shopAt = Number.POSITIVE_INFINITY;
+  let near: Transaction | undefined;
+  let nears = 0;
+  for (const t of tx) {
+    if (t.source !== 'notification' || !isExpense(t) || opts.taken?.has(t.id)) continue;
+    if ((t.scope ?? 'personal') !== h.scope && !(h.reimburse && t.reimburse)) continue;
+    const at = Date.parse(t.date);
+    if (!(at >= from)) continue;
+    const paid = -t.amount;
+    if (
+      paid >= h.amount * PAID_SHARE &&
+      paid <= h.amount * PAID_MAX &&
+      sameShop(t.merchant, h.name)
+    ) {
+      if (at < shopAt) {
+        shop = t;
+        shopAt = at;
+      }
+    } else if (opts.byAmount && Math.abs(paid - h.amount) <= h.amount * NEAR_SHARE) {
+      near = t;
+      nears += 1;
+    }
+  }
+  return shop ?? (nears === 1 ? near : undefined);
+}
+
+/** Rows already linked to a hold, other than the one with `id`. */
+export const linkedRows = (holds: readonly Hold[], id?: string): Set<string> =>
+  new Set(holds.flatMap((h) => (h.id !== id && h.txId ? [h.txId] : [])));
+
+/**
+ * Holds linked to the card charge that paid for them (holdCharge by shop,
+ * within a month of writing them down): one still undecided is decided
+ * '살게요' when the charge came, and one let go but bought after all no longer
+ * counts as 참은 돈. Returns `holds` itself when nothing changed.
+ */
+export function linkCharges(holds: Hold[], tx: readonly Transaction[]): Hold[] {
+  const open = holds
+    .filter((h) => !h.txId && h.amount > 0 && h.name.trim())
+    .map((h) => ({ h, from: Date.parse(h.createdAt) }))
+    .filter((w) => Number.isFinite(w.from))
+    .sort((a, b) => a.from - b.from);
+  if (open.length === 0) return holds;
+  // Card notices since the oldest open hold, oldest first: each hold reads
+  // only the month after it was written down.
+  const pool = tx
+    .filter((t) => t.source === 'notification' && t.amount < 0)
+    .map((t) => ({ t, at: Date.parse(t.date) }))
+    .filter((c) => c.at >= open[0].from)
+    .sort((a, b) => a.at - b.at);
+  if (pool.length === 0) return holds;
+  const taken = linkedRows(holds);
+  const found = new Map<string, Transaction>();
+  let start = 0;
+  for (const { h, from } of open) {
+    while (start < pool.length && pool[start].at < from) start++;
+    let end = start;
+    while (end < pool.length && pool[end].at <= from + LINK_MS) end++;
+    if (end === start) continue;
+    const window = pool.slice(start, end).map((c) => c.t);
+    const t = holdCharge(h, window, { taken });
+    if (!t) continue;
+    taken.add(t.id);
+    found.set(h.id, t);
+  }
+  if (found.size === 0) return holds;
+  return holds.map((h) => {
+    const t = found.get(h.id);
+    if (!t) return h;
+    return h.decision
+      ? { ...h, txId: t.id }
+      : { ...h, txId: t.id, decision: 'buy' as const, decidedAt: t.date };
+  });
+}
+
 /** 올해 참은 돈: holds decided '안 살래요' this year (not the ones paid for anyway). */
 export function skippedThisYear(
   holds: readonly Hold[],
@@ -129,7 +245,7 @@ export function skippedThisYear(
   let total = 0;
   let count = 0;
   for (const h of holds) {
-    if (h.decision !== 'skip' || h.paidEarly) continue;
+    if (h.decision !== 'skip' || h.paidEarly || h.txId) continue;
     const when = new Date(h.decidedAt ?? h.createdAt);
     if (String(when.getFullYear()) !== year) continue;
     total += h.amount;

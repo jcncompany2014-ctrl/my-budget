@@ -8,7 +8,16 @@ import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import Sheet from '@/components/ui/Sheet';
 import { fmt, fmtShort } from '@/lib/format';
-import { holdLeftMs, leftLabel, markPaidEarly, skippedThisYear, useHolds } from '@/lib/holds';
+import {
+  holdCharge,
+  holdLeftMs,
+  leftLabel,
+  linkCharges,
+  linkedRows,
+  markPaidEarly,
+  skippedThisYear,
+  useHolds,
+} from '@/lib/holds';
 import { useAllTransactions } from '@/lib/storage';
 import type { Hold } from '@/lib/types';
 
@@ -22,16 +31,30 @@ const stamp = (iso: string) => {
   ).padStart(2, '0')}`;
 };
 
+/** '사업' on a business hold, '대납' on one paid with personal money for the business. */
+function LedgerTag({ hold }: { hold: Hold }) {
+  const label = hold.reimburse ? '대납' : hold.scope === 'business' ? '사업' : null;
+  if (!label) return null;
+  return (
+    <span
+      className="ml-1.5 rounded px-1 align-middle text-[10px] font-bold"
+      style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-3)' }}
+    >
+      {label}
+    </span>
+  );
+}
+
 /**
- * 보류함 — big purchases written down and decided after 24 hours (큰 지출 룰).
- * Undecided ones count down; once the 24 hours are up they can be bought
- * (straight into the entry screen) or let go, and what was let go this year
- * adds up at the top.
+ * 보류함 — big purchases written down and decided after 24 hours (큰 지출 룰),
+ * of both ledgers. Undecided ones count down; once the 24 hours are up they
+ * can be bought (straight into the entry screen, unless the card already paid)
+ * or let go, and what was let go this year adds up at the top.
  */
 export default function HoldsPage() {
   const router = useRouter();
   const toast = useToast();
-  const { mode } = useMode();
+  const { mode, setMode } = useMode();
   const { items: all, ready, set, update, remove, add } = useHolds();
   const { tx } = useAllTransactions();
   const [openId, setOpenId] = useState<string | null>(null);
@@ -45,24 +68,25 @@ export default function HoldsPage() {
     return () => document.removeEventListener('visibilitychange', onShow);
   }, []);
 
-  // A card charge for a held item before its 24 hours were up is remembered on the hold.
-  const marked = useMemo(() => markPaidEarly(all, tx), [all, tx]);
+  // The card charge that paid for a held item is remembered on the hold — one
+  // before the 24 hours were up as paid early, and an undecided hold as bought.
+  const marked = useMemo(() => linkCharges(markPaidEarly(all, tx), tx), [all, tx]);
   useEffect(() => {
     if (ready && marked !== all) set(marked);
   }, [ready, marked, all]);
 
+  // Both ledgers: the 할 일 and the badges that lead here count every hold.
   const { open, decided, saved } = useMemo(() => {
-    const mine = marked.filter((h) => h.scope === mode);
-    const open = mine
+    const open = marked
       .filter((h) => !h.decision)
       .sort(
         (a, b) => holdLeftMs(a, now) - holdLeftMs(b, now) || a.createdAt.localeCompare(b.createdAt),
       );
-    const decided = mine
+    const decided = marked
       .filter((h) => h.decision)
       .sort((a, b) => (b.decidedAt ?? b.createdAt).localeCompare(a.decidedAt ?? a.createdAt));
-    return { open, decided, saved: skippedThisYear(mine, new Date(now)) };
-  }, [marked, mode, now]);
+    return { open, decided, saved: skippedThisYear(marked, new Date(now)) };
+  }, [marked, now]);
 
   if (!ready) return null;
 
@@ -70,14 +94,44 @@ export default function HoldsPage() {
 
   const decide = (h: Hold, decision: 'buy' | 'skip', alternatives: string[]) => {
     const before = { decision: h.decision, decidedAt: h.decidedAt };
-    update(h.id, { decision, decidedAt: new Date().toISOString(), alternatives });
     setOpenId(null);
     if (decision === 'buy') {
-      const q = new URLSearchParams({ amount: String(h.amount), merchant: h.name });
+      // Paid by card already: it is in the ledger, and is not entered a second time.
+      const paid =
+        (h.txId ? tx.find((t) => t.id === h.txId) : undefined) ??
+        holdCharge(h, tx, { byAmount: true, taken: linkedRows(marked, h.id) });
+      if (paid || h.paidEarly) {
+        update(h.id, {
+          decision,
+          decidedAt: new Date().toISOString(),
+          alternatives,
+          ...(paid ? { txId: paid.id } : {}),
+        });
+        toast.show(paid ? `이미 기록돼 있어요 · ${paid.merchant}` : '이미 결제됐어요', {
+          variant: 'success',
+          ...(paid
+            ? {
+                action: {
+                  label: '보기',
+                  onClick: () => router.push(`/tx?id=${encodeURIComponent(paid.id)}`),
+                },
+              }
+            : {}),
+        });
+        return;
+      }
+      // Decided when the entry is saved: backing out of it leaves the hold open.
+      update(h.id, { alternatives });
+      const q = new URLSearchParams({ amount: String(h.amount), merchant: h.name, hold: h.id });
       if (h.cat) q.set('cat', h.cat);
+      if (h.acc) q.set('acc', h.acc);
+      if (h.reimburse) q.set('reimburse', '1');
+      // Entered in the hold's own ledger.
+      if (h.scope !== mode) setMode(h.scope);
       router.push(`/add?${q.toString()}`);
       return;
     }
+    update(h.id, { decision, decidedAt: new Date().toISOString(), alternatives });
     toast.show('안 사기로 했어요', {
       variant: 'success',
       action: { label: '되돌리기', onClick: () => update(h.id, before) },
@@ -144,6 +198,7 @@ export default function HoldsPage() {
                     style={{ color: 'var(--color-text-1)' }}
                   >
                     {h.name || '이름 없음'}
+                    <LedgerTag hold={h} />
                   </p>
                   <p
                     className="tnum truncate text-[11px] font-semibold"
@@ -191,10 +246,15 @@ export default function HoldsPage() {
                     style={{ color: 'var(--color-text-2)' }}
                   >
                     {h.name || '이름 없음'}
+                    <LedgerTag hold={h} />
                   </p>
                   <p className="tnum truncate text-[11px]" style={{ color: 'var(--color-text-3)' }}>
                     {h.decidedAt ? stamp(h.decidedAt) : ''}
-                    {h.paidEarly ? ' · 24시간 전에 결제됐어요' : ''}
+                    {h.paidEarly
+                      ? ' · 24시간 전에 결제됐어요'
+                      : h.decision === 'skip' && h.txId
+                        ? ' · 결제됐어요'
+                        : ''}
                   </p>
                 </div>
                 <span

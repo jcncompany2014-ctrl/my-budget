@@ -53,7 +53,11 @@ function readAmount(token: string): { value: number; unit: boolean } | null {
   return value > 0 ? { value, unit: true } : null;
 }
 
-/** A day of this month (or month/day) that has not happened yet means the previous one. */
+/**
+ * A day of this month (or month/day) that has not happened yet means the
+ * previous one — for a day alone, the last month that has it ('31일' on 12월 1일
+ * is 10월 31일: 11월 has no 31st).
+ */
 function pastDate(now: Date, month: number | null, day: number): Date | null {
   const y = now.getFullYear();
   const m = month === null ? now.getMonth() : month - 1;
@@ -66,7 +70,13 @@ function pastDate(now: Date, month: number | null, day: number): Date | null {
   };
   const d = at(y, m);
   if (d && d.getTime() <= now.getTime()) return d;
-  return month === null ? at(y, m - 1) : at(y - 1, m);
+  if (month !== null) return at(y - 1, m);
+  // A month without that day is passed over: on 3월 1일, '30일' is 1월 30일.
+  for (let back = 1; back <= 3; back++) {
+    const earlier = at(y, m - back);
+    if (earlier) return earlier;
+  }
+  return null;
 }
 
 /**
@@ -140,6 +150,23 @@ export function parseQuickText(raw: string, now: Date = new Date()): QuickText |
     }
     if (EXPENSE_WORDS.has(t)) continue;
     rest.push(t);
+  }
+
+  // "1만 5천", "15만 3천원", "1억 2000만" — one amount spaced at 만 or 억: the
+  // smaller part joins it. Done after the balance words are dropped, so
+  // "사용가능 50만 3천원" stays a balance and a payment.
+  for (let i = 0; i + 1 < rest.length; i++) {
+    const head = rest[i];
+    if (!/[억만]$/.test(head) || !readAmount(head.replace(/^[+\-₩]+/, ''))?.unit) continue;
+    const tail = rest[i + 1];
+    if (/^[+-]/.test(tail)) continue;
+    const t = readAmount(tail.replace(/^₩/, ''));
+    const cap = head.endsWith('억') ? 100_000_000 : 10_000;
+    if (!t || t.value >= cap || (!t.unit && t.value < 100)) continue;
+    const joined = head + tail;
+    if (!readAmount(joined.replace(/^[+\-₩]+/, ''))) continue;
+    rest.splice(i, 2, joined);
+    i--; // "1억 2000만 5천" keeps joining
   }
 
   // Pick the amount: the first spelled-out one ("5천", "3,500원") beats a bare
