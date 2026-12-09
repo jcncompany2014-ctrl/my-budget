@@ -31,12 +31,15 @@ import {
   canReimburse,
   costPatch,
   isCosted,
+  splitFamily,
   toBusinessPatch,
   toPersonalPatch,
 } from '@/lib/reimburse';
-import { patchTransactions, useAllTransactions } from '@/lib/storage';
+import { patchTransactions, updateTransactions, useAllTransactions } from '@/lib/storage';
 import { readStorageValue } from '@/lib/store-factory';
+import { accountChoices, copyAsNew, isOwnerMoveRow } from '@/lib/tx-effects';
 import type { Transaction } from '@/lib/types';
+import { reopenSettled } from '@/lib/use-reimburse';
 
 type Installment = Transaction['installment'];
 const MONTH_CHOICES = [1, 2, 3, 6, 10, 12];
@@ -76,20 +79,8 @@ function TxDetailPage() {
 
   const onCopy = () => {
     if (!item) return;
-    const copy = {
-      ...item,
-      id: 'tn' + Date.now().toString(36),
-      date: new Date().toISOString(),
-      transferPairId: undefined,
-      transferTo: undefined,
-      transferCrossMode: undefined,
-      source: undefined,
-      // A copy is a new purchase: not yet settled, collected, or auto-posted.
-      reimburse: item.reimburse ? ('due' as const) : undefined,
-      outstanding: undefined,
-      recurring: undefined,
-      settles: undefined,
-    };
+    // A new purchase made now: it moves its balance, and a 할부 starts at part 1.
+    const copy = copyAsNew(item);
     add(copy);
     toast.show('거래 복사됨 (오늘 날짜로)', 'success');
     router.replace(`/tx?id=${copy.id}`);
@@ -129,7 +120,14 @@ function TxDetailPage() {
 
   const onDelete = () => {
     const removed = remove(item.id);
-    toast.show(removed.length > 1 ? '이체 거래(양쪽) 삭제됨' : '삭제되었습니다', {
+    // A 대여금 돌려받기 or 대여 goes from both ledgers at once.
+    const owner = removed.find(isOwnerMoveRow);
+    const what = owner
+      ? `${owner.amount > 0 ? '대여' : '대여금 돌려받기'} 삭제됨 (개인·사업 함께)`
+      : removed.length > 1
+        ? '이체 거래(양쪽) 삭제됨'
+        : '삭제되었습니다';
+    toast.show(what, {
       variant: 'info',
       durationMs: 5000,
       action: {
@@ -156,9 +154,7 @@ function TxDetailPage() {
   const catChoices = isIncome ? incomeCategoriesByScope(scope) : expenseCategoriesByScope(scope);
   // 잔액 보정 and 대출 원금 are posted by the app and stay what they are.
   const fixedCat = transfer || !catChoices.some((c) => c.id === item.cat);
-  const accChoices = allAccounts.filter(
-    (a) => a.scope === (account?.scope ?? scope) && a.type !== 'receivable',
-  );
+  const accChoices = accountChoices(item, allAccounts);
 
   const changeCategory = (catId: string) => {
     setPicking(null);
@@ -242,10 +238,16 @@ function TxDetailPage() {
     ) {
       return;
     }
-    update(item.id, { installment: next });
+    // A purchase cut in two by 일부 돌려받기 is still one plan on the card.
+    const family = splitFamily(item, tx);
+    const plan = (to: (t: Transaction) => Installment) =>
+      updateTransactions(
+        family.map((t): [string, Partial<Transaction>] => [t.id, { installment: to(t) }]),
+      );
+    plan(() => next);
     toast.show(next ? `${next.months}개월 할부로 바꿨어요` : '일시불로 바꿨어요', {
       variant: 'success',
-      action: { label: '되돌리기', onClick: () => update(item.id, { installment: prev }) },
+      action: { label: '되돌리기', onClick: () => plan((t) => t.installment) },
     });
   };
 
@@ -284,7 +286,7 @@ function TxDetailPage() {
           </svg>
         </button>
         <div className="flex items-center gap-1">
-          {!item.transferPairId && (
+          {!item.transferPairId && !isOwnerMoveRow(item) && (
             <button
               type="button"
               onClick={onCopy}
@@ -522,11 +524,21 @@ function TxDetailPage() {
           <button
             type="button"
             onClick={() => {
-              update(item.id, { reimburse: 'due' });
-              toast.show('정산 대기로 되돌렸어요', {
-                variant: 'info',
-                action: { label: '취소', onClick: () => update(item.id, { reimburse: 'done' }) },
-              });
+              // The payment that settled it goes back too, or it would be owed twice.
+              const r = reopenSettled(item.id);
+              if (!r) return;
+              toast.show(
+                r.transfer === 'removed'
+                  ? `정산 취소 · 이체 ${fmt(r.from)}원도 지웠어요`
+                  : r.transfer === 'shrunk'
+                    ? `정산 취소 · 이체 ${fmt(r.from)} → ${fmt(r.to)}원`
+                    : '정산 대기로 되돌렸어요',
+                {
+                  variant: 'info',
+                  durationMs: 5000,
+                  action: { label: '취소', onClick: r.undo },
+                },
+              );
             }}
             className="tap flex w-full items-center justify-between px-5 py-4 text-left"
             style={{ borderBottom: '1px solid var(--color-divider)' }}

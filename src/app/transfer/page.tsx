@@ -14,16 +14,20 @@ import Sheet from '@/components/ui/Sheet';
 import { useAllAccounts } from '@/lib/accounts';
 import { lastTransferTarget } from '@/lib/default-account';
 import { fmt } from '@/lib/format';
+import { useLoans } from '@/lib/loans';
+import { isOwnerLoanDebt, isOwnerLoanReceivable } from '@/lib/owner-ledger';
 import { addTransactions, allTransactions, useAllTransactions } from '@/lib/storage';
 import {
   buildTransferLegs,
   findDepositAccount,
   newDepositAccount,
+  stampAt,
   TRANSFER_KIND_LABEL,
   type TransferKind,
   transferKind,
 } from '@/lib/transfers';
 import type { Account } from '@/lib/types';
+import { lendToBusiness } from '@/lib/use-reimburse';
 
 /** Stands in for the 임차보증금 account until the first deposit creates it. */
 const NEW_DEPOSIT_ID = '__new-deposit__';
@@ -35,6 +39,7 @@ export default function TransferPage() {
   const toast = useToast();
   const { mode } = useMode();
   const { accounts, add: addAccount, remove: removeAccount } = useAllAccounts();
+  const { items: loans } = useLoans();
   const { tx: history, remove } = useAllTransactions();
 
   const [amount, setAmount] = useState('');
@@ -43,6 +48,11 @@ export default function TransferPage() {
   const [toTouched, setToTouched] = useState(false);
   const [memo, setMemo] = useState('');
   const [date, setDate] = useState<Date>(() => new Date());
+  // Untouched, the transfer is stamped when it is saved — not when the screen opened.
+  const [dateTouched, setDateTouched] = useState(false);
+  // Personal → business cash: 대여 or 출자 as picked; unpicked, 대여 while the
+  // business already has an owner loan.
+  const [lendPick, setLendPick] = useState<boolean | null>(null);
 
   // Starts filled in: money leaves the main account of the ledger on screen,
   // and goes where it went the last time it left that account.
@@ -68,7 +78,14 @@ export default function TransferPage() {
   );
   const fromAcc = pickable.find((a) => a.id === fromId);
   const toAcc = pickable.find((a) => a.id === toId);
-  const kind: TransferKind = fromAcc && toAcc ? transferKind(fromAcc, toAcc) : 'plain';
+  const byAccounts: TransferKind = fromAcc && toAcc ? transferKind(fromAcc, toAcc) : 'plain';
+  const canLend =
+    byAccounts === 'capital' && !!fromAcc && !!toAcc && isCashLike(fromAcc) && isCashLike(toAcc);
+  const hasOwnerLoan = useMemo(
+    () => accounts.some(isOwnerLoanReceivable) || loans.some(isOwnerLoanDebt),
+    [accounts, loans],
+  );
+  const kind: TransferKind = canLend && (lendPick ?? hasOwnerLoan) ? 'lend' : byAccounts;
 
   const valid =
     !!fromAcc &&
@@ -86,6 +103,7 @@ export default function TransferPage() {
   const bizMain = mainOf('business');
   const presets: { kind: TransferKind; from?: Account; to?: Account }[] = [
     { kind: 'capital', from: myMain, to: bizMain },
+    { kind: 'lend', from: myMain, to: bizMain },
     { kind: 'draw', from: bizMain, to: myMain },
     { kind: 'deposit', from: bizMain, to: deposit ?? standIn },
   ];
@@ -94,10 +112,36 @@ export default function TransferPage() {
     setToTouched(true);
     setFromId(p.from.id);
     setToId(p.to.id);
+    if (p.kind === 'lend' || p.kind === 'capital') setLendPick(p.kind === 'lend');
   };
 
   const submit = () => {
     if (!valid || !fromAcc || !toAcc) return;
+    const when = stampAt(date, dateTouched).toISOString();
+    if (kind === 'lend') {
+      // 대여: the 사업자 대여금 and the 대표 차입금 grow with it (created the first time).
+      const r = lendToBusiness({
+        amount: Number(amount),
+        personal: fromAcc,
+        business: toAcc,
+        date: when,
+        memo: memo.trim(),
+      });
+      if (!r) return;
+      toast.show(`${TRANSFER_KIND_LABEL.lend} · ${toAcc.name}(으)로 ${fmt(r.amount)}원`, {
+        variant: 'success',
+        durationMs: 4500,
+        action: {
+          label: '되돌리기',
+          onClick: () => {
+            r.undo();
+            toast.show('취소됨', 'info');
+          },
+        },
+      });
+      router.back();
+      return;
+    }
     // The first deposit creates the 임차보증금 account (before the rows, so its balance moves).
     let target = toAcc;
     let created: Account | null = null;
@@ -110,7 +154,7 @@ export default function TransferPage() {
       fromAcc,
       toAcc: target,
       amount: Number(amount),
-      date: date.toISOString(),
+      date: when,
       memo: memo.trim(),
     });
     // One write for both legs — never a transfer with only one side saved.
@@ -172,20 +216,41 @@ export default function TransferPage() {
           )}
         </p>
         {/* Fixed height so the keypad does not jump when the tag appears. */}
-        <p className="mt-1 h-5">
-          {kind !== 'plain' && (
-            <span
-              className="rounded-full px-2 py-0.5"
-              style={{
-                background: 'var(--color-primary-soft)',
-                color: 'var(--color-primary)',
-                fontSize: 'var(--text-xxs)',
-                fontWeight: 700,
-              }}
-            >
-              {TRANSFER_KIND_LABEL[kind]}
-            </span>
-          )}
+        <p className="mt-1 flex h-5 items-center justify-center gap-1">
+          {canLend
+            ? (['lend', 'capital'] as const).map((k) => {
+                const on = kind === k;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setLendPick(k === 'lend')}
+                    className="tap rounded-full px-2 py-0.5"
+                    style={{
+                      background: on ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                      color: on ? 'var(--color-primary)' : 'var(--color-text-3)',
+                      fontSize: 'var(--text-xxs)',
+                      fontWeight: 700,
+                    }}
+                  >
+                    {TRANSFER_KIND_LABEL[k]}
+                  </button>
+                );
+              })
+            : kind !== 'plain' && (
+                <span
+                  className="rounded-full px-2 py-0.5"
+                  style={{
+                    background: 'var(--color-primary-soft)',
+                    color: 'var(--color-primary)',
+                    fontSize: 'var(--text-xxs)',
+                    fontWeight: 700,
+                  }}
+                >
+                  {TRANSFER_KIND_LABEL[kind]}
+                </span>
+              )}
         </p>
       </section>
 
@@ -249,7 +314,14 @@ export default function TransferPage() {
       </section>
 
       <section className="flex flex-col gap-2 px-4 pb-2">
-        <DatePickerSection date={date} onChange={setDate} bare />
+        <DatePickerSection
+          date={date}
+          onChange={(d) => {
+            setDate(d);
+            setDateTouched(true);
+          }}
+          bare
+        />
         <input
           value={memo}
           onChange={(e) => setMemo(e.target.value)}

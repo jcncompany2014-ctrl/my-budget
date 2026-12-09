@@ -114,13 +114,17 @@ describe('owner loan', () => {
         loan: { ...loan, remaining: 2_000_000 },
       }),
     ).toBe('대표 차입금 남은 200만보다 많아요');
+    // The money has already moved: a business balance the app has behind is said, not a block.
     expect(
       ownerRepaymentProblem({
         ...base,
         amount: 3_000_000,
         business: { ...ibk, balance: 1_700_000 },
       }),
-    ).toBe('정산 후 기업은행 잔액 −130만');
+    ).toBeNull();
+    expect(overdrawMessage({ ...ibk, balance: 1_700_000 }, 3_000_000)).toBe(
+      '정산 후 기업은행 잔액 −130만',
+    );
     expect(ownerRepaymentProblem({ ...base, loan: undefined, amount: 1 })).toBe(
       '사업 쪽 대표 차입금 미등록',
     );

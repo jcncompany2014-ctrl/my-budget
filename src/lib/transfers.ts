@@ -1,5 +1,6 @@
 'use client';
 
+import { localDayKey } from '@/lib/dates';
 import type { Account, Transaction } from '@/lib/types';
 
 /**
@@ -8,20 +9,33 @@ import type { Account, Transaction } from '@/lib/types';
  *  - plain   — between accounts of one ledger ('transfer' / 'biz_transfer').
  *  - capital — 출자: personal → business money the business never pays back
  *              (business in-leg 'biz_capital', personal out-leg 'transfer').
+ *  - lend    — 대여: personal → business money the business pays back. Never
+ *              worked out from the accounts — the owner picks it over 출자 —
+ *              and written by owner-ledger's buildOwnerLoanAdvance, not here.
  *  - draw    — 대표 보수·인출: business → personal ('biz_owner_draw' / 'owner_pay').
  *  - deposit — 보증금: business cash ↔ the business receivable holding a lease
  *              deposit. The leg on the cash account is 'biz_deposit' (outside
  *              영업이익, 투자 in the cash flow), the receivable's leg a plain
  *              'biz_transfer'.
  */
-export type TransferKind = 'plain' | 'capital' | 'draw' | 'deposit';
+export type TransferKind = 'plain' | 'capital' | 'lend' | 'draw' | 'deposit';
 
 export const TRANSFER_KIND_LABEL: Record<TransferKind, string> = {
   plain: '이체',
   capital: '출자 (돌려받지 않음)',
+  lend: '대여 (돌려받을 돈)',
   draw: '대표 보수·인출',
   deposit: '보증금',
 };
+
+/**
+ * When a transfer is recorded: the moment it is saved, unless another day was
+ * picked — then that day. A screen opened before midnight and saved after it
+ * lands on the day it was saved.
+ */
+export function stampAt(picked: Date, touched: boolean, now: Date = new Date()): Date {
+  return !touched || localDayKey(picked) === localDayKey(now) ? now : picked;
+}
 
 /** The business receivable a lease deposit is kept in. */
 export const DEPOSIT_ACCOUNT_NAME = '임차보증금';

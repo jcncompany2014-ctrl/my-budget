@@ -20,8 +20,11 @@ import {
   ownerOwed,
   ownerRepaymentProblem,
 } from '@/lib/owner-ledger';
-import { dueTotal, isDue, planPartialSettlement } from '@/lib/reimburse';
+import { useAllRecurring } from '@/lib/recurring';
+import { dueTotal, isDue, payoutAccounts, planPartialSettlement } from '@/lib/reimburse';
 import { useAllTransactions } from '@/lib/storage';
+import { stampAt } from '@/lib/transfers';
+import { isOwnerMoveRow } from '@/lib/tx-effects';
 import type { Account, Loan, Transaction } from '@/lib/types';
 import { type Recorded, repayOwnerLoan, settlePartially, settleRows } from '@/lib/use-reimburse';
 
@@ -30,7 +33,19 @@ const shortDate = (iso: string) => {
   return `${d.getMonth() + 1}월 ${d.getDate()}일`;
 };
 
-const isCashLike = (a: Account) => a.type === 'bank' || a.type === 'cash';
+/**
+ * A date picked on a sheet, and when the money moved: untouched, the moment it
+ * is saved (a screen left open past midnight still saves today).
+ */
+function usePickedDate() {
+  const [date, setDate] = useState<Date>(() => new Date());
+  const [touched, setTouched] = useState(false);
+  const pick = (d: Date) => {
+    setDate(d);
+    setTouched(true);
+  };
+  return { date, pick, at: () => stampAt(date, touched) };
+}
 
 /**
  * 대표 ↔ 사업 정산: what the business owes its owner — 대납 (business costs
@@ -43,6 +58,7 @@ export default function ReimbursePage() {
   const { tx, ready } = useAllTransactions();
   const { accounts } = useAllAccounts();
   const { items: loans } = useLoans();
+  const { items: recurring } = useAllRecurring();
 
   const owed = useMemo(() => ownerOwed(tx, accounts), [tx, accounts]);
   const due = useMemo(() => tx.filter(isDue).sort((a, b) => b.date.localeCompare(a.date)), [tx]);
@@ -51,17 +67,18 @@ export default function ReimbursePage() {
   const chosen = useMemo(() => due.filter((t) => !skipped.has(t.id)), [due, skipped]);
   const total = dueTotal(chosen);
 
+  // Money that can be spent: never locked savings (청년도약 · 청약 · 공제).
   const bizAccounts = useMemo(
-    () => accounts.filter((a) => a.scope === 'business' && isCashLike(a)),
-    [accounts],
+    () => payoutAccounts(accounts, recurring, 'business'),
+    [accounts, recurring],
   );
   const myAccounts = useMemo(
-    () => accounts.filter((a) => a.scope === 'personal' && isCashLike(a)),
-    [accounts],
+    () => payoutAccounts(accounts, recurring, 'personal'),
+    [accounts, recurring],
   );
   const [fromId, setFromId] = useState('');
   const [toId, setToId] = useState('');
-  const [date, setDate] = useState<Date>(() => new Date());
+  const { date, pick: setDate, at } = usePickedDate();
   useEffect(() => {
     if (!fromId && bizAccounts.length > 0) {
       setFromId((bizAccounts.find((a) => a.main) ?? bizAccounts[0]).id);
@@ -81,9 +98,7 @@ export default function ReimbursePage() {
     () =>
       tx
         .filter(
-          (t) =>
-            (t.amount > 0 && t.transferPairId?.startsWith('settle-')) ||
-            t.id.startsWith('loan-repay-'),
+          (t) => (t.amount > 0 && t.transferPairId?.startsWith('settle-')) || isOwnerMoveRow(t),
         )
         .sort((a, b) => b.date.localeCompare(a.date))
         .slice(0, 8),
@@ -91,8 +106,9 @@ export default function ReimbursePage() {
   );
 
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name ?? '';
+  // Said, not blocking: the money has moved, and the app's balance may only be behind.
   const overdraw = overdrawMessage(from, total);
-  const valid = total > 0 && !!from && !!to && !overdraw;
+  const valid = total > 0 && !!from && !!to;
 
   const done = (r: Recorded | null, what: string) => {
     if (!r) {
@@ -116,7 +132,7 @@ export default function ReimbursePage() {
 
   const settle = () => {
     if (!valid || !from || !to) return;
-    done(settleRows({ rows: chosen, from, to, date: date.toISOString() }), '정산 완료');
+    done(settleRows({ rows: chosen, from, to, date: at().toISOString() }), '정산 완료');
   };
 
   if (!ready) return <SkeletonHome />;
@@ -226,7 +242,7 @@ export default function ReimbursePage() {
               />
               <div className="h-3" />
               <DatePickerSection date={date} onChange={setDate} bare pastOnly />
-              <Problem text={total > 0 ? overdraw : null} />
+              <Problem text={total > 0 ? overdraw : null} warn />
               <button
                 type="button"
                 disabled={!valid}
@@ -347,7 +363,7 @@ export default function ReimbursePage() {
           </h2>
           <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
             {history.map((t, i) => {
-              const loanRow = t.id.startsWith('loan-repay-');
+              const loanRow = isOwnerMoveRow(t);
               return (
                 <Link
                   key={t.id}
@@ -367,7 +383,11 @@ export default function ReimbursePage() {
                         fontWeight: 600,
                       }}
                     >
-                      {loanRow ? '대여금 돌려받기' : t.memo || '대납 정산'}
+                      {loanRow
+                        ? t.amount > 0
+                          ? '대여'
+                          : '대여금 돌려받기'
+                        : t.memo || '대납 정산'}
                     </span>
                     <span style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}>
                       {shortDate(t.date)} · {accountName(t.acc)}
@@ -502,19 +522,25 @@ function DueRow({
   );
 }
 
-function Problem({ text }: { text: string | null }) {
+/** Why the button is off — or, with `warn`, something to know that does not stop it. */
+function Problem({ text, warn = false }: { text: string | null; warn?: boolean }) {
   if (!text) return null;
   return (
     <p
       className="tnum mt-3 flex items-center gap-1.5 rounded-xl px-3 py-2.5"
       style={{
-        background: 'var(--color-danger-soft)',
-        color: 'var(--color-danger)',
+        background: warn ? 'var(--color-gray-100)' : 'var(--color-danger-soft)',
+        color: warn ? 'var(--color-text-2)' : 'var(--color-danger)',
         fontSize: 'var(--text-xs)',
         fontWeight: 700,
       }}
     >
-      <AlertTriangle size={14} strokeWidth={2.4} className="shrink-0" />
+      <AlertTriangle
+        size={14}
+        strokeWidth={2.4}
+        className="shrink-0"
+        color={warn ? 'var(--color-orange-500)' : undefined}
+      />
       {text}
     </p>
   );
@@ -570,14 +596,14 @@ function PartSheet({
   const [text, setText] = useState('');
   const [fromId, setFromId] = useState(initialFrom);
   const [toId, setToId] = useState(initialTo);
-  const [date, setDate] = useState<Date>(() => new Date());
+  const { date, pick: setDate, at } = usePickedDate();
   const amount = Math.round(Number(text) || 0);
   const from = bizAccounts.find((a) => a.id === fromId);
   const to = myAccounts.find((a) => a.id === toId);
   const plan = useMemo(() => planPartialSettlement(due, amount), [due, amount]);
   const overdraw = overdrawMessage(from, plan.settled);
   const short = amount > 0 && plan.settled < amount;
-  const valid = plan.settled > 0 && !!from && !!to && !overdraw && !short;
+  const valid = plan.settled > 0 && !!from && !!to && !short;
 
   return (
     <Sheet open onClose={onClose} keep={text !== ''} title="일부 돌려받기">
@@ -604,15 +630,15 @@ function PartSheet({
       <AccountChips label="받은 내 계좌" accounts={myAccounts} value={toId} onPick={setToId} />
       <div className="h-3" />
       <DatePickerSection date={date} onChange={setDate} bare pastOnly />
-      <Problem
-        text={
-          short ? `대납은 ${fmtShort(plan.settled)}까지만 정산돼요` : amount > 0 ? overdraw : null
-        }
-      />
+      {short ? (
+        <Problem text={`대납은 ${fmtShort(plan.settled)}까지만 정산돼요`} />
+      ) : (
+        <Problem text={amount > 0 ? overdraw : null} warn />
+      )}
       <button
         type="button"
         disabled={!valid}
-        onClick={() => from && to && onSettle(amount, from, to, date)}
+        onClick={() => from && to && onSettle(amount, from, to, at())}
         className="tap mt-4 w-full rounded-2xl"
         style={{
           height: 52,
@@ -651,7 +677,7 @@ function LoanSheet({
   const [text, setText] = useState(start);
   const [fromId, setFromId] = useState(initialFrom);
   const [toId, setToId] = useState(initialTo);
-  const [date, setDate] = useState<Date>(() => new Date());
+  const { date, pick: setDate, at } = usePickedDate();
   const amount = Math.round(Number(text) || 0);
   const from = bizAccounts.find((a) => a.id === fromId);
   const to = myAccounts.find((a) => a.id === toId);
@@ -678,11 +704,15 @@ function LoanSheet({
       <AccountChips label="받은 내 계좌" accounts={myAccounts} value={toId} onPick={setToId} />
       <div className="h-3" />
       <DatePickerSection date={date} onChange={setDate} bare pastOnly />
-      <Problem text={amount > 0 ? problem : null} />
+      {problem ? (
+        <Problem text={amount > 0 ? problem : null} />
+      ) : (
+        <Problem text={amount > 0 ? overdrawMessage(from, amount) : null} warn />
+      )}
       <button
         type="button"
         disabled={!valid}
-        onClick={() => from && to && onRepay(amount, from, to, date)}
+        onClick={() => from && to && onRepay(amount, from, to, at())}
         className="tap mt-4 w-full rounded-2xl"
         style={{
           height: 52,
