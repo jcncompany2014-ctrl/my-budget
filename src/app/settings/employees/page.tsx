@@ -9,6 +9,7 @@ import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import EmptyState from '@/components/ui/EmptyState';
 import Sheet from '@/components/ui/Sheet';
+import { payrollCostOf, socialInsuranceRateOf, useBusinessProfile } from '@/lib/business-profile';
 import { todayKey } from '@/lib/dates';
 import { useEmployees } from '@/lib/employees';
 import { fmt } from '@/lib/format';
@@ -205,6 +206,7 @@ function Editor({
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState(e);
+  const { value: profile } = useBusinessProfile();
   const valid = draft.name.trim().length > 0;
   return (
     <Sheet open onClose={onCancel} keep={draft !== e}>
@@ -245,8 +247,9 @@ function Editor({
           }}
         />
         <p className="mt-1" style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}>
-          예상 월 지출: <span className="tnum">{fmt(Math.round(draft.baseSalary * 1.1))}원</span>{' '}
-          (4대보험 약 +10%)
+          예상 월 지출:{' '}
+          <span className="tnum">{fmt(payrollCostOf(profile, draft.baseSalary))}원</span> (4대보험
+          약 +{socialInsuranceRateOf(profile)}%)
         </p>
       </Field>
       <Field label="입사일">

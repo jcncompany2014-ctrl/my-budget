@@ -75,6 +75,20 @@ export function cardFeeOf(
   return Math.round((Math.abs(gross) * rate) / 100);
 }
 
+/** 4대보험 사업주 부담 (%): the profile's rate, 10 when it is not set. */
+export function socialInsuranceRateOf(profile: Pick<BusinessProfile, 'socialInsuranceRate'>) {
+  const rate = Number(profile.socialInsuranceRate ?? 10);
+  return Number.isFinite(rate) ? rate : 10;
+}
+
+/** What one employee costs a month — base pay plus 4대보험, as the 인건비 auto-post takes it. */
+export function payrollCostOf(
+  profile: Pick<BusinessProfile, 'socialInsuranceRate'>,
+  baseSalary: number,
+): number {
+  return Math.round(baseSalary * (1 + socialInsuranceRateOf(profile) / 100));
+}
+
 /** 예정고지 납부액 recorded for a 과세기간 (0 when none). */
 export function vatPrepaidFor(profile: Pick<BusinessProfile, 'vatPrepaid'>, key: string): number {
   const v = profile.vatPrepaid?.[key];

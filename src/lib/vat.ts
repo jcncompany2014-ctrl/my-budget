@@ -62,7 +62,8 @@ export const deemedLimitRate = (base: number) => (base <= 200_000_000 ? 0.5 : 0.
 /** 예정고지 is not sent when half the last period's tax is under this. */
 export const VAT_NOTICE_MIN = 500_000;
 
-const VAT_NAME = /부가(가치)?세|vat/i;
+/** 'VAT' only as a word of its own ('VAT 2기', 'VAT2기'): never inside 'Renovation' or 'private'. */
+const VAT_NAME = /부가(가치)?세|(?<![a-z])vat(?![a-z])/i;
 const INCOME_TAX_NAME = /소득세|종소세|종합소득/;
 /** 근로소득세 · 원천세 withheld from wages are part of 인건비, not the owner's tax. */
 const WAGE_TAX_NAME = /근로|원천/;
@@ -183,8 +184,6 @@ export type VatMonth = {
 
 const cache = new WeakMap<readonly Transaction[], Map<string, VatMonth>>();
 
-const ymOf = (d: Date) => ym(d.getFullYear(), d.getMonth());
-
 /**
  * Per-month VAT bases of the business ledger, one pass, cached per
  * transactions array (pass the store's full array). 대납 rows — business
@@ -246,11 +245,11 @@ export type VatEstimate = {
   input: number;
   /** output − input − deemed, signed (간이: never below 0). */
   net: number;
-  /** 예정고지로 이미 낸 돈: the amount typed in, else 부가세 paid in the notice month. */
+  /** 예정고지로 이미 낸 돈: the amount typed in, else 부가세 paid in vatNoticeMonths. */
   prepaid: number;
   /** What the return settles: positive = 납부, negative = 환급. */
   payable: number;
-  /** 부가세 recorded as paid in the month the return is due. */
+  /** 부가세 recorded as paid on the return: in vatReturnMonths, a late payment included. */
   paid: number;
   capex: number;
   /** 설비 rows in the period — the return can be filed early (조기환급). */
@@ -259,9 +258,39 @@ export type VatEstimate = {
   exempt: boolean;
 };
 
-/** 부가세 recorded as paid in the month of `d`. */
-export const vatPaidInMonthOf = (months: ReadonlyMap<string, VatMonth>, d: Date) =>
-  months.get(ymOf(d))?.paid ?? 0;
+/** 'YYYY-MM' of each month from `from` up to (not including) `until`. */
+function monthsBetween(from: Date, until: Date): string[] {
+  const out: string[] = [];
+  const stop = until.getFullYear() * 12 + until.getMonth();
+  for (let i = from.getFullYear() * 12 + from.getMonth(); i < stop; i++) {
+    out.push(ym(Math.floor(i / 12), i % 12));
+  }
+  return out;
+}
+
+/**
+ * Where a 부가세 payment for `period`'s 예정고지 (예정부과) is looked for: from
+ * the notice month to the period's end — a notice paid late still counts.
+ * 일반 1기 4–6월, 2기 10–12월; 간이 7–12월.
+ */
+export const vatNoticeMonths = (period: VatPeriod): string[] =>
+  monthsBetween(period.notice, new Date(period.to.getFullYear(), period.to.getMonth() + 1, 1));
+
+/**
+ * Where a payment of `period`'s return is looked for: from the month after the
+ * period up to the next notice month — a return paid late still counts.
+ * 일반 1기 7–9월, 2기 1–3월; 간이 1–6월. With vatNoticeMonths, every month
+ * belongs to exactly one period.
+ */
+export const vatReturnMonths = (period: VatPeriod): string[] =>
+  monthsBetween(
+    new Date(period.to.getFullYear(), period.to.getMonth() + 1, 1),
+    shiftVatPeriod(period, 1).notice,
+  );
+
+/** 부가세 recorded as paid in the given months ('YYYY-MM'). */
+export const vatPaidIn = (months: ReadonlyMap<string, VatMonth>, keys: readonly string[]) =>
+  keys.reduce((s, k) => s + (months.get(k)?.paid ?? 0), 0);
 
 /** The return for `period` from the month bases. */
 export function estimateVat(
@@ -288,7 +317,7 @@ export function estimateVat(
   const prepaid =
     Number.isFinite(typed) && typed > 0
       ? Math.round(typed)
-      : Math.round(vatPaidInMonthOf(months, period.notice));
+      : Math.round(vatPaidIn(months, vatNoticeMonths(period)));
   let output: number;
   let input: number;
   let net: number;
@@ -327,7 +356,7 @@ export function estimateVat(
     net,
     prepaid,
     payable: net - prepaid,
-    paid: Math.round(vatPaidInMonthOf(months, period.due)),
+    paid: Math.round(vatPaidIn(months, vatReturnMonths(period))),
     capex,
     capexRows,
     exempt,
