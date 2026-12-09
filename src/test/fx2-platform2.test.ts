@@ -498,3 +498,16 @@ describe('service worker', () => {
     expect((await nothing('/stats')).status).toBe(503);
   });
 });
+
+/* ─── Claude 연결 ──────────────────────────────────────────────────────── */
+
+describe('Claude 연결', () => {
+  it('the status card is the state and, under it, the device code — no standing explanation', () => {
+    const src = fs.readFileSync(path.join(SRC, 'app', 'settings', 'claude', 'page.tsx'), 'utf8');
+    const from = src.indexOf('{headline}');
+    const card = src.slice(from, src.indexOf('</section>', from));
+    expect(from).toBeGreaterThan(0);
+    expect(card).toContain('기기 코드');
+    expect(card.match(/<p\b/g)).toHaveLength(1);
+  });
+});
