@@ -5,20 +5,23 @@ import { useRouter } from 'next/navigation';
 import { useMemo } from 'react';
 import BankIcon from '@/components/icons/BankIcon';
 import CardIcon from '@/components/icons/CardIcon';
+import { useMode } from '@/components/ModeProvider';
 import { useToast } from '@/components/Toast';
 import { editAccountNext, useAllAccounts } from '@/lib/accounts';
 import { issuerKind } from '@/lib/card-notification';
-import { linkCard, type PendingCard, pendingAccountId } from '@/lib/inbox';
+import { ignoreCard, linkCard, type PendingCard, pendingAccountId } from '@/lib/inbox';
 import { cardLabel } from '@/lib/inbox-import';
 
 /**
  * A card a notification named that no account is known to own. One tap says
- * which account it is (or adds it as a new one); the account remembers the
- * card and the rows recorded meanwhile move there.
+ * which account it is (or adds it as a new one, in the ledger on screen); the
+ * account remembers the card and the rows recorded meanwhile move there.
+ * 무시 stops asking — the rows stay where they are.
  */
 export default function CardAsk({ pending }: { pending: PendingCard }) {
   const toast = useToast();
   const router = useRouter();
+  const { mode } = useMode();
   const { accounts } = useAllAccounts();
   const { card, entries } = pending;
   const current = useMemo(() => pendingAccountId(pending), [pending]);
@@ -32,6 +35,34 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
       .filter((a) => a.type === 'card' || a.type === 'bank')
       .sort((a, b) => rank(a) - rank(b));
   }, [accounts, isBank, current]);
+
+  const pick = (target: string) => {
+    const r = linkCard(card, target, { scope: mode });
+    // A card just added has no payment day yet — its editor is one tap away.
+    const setUp = r.created && !isBank;
+    toast.show(r.moved > 0 ? `${r.name}에 연결 · ${r.moved}건 옮김` : `${r.name}에 연결했어요`, {
+      variant: 'success',
+      durationMs: setUp ? 7000 : undefined,
+      action: setUp
+        ? {
+            label: '결제일 설정',
+            onClick: () => {
+              editAccountNext(r.id);
+              router.push('/settings/accounts');
+            },
+          }
+        : undefined,
+    });
+  };
+
+  const ignore = () => {
+    const undo = ignoreCard(card);
+    toast.show(isBank ? '이 계좌는 묻지 않을게요' : '이 카드는 묻지 않을게요', {
+      variant: 'info',
+      action: { label: '되돌리기', onClick: undo },
+    });
+  };
+
   const add = (
     <button
       key="new"
@@ -50,25 +81,6 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
     </button>
   );
 
-  const pick = (target: string) => {
-    const r = linkCard(card, target);
-    // A card just added has no payment day yet — its editor is one tap away.
-    const setUp = r.created && !isBank;
-    toast.show(r.moved > 0 ? `${r.name}에 연결 · ${r.moved}건 옮김` : `${r.name}에 연결했어요`, {
-      variant: 'success',
-      durationMs: setUp ? 7000 : undefined,
-      action: setUp
-        ? {
-            label: '결제일 설정',
-            onClick: () => {
-              editAccountNext(r.id);
-              router.push('/settings/accounts');
-            },
-          }
-        : undefined,
-    });
-  };
-
   return (
     <div className="rounded-2xl px-4 pb-3.5 pt-3.5" style={{ background: 'var(--color-card)' }}>
       <div className="flex items-center gap-3">
@@ -79,7 +91,7 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
         )}
         <div className="min-w-0 flex-1">
           <p style={{ color: 'var(--color-primary)', fontSize: 11, fontWeight: 800 }}>
-            처음 보는 카드
+            {isBank ? '처음 보는 계좌' : '처음 보는 카드'}
           </p>
           <p
             className="tnum truncate"
@@ -94,6 +106,14 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
         >
           {entries.length}건
         </span>
+        <button
+          type="button"
+          onClick={ignore}
+          className="tap -mr-1.5 shrink-0 rounded-full px-2.5 py-1.5"
+          style={{ color: 'var(--color-text-3)', fontSize: 12, fontWeight: 800 }}
+        >
+          무시
+        </button>
       </div>
       <div className="no-scrollbar -mx-4 mt-3 flex gap-1.5 overflow-x-auto px-4">
         {choices.flatMap((a, i) => {
