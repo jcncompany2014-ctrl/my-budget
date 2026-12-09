@@ -3,11 +3,14 @@ import { noticeTwin, noticeTwinTitle } from '@/lib/auto-categorize';
 import { notificationTwin } from '@/lib/dup-guard';
 import {
   holdCharge,
+  holdChargeCandidates,
   holdsReady,
   linkCharges,
+  linkedRows,
   makeHold,
   markPaidEarly,
   skippedThisYear,
+  unlinkPatch,
 } from '@/lib/holds';
 import { parseHoldText, parseQuickText } from '@/lib/quick-parse';
 import { detectSubscriptions, reviewSubscriptions, sameShop } from '@/lib/subscriptions';
@@ -121,6 +124,140 @@ describe('C04 살게요 on a hold the card already paid', () => {
   });
 });
 
+describe('I1 살게요 by amount alone never takes another hold’s charge, and a wrong link comes undone', () => {
+  const hold = (over: Partial<Hold>): Hold => ({
+    id: 'h',
+    name: '패딩',
+    amount: 389_000,
+    scope: 'personal',
+    createdAt: daysAgo(3),
+    ...over,
+  });
+  const padding = hold({ id: 'padding' });
+  const hotel = hold({ id: 'hotel', name: '제주 호텔', amount: 420_000 });
+  const holds = [padding, hotel];
+  const paidHotel = notice({
+    merchant: '호텔신라',
+    amount: -420_000,
+    cat: 'travel',
+    date: daysAgo(1),
+  });
+  /** What 살게요 asks, as the 보류함 does. */
+  const asked = (h: Hold, tx: Transaction[], all: Hold[] = holds) =>
+    holdCharge(h, tx, { byAmount: true, taken: linkedRows(all, h.id), rivals: all });
+
+  it('the 389,000 hold first: the 420,000 charge is the 420,000 hold’s', () => {
+    expect(asked(padding, [paidHotel])).toBeUndefined();
+    expect(asked(hotel, [paidHotel])?.id).toBe(paidHotel.id);
+    // A charge only it can claim is still its own.
+    const paidPadding = notice({ merchant: '무신사', amount: -385_000, date: daysAgo(2) });
+    expect(asked(padding, [paidHotel, paidPadding])?.id).toBe(paidPadding.id);
+  });
+
+  it('a charge at another hold’s shop is that hold’s, even further from its amount', () => {
+    const shop = hold({ id: 'shop', name: '호텔신라', amount: 300_000 });
+    expect(asked(padding, [paidHotel], [padding, shop])).toBeUndefined();
+    // …unless that hold already has its charge.
+    expect(asked(padding, [paidHotel], [padding, { ...shop, txId: 'other' }])?.id).toBe(
+      paidHotel.id,
+    );
+  });
+
+  it('by amount alone, only in the month after the hold was written down', () => {
+    const old = hold({ createdAt: daysAgo(45) });
+    const late = notice({ merchant: '무신사', amount: -389_000, date: daysAgo(2) });
+    expect(asked(old, [late], [old])).toBeUndefined();
+    // Entering it by hand still asks about it.
+    expect(holdChargeCandidates(old, [late]).map((t) => t.id)).toEqual([late.id]);
+  });
+
+  it('turned down, a charge is never linked or taken as paid early again', () => {
+    const h = hold({ name: '애플스토어', amount: 1_390_000, createdAt: hoursAgo(26) });
+    const paid = notice({ date: hoursAgo(23) });
+    const [linked] = linkCharges(markPaidEarly([h], [paid]), [paid]);
+    expect(linked).toMatchObject({ decision: 'buy', txId: paid.id, paidEarly: true });
+    // 결정 취소 (or '아니에요' on 살게요's toast).
+    const back = { ...linked, ...unlinkPatch(linked) };
+    expect(back).toMatchObject({ notTx: [paid.id], paidEarly: false });
+    expect(back.decision).toBeUndefined();
+    expect(back.txId).toBeUndefined();
+    expect(linkCharges(markPaidEarly([back], [paid]), [paid])[0]).toBe(back);
+    expect(holdCharge(back, [paid], { byAmount: true })).toBeUndefined();
+    expect(holdChargeCandidates(back, [paid])).toEqual([]);
+    // Undecided again, it is asked about again.
+    expect(holdsReady([back], NOW.getTime()).map((x) => x.id)).toEqual([h.id]);
+    // '이미 결제됐어요' with no row found: only the paid-early mark goes.
+    expect(unlinkPatch({ ...h, paidEarly: true })).toEqual({
+      decision: undefined,
+      decidedAt: undefined,
+      txId: undefined,
+      paidEarly: false,
+    });
+  });
+
+  it('entering a held purchase by hand asks about every charge it may have been, nearest first', () => {
+    const near = notice({ merchant: '무신사', amount: -392_000, date: daysAgo(2) });
+    const nearer = notice({ merchant: '29CM', amount: -389_000, date: daysAgo(1) });
+    const other = notice({ scope: 'business', amount: -389_000, date: daysAgo(1) });
+    const tooFar = notice({ merchant: '하이마트', amount: -450_000, date: daysAgo(1) });
+    expect(
+      holdChargeCandidates(padding, [paidHotel, near, nearer, other, tooFar]).map((t) => t.id),
+    ).toEqual([nearer.id, near.id, paidHotel.id]);
+    // Not one linked to another hold.
+    expect(holdChargeCandidates(padding, [near], new Set([near.id]))).toEqual([]);
+  });
+});
+
+describe('I2/I3 on their own, a link or a paid-early mark needs the price and the ledger', () => {
+  const hold = (over: Partial<Hold>): Hold => ({
+    id: 'c',
+    name: '쿠팡',
+    amount: 400_000,
+    scope: 'personal',
+    createdAt: hoursAgo(30),
+    ...over,
+  });
+
+  it('another 쿠팡 order far over the amount is not the held thing until 살게요 asks', () => {
+    const order = notice({ merchant: '쿠팡', amount: -700_000, date: hoursAgo(20) });
+    expect(linkCharges([hold({})], [order])[0].txId).toBeUndefined();
+    expect(markPaidEarly([hold({})], [order])[0].paidEarly).toBeUndefined();
+    expect(holdCharge(hold({}), [order])?.id).toBe(order.id);
+    const skipped = hold({ decision: 'skip', decidedAt: hoursAgo(4), createdAt: hoursAgo(30) });
+    expect(linkCharges([skipped], [order])[0]).toBe(skipped);
+    // A little over is the held thing.
+    const bought = notice({ merchant: '쿠팡', amount: -450_000, date: hoursAgo(20) });
+    expect(linkCharges([hold({})], [bought])[0]).toMatchObject({
+      decision: 'buy',
+      txId: bought.id,
+    });
+  });
+
+  it('a business order is not a personal hold paid early', () => {
+    const biz = notice({
+      merchant: '쿠팡',
+      amount: -330_000,
+      scope: 'business',
+      cat: 'biz_packaging',
+      date: hoursAgo(20),
+    });
+    const h = hold({ amount: 300_000 });
+    expect(markPaidEarly([h], [biz])[0].paidEarly).toBeUndefined();
+    expect(holdsReady(linkCharges(markPaidEarly([h], [biz]), [biz]), NOW.getTime())).toHaveLength(
+      1,
+    );
+    // A 대납 hold's charge filed as 대납 in the business ledger is.
+    const daenap = { ...h, reimburse: true as const };
+    expect(markPaidEarly([daenap], [{ ...biz, reimburse: 'due' }])[0].paidEarly).toBe(true);
+  });
+
+  it('a hold the user said was not paid early is not marked again', () => {
+    const paid = notice({ merchant: '쿠팡', amount: -400_000, date: hoursAgo(20) });
+    const h = hold({ paidEarly: false });
+    expect(markPaidEarly([h], [paid])[0]).toBe(h);
+  });
+});
+
 describe('C27 a 대납 hold', () => {
   it('stays in the personal ledger and keeps 대납, its category and its card', () => {
     const h = makeHold(
@@ -161,6 +298,21 @@ describe('C27 a 대납 hold', () => {
     expect(holdCharge(h, [paid], { byAmount: true })?.id).toBe(paid.id);
     // A plain personal hold does not reach into the business ledger.
     expect(holdCharge({ ...h, reimburse: undefined }, [paid], { byAmount: true })).toBeUndefined();
+  });
+
+  it('on its own, takes no charge still in my ledger: 살게요 finds it, to file it as 대납', () => {
+    const h: Hold = {
+      ...makeHold({ name: '쿠팡', amount: 300_000, scope: 'personal', reimburse: true }, NOW),
+      createdAt: hoursAgo(30),
+    };
+    const mine = notice({ merchant: '쿠팡', amount: -300_000, date: hoursAgo(20) });
+    expect(markPaidEarly([h], [mine])[0].paidEarly).toBeUndefined();
+    expect(linkCharges([h], [mine])[0].txId).toBeUndefined();
+    expect(holdsReady([h], NOW.getTime()).map((x) => x.id)).toEqual([h.id]);
+    expect(holdCharge(h, [mine], { byAmount: true })?.id).toBe(mine.id);
+    // Once filed as 대납, it is the hold's on its own.
+    const filed = { ...mine, scope: 'business' as const, reimburse: 'due' as const };
+    expect(linkCharges([h], [filed])[0]).toMatchObject({ decision: 'buy', txId: mine.id });
   });
 });
 
@@ -239,6 +391,51 @@ describe('C31 a shop sells more than its subscription', () => {
       NOW,
     );
     expect(r.last).toBeUndefined();
+  });
+
+  it('a pay app in front of the name is not another shop (I5)', () => {
+    expect(sameShop('카카오페이 멜론', '멜론')).toBe(true);
+    expect(sameShop('GOOGLE PLAY 멜론', '멜론')).toBe(true);
+    expect(sameShop('카카오페이 멜론', '넷플릭스')).toBe(false);
+    expect(sameShop('네이버페이', '쿠팡')).toBe(false);
+    const [r] = reviewSubscriptions(
+      [item({ name: '멜론', amount: 10_900, cat: 'subs', day: 5 })],
+      [row({ merchant: '카카오페이 멜론', amount: -10_900, cat: 'culture' })],
+      null,
+      NOW,
+    );
+    expect(r.last?.merchant).toBe('카카오페이 멜론');
+  });
+
+  it('nor an order in the days before the billing day, before it comes (I7)', () => {
+    const tx = [
+      row({ merchant: '쿠팡', amount: -8_900, cat: 'shopping', date: hoursAgo(2) }),
+      row({ date: daysAgo(27) }),
+    ];
+    const [r] = reviewSubscriptions([item({ day: 12 })], tx, null, NOW);
+    expect(r.last?.amount).toBe(-7_890);
+    expect(r.priceChanged).toBe(false);
+    // Nor is it the first charge of a trial.
+    const added = `r-${(NOW.getTime() - 5 * DAY).toString(36)}`;
+    const [fresh] = reviewSubscriptions([item({ id: added, day: 12 })], tx.slice(0, 1), null, NOW);
+    expect(fresh.last).toBeUndefined();
+    expect(fresh.trial).toBe(false);
+  });
+
+  it('a new price charged a day or two early is flagged once the billing day is over', () => {
+    const early = row({ merchant: 'NETFLIX.COM', amount: -17_000, date: daysAgo(1) });
+    const before = row({ merchant: 'NETFLIX.COM', amount: -13_500, date: daysAgo(30) });
+    const netflix = item({ name: '넷플릭스', amount: 13_500, day: 10 });
+    const [now] = reviewSubscriptions([netflix], [early, before], null, NOW);
+    expect(now.priceChanged).toBe(false);
+    const [later] = reviewSubscriptions(
+      [netflix],
+      [early, before],
+      null,
+      new Date(NOW.getTime() + 3 * DAY),
+    );
+    expect(later.last?.amount).toBe(-17_000);
+    expect(later.priceChanged).toBe(true);
   });
 
   it('a real price change on the billing day is still flagged', () => {
@@ -334,11 +531,34 @@ describe('B5 찾은 구독: three months, or two of something that says it is on
   it('two are enough when the name or the category says subscription', () => {
     expect(
       found([
-        ...monthly({ merchant: '네이버플러스 멤버십', cat: 'shopping', amount: -4_900 }, [32, 2]),
+        ...monthly({ merchant: '네이버플러스 멤버십', cat: 'etc', amount: -4_900 }, [32, 2]),
         ...monthly({ merchant: 'CLAUDE.AI', cat: 'subs', amount: -29_000 }, [31, 1]),
         ...monthly({ merchant: '알뜰폰', cat: 'telecom', amount: -9_900 }, [30, 1]),
       ]),
     ).toEqual(['CLAUDE.AI', '네이버플러스 멤버십', '알뜰폰']);
+  });
+
+  it('…but not a name of everyday spending that only sounds like one (I4)', () => {
+    expect(
+      found([
+        ...monthly(
+          { merchant: '롯데프리미엄아울렛 파주', cat: 'shopping', amount: -89_000 },
+          [33, 3],
+        ),
+        ...monthly({ merchant: 'GS칼텍스 프리미엄셀프', cat: 'transit', amount: -70_000 }, [31, 1]),
+        ...monthly({ merchant: '프리미엄 한우 정육', cat: 'food', amount: -54_000 }, [30, 2]),
+        ...monthly(
+          { merchant: '정기 원재료', cat: 'biz_purchase', amount: -300_000, scope: 'business' },
+          [32, 2],
+        ),
+      ]),
+    ).toEqual([]);
+    // Three months of it is a habit worth a look.
+    expect(
+      found(
+        monthly({ merchant: '네이버플러스 멤버십', cat: 'shopping', amount: -4_900 }, [62, 32, 2]),
+      ),
+    ).toEqual(['네이버플러스 멤버십']);
   });
 
   it('three steady months of anything still count', () => {
@@ -420,6 +640,12 @@ describe('C61 an amount spaced at 만 or 억', () => {
     ['12일 관리비 15만 3천원', 153_000, '관리비'],
     ['월급 300만 5천 입금', 3_005_000, '월급'],
     ['택시 1만 5,000', 15_000, '택시'],
+    // I8: 천만 · 백만, and a 천 part followed by the rest.
+    ['전세 1억 5천만', 150_000_000, '전세'],
+    ['보증금 5천만원', 50_000_000, '보증금'],
+    ['노트북 3백만', 3_000_000, '노트북'],
+    ['배민 1만 8천 500', 18_500, '배민'],
+    ['관리비 15만 3천 200원', 153_200, '관리비'],
   ])('%s → %i at %s', (line, amount, merchant) => {
     expect(parseQuickText(line, NOW)).toMatchObject({ amount, merchant });
   });
@@ -435,6 +661,9 @@ describe('C61 an amount spaced at 만 or 억', () => {
       merchant: '월세 관리비 10만',
     });
     expect(parseQuickText('피자 1만 2판', NOW)).toMatchObject({ amount: 10_000 });
+    // A 천 amount on its own does not take the next number.
+    expect(parseQuickText('커피 5천 300', NOW)).toMatchObject({ amount: 5_000 });
+    expect(parseQuickText('택시 1만 8천 50', NOW)).toMatchObject({ amount: 18_000 });
   });
 
   it('a hold line too', () => {

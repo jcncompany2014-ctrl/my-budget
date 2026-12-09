@@ -139,9 +139,19 @@ describe('real merchants, nothing learned yet: rules → history → built-in ta
       '처음 보는 가게',
       '포장마차',
       '배민 포장 주문',
+      // Words of a hint in another sense: takeout, a cinema, a market, a boiler, a store, a tour.
+      '배민 포장',
+      '메가박스 코엑스',
+      '경동시장',
+      '경동나비엔',
+      '우체국쇼핑',
+      '한진관광',
     ]) {
       expect(fresh(m, 'business')).toBe('biz_etc');
     }
+    expect(fresh('경동택배', 'business')).toBe('biz_shipping');
+    expect(fresh('서울강남우체국', 'business')).toBe('biz_shipping');
+    expect(fresh('한진택배', 'business')).toBe('biz_shipping');
   });
 
   it('기타 is the last word, per ledger and side', () => {

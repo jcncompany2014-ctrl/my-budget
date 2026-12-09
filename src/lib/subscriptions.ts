@@ -40,14 +40,32 @@ const within = (paid: number, expected: number, tol: number) =>
   expected > 0 && Math.abs(paid - expected) <= expected * tol;
 
 /**
+ * Pay apps and app stores that bill for a shop: in front of its name
+ * ('카카오페이 멜론', 'GOOGLE PLAY 멜론') they are the brand found, not the shop.
+ */
+const PAY_APPS = new Set([
+  'kakaopay',
+  'kakao',
+  'naver',
+  'toss',
+  'payco',
+  'paypal',
+  'google',
+  'apple',
+]);
+
+/**
  * The same shop by brand ("넷플릭스" · "NETFLIX.COM"), else by name. Two
  * names of different brands are two shops however they are spelled: "KTX" is
- * not "KT", "쿠팡이츠" is not "쿠팡".
+ * not "KT", "쿠팡이츠" is not "쿠팡" — unless one brand is only the pay app.
  */
 export function sameShop(a: string, b: string): boolean {
   const x = findBrand(a);
   const y = findBrand(b);
-  if (x && y) return x.id === y.id;
+  if (x && y) {
+    if (x.id === y.id) return true;
+    if (!PAY_APPS.has(x.id) && !PAY_APPS.has(y.id)) return false;
+  }
   return sameMerchant(a, b);
 }
 
@@ -71,20 +89,31 @@ function priceRatio(item: RecurringItem, t: Transaction, expected: number): numb
 
 const atPrice = (ratio: number) => Math.abs(ratio - 1) <= PRICE_TOLERANCE;
 
-/** Whether `at` falls within three days of one of the item's billing days. */
-function nearBillingDay(
+/** The item's billing day (its local midnight) within three days of `at`, or null. */
+function billingDayNear(
   item: Pick<RecurringItem, 'day' | 'everyMonths' | 'month'>,
   at: number,
-): boolean {
+): number | null {
   const d = new Date(at);
   const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   for (const k of [-1, 0, 1]) {
     const due = occurrenceIn(item.day, d.getFullYear(), d.getMonth() + k);
     if (!runsInMonth(item, due.getMonth())) continue;
     const dueDay = new Date(due.getFullYear(), due.getMonth(), due.getDate()).getTime();
-    if (Math.abs(Math.round((day - dueDay) / DAY_MS)) <= BILLING_SLACK_DAYS) return true;
+    if (Math.abs(Math.round((day - dueDay) / DAY_MS)) <= BILLING_SLACK_DAYS) return dueDay;
   }
-  return false;
+  return null;
+}
+
+/**
+ * An off-price charge in the days before the billing day, while that day (and
+ * the next, for a late notice) is not over: another purchase at the shop
+ * until the usual charge fails to come.
+ */
+function aheadOfBilling(item: RecurringItem, c: Charge, expected: number, now: number): boolean {
+  if (c.t.recurring || !(expected > 0) || atPrice(priceRatio(item, c.t, expected))) return false;
+  const due = billingDayNear(item, c.at);
+  return due !== null && c.at < due && now < due + 2 * DAY_MS;
 }
 
 /** A spending row and when it happened. */
@@ -126,7 +155,7 @@ export function isChargeOf(item: RecurringItem, t: Transaction, expected: number
     if (
       ratio >= NEW_PRICE_MIN &&
       ratio <= NEW_PRICE_MAX &&
-      nearBillingDay(item, Date.parse(t.date))
+      billingDayNear(item, Date.parse(t.date)) !== null
     ) {
       return true;
     }
@@ -193,9 +222,13 @@ export function reviewSubscriptions(
   const subs = items.filter(isSubscription);
   if (subs.length === 0) return [];
   const pool = recentSpending(tx, now);
+  const at = now.getTime();
   return subs.map((item) => {
     const charge = chargeKRW(item, usdKrw);
-    const mine = pool.filter((c) => isChargeOf(item, c.t, charge));
+    // A 쿠팡 order three days before the 와우 billing day is no new price — yet.
+    const mine = pool.filter(
+      (c) => isChargeOf(item, c.t, charge) && !aheadOfBilling(item, c, charge, at),
+    );
     // An off-price charge within a week of one at the price is another
     // purchase at the shop, not a new price.
     const newest = mine[0];
@@ -286,9 +319,7 @@ const shopKey = (merchant: string) => {
   return brand ? `brand:${brand.id}` : merchant.toLowerCase().replace(/[\s()[\]·.,_*-]/g, '');
 };
 
-/** A name that says subscription… */
-const SUB_NAME = /멤버십|맴버십|구독|프리미엄|premium|정기|월정액|membership|subscr/i;
-/** …or a category of charges that come every month. */
+/** A category of charges that come every month… */
 const SUB_CATS = new Set([
   'subs',
   'telecom',
@@ -297,15 +328,34 @@ const SUB_CATS = new Set([
   'biz_cloud',
   'biz_insurance',
 ]);
-const saysSubscription = (t: Transaction) => SUB_NAME.test(t.merchant) || SUB_CATS.has(t.cat);
+/** …or a name that says subscription, outside the spending that repeats by chance… */
+const SUB_NAME = /멤버십|맴버십|구독|프리미엄|premium|정기|월정액|membership|subscr/i;
+/** …such as meals, coffee, fuel, shopping, beauty, groceries ('GS칼텍스 프리미엄셀프', '프리미엄 아울렛'). */
+const VARIABLE_CATS = new Set([
+  'food',
+  'cafe',
+  'transit',
+  'shopping',
+  'beauty',
+  'living',
+  'date',
+  'biz_purchase',
+  'biz_packaging',
+  'biz_shipping',
+  'biz_meal',
+  'biz_travel',
+]);
+const saysSubscription = (t: Transaction) =>
+  SUB_CATS.has(t.cat) || (!VARIABLE_CATS.has(t.cat) && SUB_NAME.test(t.merchant));
 
 /**
  * Subscriptions hiding in the ledger: the same shop charging about the same
  * price (±10%) about once a month — 24 to 38 days apart — three times in the
- * last 120 days (twice when its name or category says subscription: two
- * fill-ups a month apart are no subscription), the latest within 40 days.
- * Rows the app posted itself and shops already registered (by name, brand,
- * or category at that price) are left out.
+ * last 120 days (twice when its category, or its name outside everyday
+ * spending, says subscription: two fill-ups a month apart are no
+ * subscription), the latest within 40 days. Rows the app posted itself and
+ * shops already registered (by name, brand, or category at that price) are
+ * left out.
  */
 export function detectSubscriptions(
   tx: readonly Transaction[],

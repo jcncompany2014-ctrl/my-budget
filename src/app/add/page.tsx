@@ -27,7 +27,15 @@ import { defaultAccountId } from '@/lib/default-account';
 import { useFavorites } from '@/lib/favorites';
 import { fmt, fmtShort, isSpendingCategory } from '@/lib/format';
 import { haptics } from '@/lib/haptics';
-import { addHold, decideAtLabel, holdCharge, linkedRows, makeHold, useHolds } from '@/lib/holds';
+import {
+  addHold,
+  decideAtLabel,
+  holdChargeCandidates,
+  linkedRows,
+  makeHold,
+  useHolds,
+} from '@/lib/holds';
+import { fileAsBusiness } from '@/lib/inbox';
 import { usePrinciples } from '@/lib/principles';
 import { useAllRecurring } from '@/lib/recurring';
 import { toBusinessPatch } from '@/lib/reimburse';
@@ -106,8 +114,9 @@ function AddPage() {
   const [continueAfterSave, setContinueAfterSave] = useState(false);
   const [installment, setInstallment] = useState(1);
   const [reimburse, setReimburse] = useState(prefill.reimburse);
-  // A card notice that already recorded this payment, waiting for "그래도 추가".
-  const [twin, setTwin] = useState<{ row: Transaction; favorite: boolean } | null>(null);
+  // A card notice that already recorded this payment, waiting for "그래도 추가" — for
+  // a held purchase, the charges that may have paid for it, asked about one by one.
+  const [twin, setTwin] = useState<{ rows: Transaction[]; favorite: boolean } | null>(null);
   // ?date=YYYY-MM-DD arrives from the calendar: that day, at the current time of day.
   const [txDate, setTxDate] = useState<Date>(() => {
     const now = new Date();
@@ -251,18 +260,26 @@ function AddPage() {
 
     if (!force) {
       // The card notice may have recorded this payment already — on that day,
-      // for a back-dated entry — or, for a held purchase, the charge that paid for it.
+      // for a back-dated entry — or, for a held purchase, a charge since it was
+      // held (not one linked to another hold, or already turned down for it).
       const rows = allTransactions();
       const draft = { amount: tx.amount, date: tx.date };
+      const taken = hold ? linkedRows(holds, hold.id) : undefined;
+      const free = (t: Transaction | undefined) =>
+        t && !taken?.has(t.id) && !hold?.notTx?.includes(t.id) ? t : undefined;
       const notice =
-        noticeTwin(rows, { ...draft, scope: mode }, now) ??
-        (asReimburse ? noticeTwin(rows, { ...draft, scope: 'business' }, now) : undefined) ??
-        (hold
-          ? holdCharge(hold, rows, { byAmount: true, taken: linkedRows(holds, hold.id) })
-          : undefined);
-      if (notice) {
+        free(noticeTwin(rows, { ...draft, scope: mode }, now)) ??
+        (asReimburse ? free(noticeTwin(rows, { ...draft, scope: 'business' }, now)) : undefined);
+      const ask = hold
+        ? [notice, ...holdChargeCandidates(hold, rows, taken)].filter(
+            (t, i, all): t is Transaction => !!t && all.findIndex((x) => x?.id === t.id) === i,
+          )
+        : notice
+          ? [notice]
+          : [];
+      if (ask.length > 0) {
         haptics.warn();
-        setTwin({ row: notice, favorite: saveAsFavorite });
+        setTwin({ rows: ask.slice(0, 3), favorite: saveAsFavorite });
         return;
       }
       const dup = detectDuplicate(tx, history);
@@ -383,6 +400,55 @@ function AddPage() {
   };
   const submitOnEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && !e.nativeEvent.isComposing) submit(false);
+  };
+
+  // A held purchase's charge was this one: the hold is linked and bought, and
+  // nothing is added — the charge is filed as 대납 when the entry was one.
+  const takeTwin = () => {
+    const pending = twin;
+    const held = hold;
+    setTwin(null);
+    if (!pending || !held) return;
+    const row = pending.rows[0];
+    updateHold(held.id, { decision: 'buy', decidedAt: new Date().toISOString(), txId: row.id });
+    setHoldId(null);
+    const unfile = asReimburse ? fileAsBusiness(row.id) : null;
+    toast.show(
+      unfile ? `사업 비용으로 옮겼어요 · ${row.merchant}` : `이미 기록돼 있어요 · ${row.merchant}`,
+      {
+        variant: 'success',
+        action: {
+          label: '되돌리기',
+          onClick: () => {
+            unfile?.();
+            updateHold(held.id, {
+              decision: held.decision,
+              decidedAt: held.decidedAt,
+              txId: held.txId,
+            });
+          },
+        },
+      },
+    );
+    if (continueAfterSave) resetForNext();
+    else router.back();
+  };
+
+  // Not this one: a held purchase never links it again and is asked about the
+  // next charge, if any; then the entry is added.
+  const addAnyway = () => {
+    const pending = twin;
+    if (!pending) return;
+    const [row, ...more] = pending.rows;
+    if (hold && !hold.notTx?.includes(row.id)) {
+      updateHold(hold.id, { notTx: [...(hold.notTx ?? []), row.id] });
+    }
+    if (hold && more.length > 0) {
+      setTwin({ ...pending, rows: more });
+      return;
+    }
+    setTwin(null);
+    submit(pending.favorite, true);
   };
 
   // 큰 지출 룰: written down now, decided after 24 hours in the 보류함.
@@ -1066,14 +1132,13 @@ function AddPage() {
 
       <ConfirmDialog
         open={twin !== null}
-        title={twin ? noticeTwinTitle(twin.row) : ''}
-        confirmLabel="그래도 추가"
-        onCancel={() => setTwin(null)}
-        onConfirm={() => {
-          const pending = twin;
-          setTwin(null);
-          if (pending) submit(pending.favorite, true);
-        }}
+        title={twin ? (hold ? '이 결제였나요?' : noticeTwinTitle(twin.rows[0])) : ''}
+        description={twin && hold ? noticeTwinTitle(twin.rows[0]) : undefined}
+        cancelLabel={hold ? (twin && twin.rows.length > 1 ? '아니에요' : '그래도 추가') : '취소'}
+        confirmLabel={hold ? '이 결제예요' : '그래도 추가'}
+        onCancel={hold ? addAnyway : () => setTwin(null)}
+        onDismiss={() => setTwin(null)}
+        onConfirm={hold ? takeTwin : addAnyway}
       />
     </div>
   );

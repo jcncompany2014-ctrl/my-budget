@@ -429,13 +429,23 @@ const BRAND_CAT: Record<string, string> = {
 };
 
 /**
- * The business ledger's own table: brand categories are personal (a 스타벅스
- * there is 거래처 식대 or not, a 쿠팡 order 원재료 or 포장재), so only these words.
+ * The business ledger's own table — [words, category, unless the name has
+ * these]: brand categories are personal (a 스타벅스 there is 거래처 식대 or
+ * not, a 쿠팡 order 원재료 or 포장재), so only these words.
  */
-const BUSINESS_HINTS: Array<[RegExp, string]> = [
-  // Not '포장마차' or a '포장 주문' (takeout).
-  [/포장(?!마차|\s?주문)|박스|보냉|아이스팩|드라이아이스|완충/i, 'biz_packaging'],
-  [/대한통운|cj\s?대한|우체국|택배|로젠|한진|롯데택배|경동|굿스플로/i, 'biz_shipping'],
+const BUSINESS_HINTS: Array<[RegExp, string, RegExp?]> = [
+  // Not takeout ('포장마차', '포장 주문', '배민 포장') or a cinema (메가박스).
+  [
+    /포장|박스|보냉|아이스팩|드라이아이스|완충/i,
+    'biz_packaging',
+    /포장마차|포장\s?주문|배민|배달의민족|요기요|쿠팡이츠|메가박스|megabox/i,
+  ],
+  // 경동 alone is a market or a boiler maker; 우체국쇼핑 is a store, 한진관광 a travel agency.
+  [
+    /대한통운|cj\s?대한|우체국|택배|로젠|한진|롯데택배|경동\s?(?:택배|화물)|굿스플로/i,
+    'biz_shipping',
+    /우체국\s?쇼핑|한진\s?관광/i,
+  ],
   [/토스페이먼츠|나이스페이|kg이니시스|이니시스|\bkcp\b|페이먼츠|수수료/i, 'biz_fee'],
   [/축산|정육|농산|수산|식자재|원재료|원료/i, 'biz_purchase'],
 ];
@@ -444,8 +454,8 @@ export function suggestCategory(merchant: string, scope: Scope): string | null {
   const m = merchant.trim();
   if (!m) return null;
   if (scope === 'business') {
-    for (const [pattern, catId] of BUSINESS_HINTS) {
-      if (pattern.test(m)) return catId;
+    for (const [words, catId, unless] of BUSINESS_HINTS) {
+      if (words.test(m) && !unless?.test(m)) return catId;
     }
     return null;
   }
