@@ -7,10 +7,15 @@ import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import { useMode } from '@/components/ModeProvider';
 import { useAllAccounts } from '@/lib/accounts';
 import { nextBill, type Outflow, shortfalls } from '@/lib/card-billing';
+import { todayKey } from '@/lib/dates';
 import { fmt } from '@/lib/format';
 import { nextLoanDue, useLoans } from '@/lib/loans';
-import { daysUntilNext, useRecurring } from '@/lib/recurring';
+import { fxRateToKRW } from '@/lib/quotes';
+import { chargeKRW, daysUntilItem, useRecurring } from '@/lib/recurring';
 import { useAllTransactions } from '@/lib/storage';
+
+/** Only what leaves within this many days. */
+const HORIZON_DAYS = 31;
 
 type Item = {
   id: string;
@@ -24,9 +29,10 @@ type Item = {
 };
 
 /**
- * The next fixed outflows — recurring payments, auto-paid loan instalments and
- * card bills — and a warning when an account will not cover what is about to
- * leave it.
+ * The fixed outflows of the next 31 days — 정기결제 (yearly ones in their
+ * month, card-paid ones as expected charges; ended, cancelled and bundled
+ * ones not at all), auto-paid loan instalments and card bills — and a warning
+ * when an account will not cover what is about to leave it.
  */
 export default function UpcomingRecurring() {
   const { mode } = useMode();
@@ -34,26 +40,32 @@ export default function UpcomingRecurring() {
   const { items: loans } = useLoans();
   const { accounts } = useAllAccounts();
   const { tx } = useAllTransactions();
+  const day = todayKey();
 
   const { upcoming, warnings, total } = useMemo(() => {
+    const now = new Date();
+    const usdKrw = fxRateToKRW('USD');
     const mainId = accounts.find((a) => a.scope === mode && a.main)?.id;
     const list: Item[] = [];
     for (const r of items) {
+      // Bundled into another bill: that bill is what leaves the account.
+      if ((r.mode ?? 'post') === 'none') continue;
+      const daysUntil = daysUntilItem(r, now);
+      if (daysUntil === null || daysUntil > HORIZON_DAYS) continue;
       list.push({
         id: r.id,
         name: r.name,
         cat: r.cat,
-        amount: r.amount,
-        daysUntil: daysUntilNext(r.day, r.postedThrough),
+        amount: chargeKRW(r, usdKrw),
+        daysUntil,
         from: r.acc ?? mainId,
         href: '/settings/recurring',
       });
     }
     for (const l of loans) {
       if (l.scope !== mode || !l.autoPayment) continue;
-      const due = nextLoanDue(l);
-      // A quarterly payment months away is not "soon".
-      if (!due || due.daysUntil > 35) continue;
+      const due = nextLoanDue(l, now);
+      if (!due || due.daysUntil > HORIZON_DAYS) continue;
       list.push({
         id: l.id,
         name: l.name,
@@ -66,8 +78,8 @@ export default function UpcomingRecurring() {
     }
     for (const card of accounts) {
       if (card.scope !== mode) continue;
-      const bill = nextBill(card, tx);
-      if (!bill || bill.amount <= 0) continue;
+      const bill = nextBill(card, tx, now);
+      if (!bill || bill.amount <= 0 || bill.daysUntil > HORIZON_DAYS) continue;
       list.push({
         id: `bill-${card.id}`,
         name: `${card.name} 카드값`,
@@ -78,9 +90,8 @@ export default function UpcomingRecurring() {
         href: '/settings/accounts',
       });
     }
-    list.sort((a, b) => a.daysUntil - b.daysUntil);
+    list.sort((a, b) => a.daysUntil - b.daysUntil || b.amount - a.amount);
 
-    // Shortfalls look at everything due in the next 31 days, not just what fits on the strip.
     const outflows: Outflow[] = list
       .filter((i) => i.from)
       .map((i) => ({ accountId: i.from as string, amount: i.amount, daysUntil: i.daysUntil }));
@@ -88,15 +99,14 @@ export default function UpcomingRecurring() {
     const warn = [...short.entries()]
       .map(([id, s]) => ({ account: accounts.find((a) => a.id === id), ...s }))
       .filter((w) => w.account && (w.account.type === 'bank' || w.account.type === 'cash'));
-    // What leaves within a month — the figure the strip's title carries.
-    const total = list.reduce((s, i) => (i.daysUntil <= 31 ? s + i.amount : s), 0);
     const names = new Map(accounts.map((a) => [a.id, a.name]));
     return {
-      upcoming: list.slice(0, 8).map((i) => ({ ...i, fromName: i.from && names.get(i.from) })),
+      upcoming: list.map((i) => ({ ...i, fromName: i.from && names.get(i.from) })),
       warnings: warn,
-      total,
+      // What leaves within the horizon — the figure the strip's title carries.
+      total: list.reduce((s, i) => s + i.amount, 0),
     };
-  }, [items, loans, accounts, tx, mode]);
+  }, [items, loans, accounts, tx, mode, day]);
 
   if (!ready || upcoming.length === 0) return null;
 
