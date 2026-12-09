@@ -334,8 +334,9 @@ describe('돈의 골격 · the other rows', () => {
     ];
     const r = find(computeSkeleton(input({ tx })).rows, 'vow');
     expect(r).toMatchObject({ value: '4건 · 21.5만', tone: 'muted', href: '/search' });
+    // Every keyword counted, the most frequent first: the search finds all four rows.
     expect(r?.search).toEqual({
-      query: '업비트',
+      query: '업비트|스포츠토토|betman',
       datePreset: 'custom',
       dateFrom: '2026-12-01',
       dateTo: '2026-12-31',

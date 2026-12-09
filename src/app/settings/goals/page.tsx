@@ -8,8 +8,8 @@ import TopBar from '@/components/TopBar';
 import { IconDisplay, IconPicker } from '@/components/ui/IconPicker';
 import Sheet from '@/components/ui/Sheet';
 import { useAllAccounts } from '@/lib/accounts';
-import { fmt, fmtShort } from '@/lib/format';
-import { goalDueText, isGoalAccount, useGoalProgress, useGoals } from '@/lib/goals';
+import { fmt } from '@/lib/format';
+import { goalDueText, isGoalAccount, monthsGoalNote, useGoalProgress, useGoals } from '@/lib/goals';
 import { KEYS } from '@/lib/storage-keys';
 import { readStorageValue } from '@/lib/store-factory';
 import type { Account, SavingsGoal, Scope } from '@/lib/types';
@@ -467,7 +467,7 @@ function EditorFooter({
   onCancel: () => void;
 }) {
   const goals = useMemo(() => [draft], [draft]);
-  const { progress, monthlySpend } = useGoalProgress(goals, scope);
+  const { progress, monthlySpend, spendEstimated } = useGoalProgress(goals, scope);
   const p = progress.get(draft.id);
   const months = draft.kind === 'months';
 
@@ -492,11 +492,7 @@ function EditorFooter({
             className="tnum mt-0.5"
             style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
           >
-            {months
-              ? monthlySpend !== null && monthlySpend > 0
-                ? `월 평균 지출 ${fmtShort(monthlySpend)}원 기준`
-                : '월 지출 기록이 부족해 금액은 —'
-              : goalDueText(p).text}
+            {months ? monthsGoalNote(p, monthlySpend, spendEstimated) : goalDueText(p).text}
           </p>
         </div>
       )}

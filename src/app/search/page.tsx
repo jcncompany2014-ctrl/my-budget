@@ -16,10 +16,13 @@ import { CATEGORIES, expenseCategoriesByScope } from '@/lib/categories';
 import { fmt, fmtSigned, isExpense } from '@/lib/format';
 import {
   holdSearchView,
+  matchesSearch,
   releaseSearchView,
   rememberSearchView,
   type SearchView,
+  searchTerms,
   takeSearchView,
+  termIn,
 } from '@/lib/search-view';
 import { useTransactions } from '@/lib/storage';
 
@@ -102,19 +105,15 @@ export default function SearchPage() {
     return { from: '', to: '' };
   }, [datePreset, dateFrom, dateTo]);
 
+  // '|' between words finds any of them (home's 다짐 opens it on every keyword).
+  const shownTerms = useMemo(() => searchTerms(query), [query]);
+
   const results = useMemo(() => {
     if (!ready) return [];
     // An account's history is every row on it, whichever ledger the row counts in.
     let r = accFilter ? allTx : tx;
-    if (deferredQuery.trim()) {
-      const q = deferredQuery.toLowerCase();
-      r = r.filter(
-        (t) =>
-          t.merchant.toLowerCase().includes(q) ||
-          (t.memo ?? '').toLowerCase().includes(q) ||
-          (CATEGORIES[t.cat]?.name ?? '').includes(deferredQuery),
-      );
-    }
+    const terms = searchTerms(deferredQuery);
+    if (terms.length > 0) r = r.filter((t) => matchesSearch(t, terms));
     if (minAmount) {
       const m = Number(minAmount);
       r = r.filter((t) => Math.abs(t.amount) >= m);
@@ -475,7 +474,7 @@ export default function SearchPage() {
                           fontWeight: 500,
                         }}
                       >
-                        <Highlight text={t.merchant} query={query} />
+                        <Highlight text={t.merchant} query={termIn(t.merchant, shownTerms)} />
                       </p>
                       <p
                         className="truncate"
@@ -487,7 +486,9 @@ export default function SearchPage() {
                         })}
                         {acc ? ` · ${acc.bank || acc.name}` : ''}
                         {t.memo ? ' · ' : ''}
-                        {t.memo ? <Highlight text={t.memo} query={query} /> : null}
+                        {t.memo ? (
+                          <Highlight text={t.memo} query={termIn(t.memo, shownTerms)} />
+                        ) : null}
                       </p>
                     </div>
                     <span

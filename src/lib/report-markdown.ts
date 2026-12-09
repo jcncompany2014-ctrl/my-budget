@@ -42,11 +42,13 @@ export function moneyCheckMarkdown(s: MoneySnapshot, meta: Meta | null = null): 
 
   if (meta) {
     const day = meta.doneAt ? localDayKey(meta.doneAt) : '';
+    // A 반기 점검 is kept on an automatic record too (withReview, autoCheckRecord).
+    const review = meta.review ? ' · 반기 점검' : '';
     out.push(
       '',
       meta.auto
-        ? `- 점검 안 함 (자동 기록 ${day})`
-        : `- 점검 ${day} · 잔액 확인 ${meta.checked}/${meta.total}${meta.review ? ' · 반기 점검' : ''}`,
+        ? `- 점검 안 함 (자동 기록 ${day})${review}`
+        : `- 점검 ${day} · 잔액 확인 ${meta.checked}/${meta.total}${review}`,
     );
   }
 

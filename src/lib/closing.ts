@@ -1,3 +1,4 @@
+import { isRevenueCategory } from '@/lib/categories';
 import { localDayKey } from '@/lib/dates';
 import { expandByCategory, isExpense, isIncome, isPersonalInflow } from '@/lib/format';
 import type { Transaction } from '@/lib/types';
@@ -6,12 +7,26 @@ import type { Transaction } from '@/lib/types';
 export const moneyIn = (t: Transaction) =>
   (t.scope ?? 'personal') === 'personal' ? isPersonalInflow(t) : isIncome(t);
 
+/**
+ * A sale given back: a business row under a sales category, money out. It
+ * lowers 매출, as the P&L has it (lib/biz-pnl.ts) — it is not a cost.
+ */
+export const isSaleRefund = (t: Transaction) =>
+  (t.scope ?? 'personal') === 'business' &&
+  t.amount < 0 &&
+  !t.transferPairId &&
+  isRevenueCategory(t.cat);
+
+/** Spending of the row's own ledger (지출 / 비용): a sale given back is not. */
+const isCost = (t: Transaction) => isExpense(t) && !isSaleRefund(t);
+
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
 export type MonthlyClosing = {
   year: number;
   month: number; // 0-based
   daysInMonth: number;
+  /** Money in (personal) or 매출 (business, less sales given back — below 0 when refunds won). */
   income: number;
   expense: number;
   net: number;
@@ -22,9 +37,9 @@ export type MonthlyClosing = {
   /** Expense change vs previous month (%), null when prev month had none. */
   expenseDeltaPct: number | null;
   /**
-   * The month still running: its figures go up to this day of it, and last
-   * month is compared up to the same day, as the stats pace card does. Null
-   * once the month is over.
+   * The month still running: its figures go up to this day of it (a row dated
+   * later, entered ahead, is not counted yet), and last month is compared up
+   * to the same day, as the stats pace card does. Null once the month is over.
    */
   asOfDay: number | null;
   loggedDays: number;
@@ -49,7 +64,8 @@ export const rowsOfMonth = (tx: readonly Transaction[], key: string) =>
 
 /**
  * Everything the 월말 결산 page shows, computed from raw transactions.
- * `tx` should already be scoped to the current mode.
+ * `tx` should already be scoped to the current mode. While the month runs,
+ * every figure goes up to today ('N일까지'), and last month up to the same day.
  */
 export function monthlyClosing(
   tx: readonly Transaction[],
@@ -58,26 +74,33 @@ export function monthlyClosing(
   now: Date = new Date(),
 ): MonthlyClosing {
   const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const monthTx = rowsOfMonth(tx, monthKeyOf(year, month));
-  const prevTx = rowsOfMonth(tx, monthKeyOf(year, month - 1));
-
   const isCurrent = now.getFullYear() === year && now.getMonth() === month;
   const isFuture = new Date(year, month, 1) > now;
   const elapsedDays = isFuture ? 0 : isCurrent ? now.getDate() : daysInMonth;
-  // While the month runs, last month only up to the same day (its last day at most).
-  const prevCut = isCurrent
-    ? localDayKey(
-        new Date(year, month - 1, Math.min(now.getDate(), new Date(year, month, 0).getDate())),
-      )
-    : null;
-  const prevCmp = prevCut === null ? prevTx : prevTx.filter((t) => localDayKey(t.date) <= prevCut);
+  const upTo = (rows: Transaction[], day: string | null) =>
+    day === null ? rows : rows.filter((t) => localDayKey(t.date) <= day);
+  // While the month runs: its rows up to today, last month's up to the same
+  // day (its last day at most).
+  const monthTx = upTo(
+    rowsOfMonth(tx, monthKeyOf(year, month)),
+    isCurrent ? localDayKey(now) : null,
+  );
+  const prevCmp = upTo(
+    rowsOfMonth(tx, monthKeyOf(year, month - 1)),
+    isCurrent
+      ? localDayKey(
+          new Date(year, month - 1, Math.min(now.getDate(), new Date(year, month, 0).getDate())),
+        )
+      : null,
+  );
 
-  const expenses = monthTx.filter(isExpense);
-  // Personal money in counts 대표 보수 (the owner lives on it); a 대납 settlement is not income.
-  const income = monthTx.reduce((s, t) => (moneyIn(t) ? s + t.amount : s), 0);
+  const expenses = monthTx.filter(isCost);
+  // Personal money in counts 대표 보수 (the owner lives on it); a 대납 settlement is not
+  // income. A business sale given back comes off 매출.
+  const income = monthTx.reduce((s, t) => (moneyIn(t) || isSaleRefund(t) ? s + t.amount : s), 0);
   const expense = expenses.reduce((s, t) => s + Math.abs(t.amount), 0);
   const net = income - expense;
-  const prevExpense = prevCmp.filter(isExpense).reduce((s, t) => s + Math.abs(t.amount), 0);
+  const prevExpense = prevCmp.filter(isCost).reduce((s, t) => s + Math.abs(t.amount), 0);
 
   // Days: logged = any transaction; no-spend = no expense (only count days that
   // have already happened, so the current month doesn't get free no-spend days).
@@ -96,7 +119,7 @@ export function monthlyClosing(
   const catSum = (list: Transaction[]) => {
     const m = new Map<string, number>();
     for (const t of list) {
-      if (!isExpense(t)) continue;
+      if (!isCost(t)) continue;
       for (const s of expandByCategory(t)) m.set(s.cat, (m.get(s.cat) ?? 0) + Math.abs(s.amount));
     }
     return m;

@@ -485,9 +485,10 @@ describe('home 할 일 and the rest of the backlog', () => {
   });
 
   it('a hold that matures while home stays open shows then', () => {
+    // The wait is worked out in next-actions.ts (holdWakeMs, from holdLeftMs).
     const src = source('src/components/home/NextActionRow.tsx');
-    expect(src).toContain('holdLeftMs(h, at)');
-    expect(src).toContain('window.setTimeout(() => setTick((n) => n + 1)');
+    expect(src).toContain('holdWakeMs(linked, Date.now())');
+    expect(src).toContain('window.setTimeout(() => setTick((n) => n + 1), wait)');
   });
 
   it('the calendar starts over in a new month and counts 대표 보수 as money in', () => {
