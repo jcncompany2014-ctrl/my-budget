@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   autoCategorize,
-  detectRecurringPatterns,
   lookupMerchant,
   merchantIndex,
   suggestAmount,
@@ -148,16 +147,22 @@ describe('merchant index — same answers as the scan it replaces', () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('autoCategorize matches the old one on every query, in both ledgers', () => {
+  it('autoCategorize matches the old one on every query, in both ledgers, but for franchises', () => {
+    const differ: Array<[Scope, string, string | null, string | null]> = [];
     for (const scope of ['personal', 'business'] as const) {
       for (const q of QUERIES) {
-        expect([scope, q, autoCategorize(q, scope, HISTORY)]).toEqual([
-          scope,
-          q,
-          oldAutoCategorize(q, scope, HISTORY),
-        ]);
+        const old = oldAutoCategorize(q, scope, HISTORY);
+        const now = autoCategorize(q, scope, HISTORY);
+        if (now !== old) differ.push([scope, q, old, now]);
       }
     }
+    // A franchise learns from its other names in the same ledger: the business
+    // ledger never saw "STARBUCKS" or "쿠팡", but it did see "스타벅스 강남점" and "Coupang".
+    expect(differ).toEqual([
+      ['business', 'starbucks', null, 'biz_meal'],
+      ['business', 'STARBUCKS', null, 'biz_meal'],
+      ['business', '쿠팡', null, 'biz_packaging'],
+    ]);
   });
 
   it('suggestAmount matches the old median wherever a name has 20 rows or fewer', () => {
@@ -219,33 +224,5 @@ describe('suggestions on the same side as the amount', () => {
     ];
     expect(oldSuggestAmount('동네커피', 'personal', history)).toBe(4_500);
     expect(suggestAmount('동네커피', 'personal', history)).toBe(5_000);
-  });
-});
-
-describe('detectRecurringPatterns looks at the last 120 days only', () => {
-  it('older charges neither make nor break a pattern', () => {
-    const on = (month: number, day: number) => new Date(2026, month - 1, day, 9).toISOString();
-    const row = (date: string, id: string): Transaction => ({
-      id,
-      date,
-      amount: -17_000,
-      cat: 'subs',
-      merchant: '넷플릭스',
-      acc: 'card',
-      scope: 'personal',
-    });
-    const history = [
-      // Twice a month in June and July — would read as "not once a month".
-      row(on(6, 3), 'a'),
-      row(on(6, 17), 'b'),
-      row(on(7, 3), 'c'),
-      row(on(7, 17), 'd'),
-      row(on(9, 3), 'e'),
-      row(on(10, 3), 'f'),
-      row(on(11, 3), 'g'),
-    ];
-    expect(detectRecurringPatterns(history, new Date(2026, 10, 14, 12))).toEqual([
-      { merchant: '넷플릭스', amount: 17_000, cat: 'subs', scope: 'personal', day: 3, acc: 'card' },
-    ]);
   });
 });

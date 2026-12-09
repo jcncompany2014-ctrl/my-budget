@@ -18,7 +18,13 @@ import {
   incomeCategoriesByScope,
   isTransferCategory,
 } from '@/lib/categories';
-import { type CategoryRule, useCategoryRules } from '@/lib/category-rules';
+import {
+  CATEGORY_RULES_KEY,
+  type CategoryRule,
+  sameName,
+  useCategoryRules,
+  withRule,
+} from '@/lib/category-rules';
 import { fmt } from '@/lib/format';
 import { isHistoryOnly } from '@/lib/integrity';
 import {
@@ -29,14 +35,8 @@ import {
   toPersonalPatch,
 } from '@/lib/reimburse';
 import { patchTransactions, useAllTransactions } from '@/lib/storage';
-import type { Scope, Transaction } from '@/lib/types';
-
-/**
- * A rule for one ledger that matches the whole merchant name. (The rule type
- * gains both fields with the category-rules change; this keeps the write
- * compiling before and after it.)
- */
-type ScopedRule = CategoryRule & { scope?: Scope; exact?: boolean };
+import { readStorageValue } from '@/lib/store-factory';
+import type { Transaction } from '@/lib/types';
 
 type Installment = Transaction['installment'];
 const MONTH_CHOICES = [1, 2, 3, 6, 10, 12];
@@ -167,16 +167,17 @@ function TxDetailPage() {
     update(item.id, { cat: catId });
     const name = item.merchant.trim();
     const catName = CATEGORIES[catId]?.name ?? '카테고리';
-    // The other rows from this place still filed the old way.
+    // The other rows from this place still filed the old way — the same name as
+    // the exact rule below reads it, in this ledger, on this side.
     const same = name
       ? tx.filter(
           (t) =>
             t.id !== item.id &&
             !t.transferPairId &&
             (t.scope ?? 'personal') === scope &&
-            t.merchant.trim() === name &&
             t.cat === from &&
-            t.amount > 0 === isIncome,
+            t.amount > 0 === isIncome &&
+            sameName(t.merchant, name),
         )
       : [];
     toast.show(`${catName}(으)로 바꿨어요`, {
@@ -190,26 +191,18 @@ function TxDetailPage() {
                 same.map((t) => t.id),
                 { cat: catId },
               );
-              // First in the list: rules are tried in order and this one is exact —
-              // for this ledger only, so the same shop in the other one keeps its own.
-              const rule: ScopedRule = {
-                id: `rule-${Date.now().toString(36)}`,
-                match: name,
-                cat: catId,
-                scope,
-                exact: true,
-              };
-              // An older rule for the name goes, unless it belongs to the other ledger
-              // (by its own scope, or else by its category's).
-              const ledgerOf = (r: ScopedRule) => r.scope ?? CATEGORIES[r.cat]?.scope;
-              setRules([
-                rule,
-                ...(rules as ScopedRule[]).filter(
-                  (r) =>
-                    r.match.toLowerCase() !== name.toLowerCase() ||
-                    (ledgerOf(r) !== undefined && ledgerOf(r) !== scope),
-                ),
-              ]);
+              // First in the list and exact, for this ledger and side only: it replaces
+              // an older rule for the same name there, and nothing else.
+              const now = readStorageValue<unknown>(CATEGORY_RULES_KEY, rules);
+              setRules(
+                withRule(Array.isArray(now) ? (now as CategoryRule[]) : rules, {
+                  id: `rule-${Date.now().toString(36)}`,
+                  match: name,
+                  cat: catId,
+                  scope,
+                  exact: true,
+                }),
+              );
               toast.show(
                 same.length > 0
                   ? `${same.length + 1}건 변경 · 앞으로도 ${catName}`
@@ -261,13 +254,13 @@ function TxDetailPage() {
   const due = item.reimburse === 'due';
   const canFlag = due || canReimburse(item, allAccounts);
   const toggleReimburse = () => {
-    update(item.id, due ? toPersonalPatch(item, tx) : toBusinessPatch(item, tx));
+    update(item.id, due ? toPersonalPatch(item, tx, rules) : toBusinessPatch(item, tx, rules));
     toast.show(due ? '개인 지출로 되돌렸어요' : '사업 비용으로 옮겼어요', 'success');
   };
   // Debt only: owed by the business, but not one of its costs.
   const costed = isCosted(item);
   const toggleCosted = () => {
-    update(item.id, costPatch(item, !costed, tx));
+    update(item.id, costPatch(item, !costed, tx, rules));
     toast.show(costed ? '채무로만 잡았어요' : '사업 비용으로 잡았어요', 'success');
   };
 

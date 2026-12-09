@@ -1,8 +1,9 @@
 'use client';
 
-import { classifyBayes, getBayesModel } from '@/lib/bayes';
+import { type BayesModel, classifyBayes, getBayesModel } from '@/lib/bayes';
+import { findBrand } from '@/lib/brands';
 import { suggestCategory } from '@/lib/categories';
-import { isExpense, isIncome } from '@/lib/format';
+import { applyRules, type CategoryRule, categorySide } from '@/lib/category-rules';
 import type { Scope, Transaction } from '@/lib/types';
 
 const BAYES_MIN_HISTORY = 10;
@@ -21,7 +22,9 @@ export type MerchantEntry = {
   count: number;
   /**
    * Recency-weighted category votes — every row, then money out and money in
-   * apart. Each category is in the order it first appears.
+   * apart, each only under categories of its own side (a refund filed under
+   * 쇼핑 is money in, but 쇼핑 is no answer for money in). Each category is in
+   * the order it first appears.
    */
   votes: { all: Votes; expense: Votes; income: Votes };
   /** Positions of its rows in the history array, oldest position first. */
@@ -50,6 +53,20 @@ function recency(date: string, now: number): number {
 }
 
 const vote = (votes: Votes, cat: string, w: number) => votes.set(cat, (votes.get(cat) ?? 0) + w);
+
+/** Money moving `kind` way, whatever it was filed under — what a typical amount is taken from. */
+const inDirection = (t: Transaction, kind?: Direction) =>
+  !kind || (kind === 'expense' ? t.amount < 0 : t.amount > 0);
+
+/**
+ * Whether a row can say how money moving `kind` way is filed: it moved that
+ * way, under a category that is not for the other side.
+ */
+function teaches(t: Transaction, kind: Direction): boolean {
+  if (!inDirection(t, kind)) return false;
+  const side = categorySide(t.cat);
+  return side === undefined || side === kind;
+}
 
 export function merchantIndex(history: readonly Transaction[], scope: Scope): MerchantIndex {
   let perScope = indexCache.get(history);
@@ -81,8 +98,8 @@ export function merchantIndex(history: readonly Transaction[], scope: Scope): Me
     e.count++;
     e.rows.push(i);
     vote(e.votes.all, t.cat, w);
-    if (t.amount < 0) vote(e.votes.expense, t.cat, w);
-    else if (t.amount > 0) vote(e.votes.income, t.cat, w);
+    if (teaches(t, 'expense')) vote(e.votes.expense, t.cat, w);
+    else if (teaches(t, 'income')) vote(e.votes.income, t.cat, w);
     if (t.date > e.lastDate) {
       e.lastDate = t.date;
       e.acc = t.acc;
@@ -115,25 +132,73 @@ function topVote(votes: Votes): string | null {
   return best;
 }
 
-const inDirection = (t: Transaction, kind?: Direction) =>
-  !kind || (kind === 'expense' ? t.amount < 0 : t.amount > 0);
+/** Brand ids by lowercased name — the index asks for the same names again on every change. */
+const brandIds = new Map<string, string | null>();
+
+/**
+ * A franchise the built-in table knows and files somewhere. Pay apps and PGs
+ * (토스, 카카오페이 …) file nowhere: they stand in front of every kind of shop.
+ */
+function brandOf(lowerName: string): string | null {
+  let id = brandIds.get(lowerName);
+  if (id === undefined) {
+    const b = findBrand(lowerName);
+    id = b?.cat ? b.id : null;
+    if (brandIds.size >= 5000) brandIds.clear();
+    brandIds.set(lowerName, id);
+  }
+  return id;
+}
+
+/** The index's names grouped by franchise — built the first time a franchise is typed. */
+const brandGroups = new WeakMap<MerchantIndex, Map<string, MerchantEntry[]>>();
+function byBrand(index: MerchantIndex): Map<string, MerchantEntry[]> {
+  let groups = brandGroups.get(index);
+  if (groups) return groups;
+  groups = new Map();
+  for (const [name, e] of index) {
+    const id = name ? brandOf(name) : null;
+    if (!id) continue;
+    const list = groups.get(id);
+    if (list) list.push(e);
+    else groups.set(id, [e]);
+  }
+  brandGroups.set(index, groups);
+  return groups;
+}
+
+/** How one franchise was filed under any of its names and branches ("스타벅스 강남점", "STARBUCKS"). */
+function brandCategory(index: MerchantIndex, brand: string, kind?: Direction): string | null {
+  const entries = byBrand(index).get(brand);
+  if (!entries) return null;
+  const votes: Votes = new Map();
+  for (const e of entries) for (const [cat, w] of e.votes[kind ?? 'all']) vote(votes, cat, w);
+  return topVote(votes);
+}
 
 /**
  * Names that contain the input or are contained in it — over the index's
  * names, not its rows. Their rows are then voted on in ledger order, exactly
- * as a scan of every row would.
+ * as a scan of every row would. Another franchise's names never count for a
+ * franchise ("쿠팡" is in "쿠팡이츠", "kt" in "ktx").
  */
 function fuzzyCategory(
   lower: string,
   index: MerchantIndex,
   history: readonly Transaction[],
   kind?: Direction,
+  brand?: string | null,
 ): string | null {
   const rows: number[] = [];
   for (const [name, e] of index) {
     // A row without a name says nothing about this one.
     if (!name) continue;
-    if (name.includes(lower) || lower.includes(name)) for (const i of e.rows) rows.push(i);
+    if (!name.includes(lower) && !lower.includes(name)) continue;
+    if (brand) {
+      const other = brandOf(name);
+      if (other && other !== brand) continue;
+    }
+    for (const i of e.rows) rows.push(i);
   }
   if (rows.length === 0) return null;
   rows.sort((a, b) => a - b);
@@ -141,9 +206,27 @@ function fuzzyCategory(
   const votes: Votes = new Map();
   for (const i of rows) {
     const t = history[i];
-    if (inDirection(t, kind)) vote(votes, t.cat, recency(t.date, now));
+    if (!kind || teaches(t, kind)) vote(votes, t.cat, recency(t.date, now));
   }
   return topVote(votes);
+}
+
+/** Domain filler that says nothing about the place — the words bayes.ts gives no weight as evidence. */
+const NOISE_WORDS = new Set(['com', 'net', 'co', 'kr', 'www', 'inc', 'ltd', 'corp']);
+
+/**
+ * Whether a whole word of `text` was ever filed under `cat`. Kept to one side,
+ * Bayes still answers when only the other side knows the words — from priors
+ * alone, so "쿠팡 환불" came in as 급여. Branch names ("역삼점") and domain
+ * filler don't count, as in bayes.ts.
+ */
+function seenUnder(text: string, model: BayesModel, cat: string): boolean {
+  const words = model.wordCount.get(cat);
+  if (!words) return false;
+  return text
+    .toLowerCase()
+    .split(/[\s/·,.\-_]+/)
+    .some((w) => w.length >= 2 && !NOISE_WORDS.has(w) && !/점$/.test(w) && words.has(w));
 }
 
 /** Categories the ledger has used for money moving one way — what Bayes may answer with. */
@@ -162,18 +245,23 @@ function catsUsed(index: MerchantIndex, kind: Direction): Set<string> {
 }
 
 /**
- * Resolve a category for the given merchant. Layered strategy, fastest +
- * highest-confidence signals first:
+ * Resolve a category for the given merchant from the ledger, then the
+ * built-in table. Layered, most trusted first:
  *
- *   1. Exact merchant match in history → recency-weighted vote.
- *   2. Naive Bayes over the user's history (≥10 txs) — generalizes to
- *      unseen merchants that share tokens with seen ones (e.g. a new
- *      branch of a known chain).
- *   3. Fuzzy contains match.
- *   4. Built-in merchant→category heuristic table.
+ *   1. This exact name in history → recency-weighted vote.
+ *   2. A franchise the built-in table knows → how that franchise was filed
+ *      under any name ("스타벅스 종로점" learns from "스타벅스 강남점"), else
+ *      the table's own answer for it — never a guess from names that merely
+ *      share letters with it: "쿠팡" is not "쿠팡이츠", "KT" is not "KTX".
+ *   3. Naive Bayes over the user's history (≥10 txs) — generalizes to
+ *      unseen merchants that share words with seen ones.
+ *   4. Fuzzy contains match.
+ *   5. Built-in merchant→category heuristic table.
  *
  * `kind` keeps the answer on the same side as the amount: money in at a shop
- * votes with the rows that came in there (refunds), not with its purchases.
+ * votes with the rows that came in there under an income category, money out
+ * with its purchases — an income entry never gets a spending category, nor
+ * the other way round.
  */
 export function autoCategorize(
   merchant: string,
@@ -192,20 +280,68 @@ export function autoCategorize(
     if (cat) return cat;
   }
 
+  // The built-in table only knows what things cost.
+  const table = kind === 'income' ? null : suggestCategory(m, scope);
+
+  const brand = brandOf(lower);
+  if (brand) {
+    const filed = brandCategory(index, brand, kind);
+    if (filed) return filed;
+    // The table knows every franchise of the personal ledger.
+    if (table) return table;
+  }
+
   // Naive Bayes — only if there's enough signal to be worth training
   if (history.length >= BAYES_MIN_HISTORY) {
     const model = getBayesModel(history, scope);
     const result = classifyBayes(m, model, kind ? catsUsed(index, kind) : undefined);
-    if (result && result.confidence >= BAYES_MIN_CONFIDENCE) {
+    if (
+      result &&
+      result.confidence >= BAYES_MIN_CONFIDENCE &&
+      (!kind || seenUnder(m, model, result.cat))
+    ) {
       return result.cat;
     }
   }
 
-  const fuzzy = fuzzyCategory(lower, index, history, kind);
+  const fuzzy = fuzzyCategory(lower, index, history, kind, brand);
   if (fuzzy) return fuzzy;
 
-  // The built-in table only knows what things cost.
-  return kind === 'income' ? null : suggestCategory(m, scope);
+  return table;
+}
+
+/** Where money nothing knows about is filed: 기타 · 기타 경비 · 기타 수입 · 기타 매출. */
+export function fallbackCategory(scope: Scope, kind: Direction): string {
+  if (kind === 'income') return scope === 'business' ? 'biz_other' : 'income';
+  return scope === 'business' ? 'biz_etc' : 'etc';
+}
+
+/**
+ * The category to file money at `merchant` under, most trusted first: my own
+ * rule for this ledger and side, then how the name (or its franchise) was
+ * filed before, then the built-in table. An answer `fits` turns down — another
+ * ledger, the other side, a transfer — passes the turn to the next, and a rule
+ * it turns down never stands in front of one it takes. Null when nothing is
+ * left: the caller's 기타 (fallbackCategory) is the last word.
+ */
+export function guessCategory(
+  merchant: string,
+  scope: Scope,
+  history: readonly Transaction[],
+  rules: readonly CategoryRule[],
+  kind: Direction,
+  fits: (cat: string) => boolean,
+): string | null {
+  const m = merchant.trim();
+  if (!m) return null;
+  const usable = rules.filter((r) => typeof r?.cat === 'string' && fits(r.cat));
+  const rule = applyRules(m, usable, scope, kind);
+  if (rule) return rule;
+  const auto = autoCategorize(m, scope, history, kind);
+  if (auto && fits(auto)) return auto;
+  // History's answer was turned down; the table may still know the place.
+  const table = kind === 'income' ? null : suggestCategory(m, scope);
+  return table && table !== auto && fits(table) ? table : null;
 }
 
 /** Absolute amounts of the latest rows (by date), sorted for a median. */
@@ -267,120 +403,4 @@ export function detectDuplicate(
     return t;
   }
   return null;
-}
-
-export type RecurringPattern = {
-  merchant: string;
-  amount: number;
-  cat: string;
-  scope: Scope;
-  /** Typical day of the month. */
-  day: number;
-  /** Account the latest payment left. */
-  acc: string;
-};
-
-/** How far back a subscription is looked for: its last three charges fit with room to spare. */
-const PATTERN_WINDOW_DAYS = 120;
-
-/** Newest first, by ISO date text (no locale collation). */
-const byDateDesc = (a: Transaction, b: Transaction) =>
-  a.date < b.date ? 1 : a.date > b.date ? -1 : 0;
-
-/**
- * Subscriptions and bills hiding in the ledger: the same merchant charging the
- * same amount once a month, around the same day, for three months running and
- * still going. Real spending only — salary, transfers and rows the app posted
- * itself are not "payments to register". The once-a-month and same-day tests
- * keep a daily coffee at a fixed price from being called a subscription.
- * Only the last 120 days are looked at.
- */
-export function detectRecurringPatterns(
-  history: readonly Transaction[],
-  now: Date = new Date(),
-): RecurringPattern[] {
-  const since = new Date(now.getTime() - PATTERN_WINDOW_DAYS * 86_400_000).toISOString();
-  const groups = new Map<string, Transaction[]>();
-  for (const t of history) {
-    if (t.date < since) continue;
-    if (!isExpense(t) || t.recurring || !t.merchant.trim()) continue;
-    const k = `${t.scope ?? 'personal'}::${t.merchant.trim().toLowerCase()}`;
-    const g = groups.get(k);
-    if (g) g.push(t);
-    else groups.set(k, [t]);
-  }
-
-  const out: RecurringPattern[] = [];
-  groups.forEach((txs) => {
-    if (txs.length < 3) return;
-    const amounts = txs.map((t) => Math.abs(t.amount)).sort((a, b) => a - b);
-    const med = amounts[Math.floor(amounts.length / 2)];
-    const same = txs
-      .filter((t) => Math.abs(Math.abs(t.amount) - med) <= Math.max(100, med * 0.02))
-      .sort(byDateDesc);
-    if (same.length < 3) return;
-
-    const monthOf = (t: Transaction) => {
-      const d = new Date(t.date);
-      return d.getFullYear() * 12 + d.getMonth();
-    };
-    const months = new Set(same.map(monthOf));
-    // Once a month — not several times in some of them.
-    if (months.size < 3 || same.length > months.size + 1) return;
-    // Still running: charged within the last 45 days, in three consecutive months.
-    const latest = new Date(same[0].date);
-    if (now.getTime() - latest.getTime() > 45 * 86_400_000) return;
-    const last = monthOf(same[0]);
-    if (!months.has(last - 1) || !months.has(last - 2)) return;
-
-    const days = same.map((t) => new Date(t.date).getDate()).sort((a, b) => a - b);
-    const day = days[Math.floor(days.length / 2)];
-    // Around the same day (month-end days wrap: the 31st and the 1st are neighbours).
-    const off = (d: number) => Math.min(Math.abs(d - day), 31 - Math.abs(d - day));
-    if (days.some((d) => off(d) > 4)) return;
-
-    out.push({
-      merchant: same[0].merchant.trim(),
-      amount: Math.abs(same[0].amount),
-      cat: same[0].cat,
-      scope: (same[0].scope ?? 'personal') as Scope,
-      day,
-      acc: same[0].acc,
-    });
-  });
-  return out;
-}
-
-export type SalaryPattern = { merchant: string; amount: number; ids: string[] };
-
-/**
- * Pay that is filed as something else: the same payer sending over 100만원 into
- * the personal ledger in two or more different months. One large deposit — a
- * friend paying back a loan, a refund — is not a salary.
- */
-export function detectSalaryIncome(history: readonly Transaction[]): SalaryPattern[] {
-  const groups = new Map<string, Transaction[]>();
-  for (const t of history) {
-    if ((t.scope ?? 'personal') !== 'personal' || !isIncome(t)) continue;
-    if (t.amount <= 1_000_000 || !t.merchant.trim()) continue;
-    const k = t.merchant.trim().toLowerCase();
-    const g = groups.get(k);
-    if (g) g.push(t);
-    else groups.set(k, [t]);
-  }
-  const out: SalaryPattern[] = [];
-  groups.forEach((txs) => {
-    const months = new Set(txs.map((t) => t.date.slice(0, 7)));
-    if (months.size < 2) return;
-    const unfiled = txs.filter((t) => t.cat !== 'salary');
-    if (unfiled.length === 0) return;
-    let latest = txs[0];
-    for (const t of txs) if (t.date > latest.date) latest = t;
-    out.push({
-      merchant: latest.merchant.trim(),
-      amount: latest.amount,
-      ids: unfiled.map((t) => t.id),
-    });
-  });
-  return out;
 }

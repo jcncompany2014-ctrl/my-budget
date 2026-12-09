@@ -1,4 +1,9 @@
-import { autoCategorize } from '@/lib/auto-categorize';
+import {
+  type Direction,
+  fallbackCategory,
+  guessCategory,
+  lookupMerchant,
+} from '@/lib/auto-categorize';
 import { CATEGORIES, isIncomeCategory } from '@/lib/categories';
 import { applyRules, type CategoryRule } from '@/lib/category-rules';
 import { isSpendingCategory } from '@/lib/format';
@@ -201,52 +206,67 @@ export function parseHoldText(
   return q ? { name: q.merchant, amount: q.amount } : null;
 }
 
-export type QuickResolved = { cat: string; type: 'expense' | 'income'; merchant: string };
+export type QuickResolved = { cat: string; type: Direction; merchant: string };
+
+/** Whether a typed line may be filed under `cat`: a built-in category of this ledger and side, not a transfer. */
+export function quickFits(cat: string, scope: Scope, type: Direction): boolean {
+  return (
+    CATEGORIES[cat]?.scope === scope &&
+    isSpendingCategory(cat) &&
+    isIncomeCategory(cat) === (type === 'income')
+  );
+}
 
 /**
- * Category and direction for a parsed line: the user's own rules first, then how
- * this merchant was filed before, then the built-in guesses.
+ * The category for a line once its ledger and side are known: the user's own
+ * rules first, then how this merchant was filed before, then the built-in
+ * guesses, else 기타.
+ */
+export function quickCategory(
+  merchant: string,
+  scope: Scope,
+  type: Direction,
+  history: readonly Transaction[],
+  rules: readonly CategoryRule[],
+): string {
+  return (
+    guessCategory(merchant, scope, history, rules, type, (c) => quickFits(c, scope, type)) ??
+    fallbackCategory(scope, type)
+  );
+}
+
+/**
+ * Category and direction for a parsed line. Money at a name that mostly came
+ * in is income; a name never seen goes by the line's own words, then by the
+ * user's rules for it — money in only when a rule says so and none says what
+ * it costs.
  */
 export function resolveQuick(
   q: QuickText,
   scope: Scope,
-  history: Transaction[],
-  rules: CategoryRule[],
+  history: readonly Transaction[],
+  rules: readonly CategoryRule[],
 ): QuickResolved {
-  const lower = q.merchant.toLowerCase();
-  const same = lower
-    ? history.filter(
-        (t) =>
-          (t.scope ?? 'personal') === scope &&
-          !t.transferPairId &&
-          t.merchant.toLowerCase() === lower,
-      )
-    : [];
-  const ruleCat = lower ? applyRules(q.merchant, rules) : null;
-  const cameIn = same.filter((t) => t.amount > 0).length;
-  const income =
-    q.income ||
-    (same.length > 0 ? cameIn * 2 > same.length : !!ruleCat && isIncomeCategory(ruleCat));
+  const name = q.merchant.trim();
+  // Which way money at this name moved — its own rows, not a scan of the ledger.
+  let rows = 0;
+  let cameIn = 0;
+  const seen = name ? lookupMerchant(name, scope, history) : undefined;
+  for (const i of seen?.rows ?? []) {
+    const t = history[i];
+    if (t.transferPairId) continue;
+    rows++;
+    if (t.amount > 0) cameIn++;
+  }
+  let income = q.income;
+  if (!income && rows > 0) income = cameIn * 2 > rows;
+  else if (!income && name) {
+    const ruleIn = applyRules(name, rules, scope, 'income');
+    income =
+      !!ruleIn && isIncomeCategory(ruleIn) && applyRules(name, rules, scope, 'expense') === null;
+  }
+  const type: Direction = income ? 'income' : 'expense';
+  const cat = quickCategory(name, scope, type, history, rules);
 
-  const fits = (c: string | null | undefined): c is string =>
-    !!c &&
-    CATEGORIES[c]?.scope === scope &&
-    isSpendingCategory(c) &&
-    isIncomeCategory(c) === income;
-
-  const guess = ruleCat ?? (lower ? autoCategorize(q.merchant, scope, history) : null);
-  const fallback = income
-    ? scope === 'business'
-      ? 'biz_other'
-      : 'income'
-    : scope === 'business'
-      ? 'biz_etc'
-      : 'etc';
-  const cat = fits(guess) ? guess : fallback;
-
-  return {
-    cat,
-    type: income ? 'income' : 'expense',
-    merchant: q.merchant || CATEGORIES[cat]?.name || '거래',
-  };
+  return { cat, type, merchant: q.merchant || CATEGORIES[cat]?.name || '거래' };
 }
