@@ -13,10 +13,17 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import DecimalInput from '@/components/ui/DecimalInput';
 import EmptyState from '@/components/ui/EmptyState';
 import Sheet from '@/components/ui/Sheet';
-import { useAccounts } from '@/lib/accounts';
+import { updateAccount, useAccounts } from '@/lib/accounts';
 import { fmt } from '@/lib/format';
-import { useInvestments } from '@/lib/investments';
-import { valueInvestment } from '@/lib/net-worth';
+import {
+  holdingAccounts,
+  type Trade,
+  tradeOf,
+  tradeRow,
+  useInvestments,
+  valueTradeOf,
+} from '@/lib/investments';
+import { countsDeposit, valueInvestment } from '@/lib/net-worth';
 import {
   type Currency,
   defaultCurrencyForKind,
@@ -27,7 +34,8 @@ import {
   tickerToQuoteId,
   useHoldingQuotes,
 } from '@/lib/quotes';
-import type { Investment } from '@/lib/types';
+import { addTransactions, removeTransaction } from '@/lib/storage';
+import type { Account, Investment } from '@/lib/types';
 
 const COLORS = ['#3182F6', '#00B956', '#F472B6', '#FF8A1F', '#8B5CF6', '#14B8A6'];
 const KIND_LABEL: Record<Investment['kind'], string> = {
@@ -169,13 +177,31 @@ export default function InvestmentsPage() {
           i={editing}
           isNew={creating}
           usedCurrencies={usedCurrencies}
-          accounts={accounts.filter(
-            (a) => a.scope === mode && (a.type === 'investment' || a.type === 'bank'),
-          )}
-          onSave={(i) => {
+          // Net worth counts a holding inside an investment account only.
+          accounts={holdingAccounts(accounts, mode)}
+          onSave={(i, trade) => {
             if (creating) add(i);
             else update(i.id, i);
-            toast.show(creating ? '투자 추가 완료' : '수정 완료', 'success');
+            const account = accounts.find((a) => a.id === i.linkedAccountId);
+            if (account && trade) {
+              // The buy is paid from 예수금, a sell's proceeds wait there.
+              const row = tradeRow(account, i, trade);
+              addTransactions([row]);
+              // Undo takes only the money back; the holding stays as edited.
+              toast.show(
+                `${trade.kind === 'buy' ? '예수금에서 뺐어요' : '예수금에 넣었어요'} (${fmt(trade.amount)}원)`,
+                {
+                  variant: 'success',
+                  action: { label: '되돌리기', onClick: () => removeTransaction(row.id) },
+                },
+              );
+            } else {
+              if (account && !countsDeposit(account) && account.balance === 0) {
+                // Nothing kept from before the holdings: whatever comes in from now on is 예수금.
+                updateAccount(account.id, { depositConfirmed: true });
+              }
+              toast.show(creating ? '투자 추가 완료' : '수정 완료', 'success');
+            }
             setEditing(null);
             setCreating(false);
           }}
@@ -459,14 +485,18 @@ function Editor({
 }: {
   i: Investment;
   isNew: boolean;
-  accounts: ReturnType<typeof useAccounts>['accounts'];
+  /** The investment accounts a holding can be kept in. */
+  accounts: Account[];
   /** Currencies some holding already uses — offered beyond KRW/USD/JPY. */
   usedCurrencies: ReadonlySet<Currency>;
-  onSave: (i: Investment) => void;
+  /** `trade`: what the account's 예수금 pays for the edit, or gets from it. */
+  onSave: (i: Investment, trade: Trade | null) => void;
   onDelete?: () => void;
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState(i);
+  // Unset: the suggestion below stands.
+  const [tradeOn, setTradeOn] = useState<boolean | null>(null);
   const productCcy = (draft.currency ?? defaultCurrencyForKind(draft.kind)) as Currency;
   const manual = isManualKind(draft.kind);
   const auto = !manual && !!draft.autoQuote;
@@ -492,16 +522,47 @@ function Editor({
 
   const valid = draft.name.trim().length > 0 && (auto ? !!quoteId : draft.currentValue >= 0);
 
+  // A link to anything but an offered account (a bank, a deleted one) is no link.
+  const account = accounts.find((a) => a.id === draft.linkedAccountId);
+  // More or fewer shares in an account whose 예수금 counts: a buy is paid from
+  // it, a sell's proceeds wait in it.
+  const kept = !!account && countsDeposit(account) && (isNew || i.linkedAccountId === account.id);
+  const shareTrade = kept
+    ? tradeOf(isNew ? null : i, draft, {
+        costRate: fxRateToKRW(productCcy),
+        priceKRW: live && v.rate !== null ? live.price * v.rate : null,
+      })
+    : null;
+  // 펀드 · 기타 have no price: a new 평가액 may be money put in or taken out.
+  const valueTrade =
+    kept && manual && !shareTrade
+      ? valueTradeOf(isNew ? 0 : i.currentValue, draft.currentValue)
+      : null;
+  const trade = shareTrade ?? valueTrade;
+  // On by itself only for more of a holding the 예수금 can pay for. A new
+  // holding is mostly one already owned, a sale's money may not be in yet, a
+  // new 평가액 may be the market — those wait to be switched on.
+  const takeTrade =
+    trade !== null &&
+    (tradeOn ??
+      (!isNew && !valueTrade && trade.kind === 'buy' && (account?.balance ?? 0) >= trade.amount));
+
   const handleSave = () => {
-    onSave({
-      ...draft,
-      currency: productCcy,
-      autoQuote: auto,
-      quoteId: auto ? (quoteId ?? undefined) : draft.quoteId,
-      // Only a figure converted at a real rate is kept; without one the last value stays.
-      currentValue:
-        auto && live && v.rate !== null && shares > 0 ? Math.round(v.valueKRW) : draft.currentValue,
-    });
+    onSave(
+      {
+        ...draft,
+        linkedAccountId: account?.id,
+        currency: productCcy,
+        autoQuote: auto,
+        quoteId: auto ? (quoteId ?? undefined) : draft.quoteId,
+        // Only a figure converted at a real rate is kept; without one the last value stays.
+        currentValue:
+          auto && live && v.rate !== null && shares > 0
+            ? Math.round(v.valueKRW)
+            : draft.currentValue,
+      },
+      takeTrade ? trade : null,
+    );
   };
 
   return (
@@ -750,10 +811,8 @@ function Editor({
               onClick={() => setDraft({ ...draft, linkedAccountId: undefined })}
               className="tap rounded-lg px-3 py-2"
               style={{
-                background: !draft.linkedAccountId
-                  ? 'var(--color-text-1)'
-                  : 'var(--color-gray-100)',
-                color: !draft.linkedAccountId ? '#fff' : 'var(--color-text-2)',
+                background: !account ? 'var(--color-text-1)' : 'var(--color-gray-100)',
+                color: !account ? '#fff' : 'var(--color-text-2)',
                 fontSize: 12,
                 fontWeight: 700,
               }}
@@ -781,6 +840,36 @@ function Editor({
             })}
           </div>
         </Field>
+      )}
+
+      {trade && (
+        <button
+          type="button"
+          onClick={() => setTradeOn(!takeTrade)}
+          className="tap mb-3 flex w-full items-center justify-between rounded-xl px-4 py-3"
+          style={{ background: 'var(--color-gray-100)' }}
+        >
+          <div className="text-left">
+            <p
+              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            >
+              {trade.kind === 'buy' ? '예수금에서 빼기' : '예수금에 넣기'}
+            </p>
+            <p
+              className="tnum"
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 2 }}
+            >
+              {valueTrade
+                ? `평가액 ${trade.kind === 'buy' ? '+' : '−'}`
+                : trade.kind === 'buy'
+                  ? '매수 '
+                  : '매도 '}
+              {fmt(trade.amount)}원 · 예수금 {(account?.balance ?? 0) < 0 ? '−' : ''}
+              {fmt(account?.balance ?? 0)}원
+            </p>
+          </div>
+          <Switch on={takeTrade} />
+        </button>
       )}
 
       {!auto && (

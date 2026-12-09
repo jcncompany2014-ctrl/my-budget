@@ -67,6 +67,12 @@ export type Account = {
    * name when unset — see isOwnerLoanReceivable() in lib/owner-ledger.ts.
    */
   ownerLoan?: boolean;
+  /**
+   * Investment account: its balance is 예수금 the user confirmed. Until then a
+   * balance kept from before holdings were linked is not counted beside them
+   * — see accountValue in lib/net-worth.ts.
+   */
+  depositConfirmed?: boolean;
 };
 
 export type Transaction = {
@@ -141,6 +147,19 @@ export type Transaction = {
    * Deleting the transfer makes them owed again.
    */
   settles?: string[];
+  /**
+   * How the row was filed before its account moved to the other ledger
+   * (lib/account-move.ts): `from` is the ledger the account left, `scope` the
+   * row's own then (a 대납 row's is the business's). Moving the account back
+   * files the row that way again.
+   */
+  beforeMove?: {
+    from: Scope;
+    scope: Scope;
+    cat: string;
+    splits?: string[];
+    reimburse?: 'due' | 'done';
+  };
 };
 
 export type Budget = {
@@ -349,7 +368,7 @@ export type Investment = {
   currency?: 'KRW' | 'USD' | 'JPY' | 'USDT' | 'EUR' | 'CNY' | 'HKD';
   /** Crypto only — 1 = spot, >1 = leveraged. Multiplies displayed % P&L. */
   leverage?: number;
-  /** Optional cash/investment account this product is held in. */
+  /** Optional investment account this product is held in (a link to any other account counts as none). */
   linkedAccountId?: string;
 };
 

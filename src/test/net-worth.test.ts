@@ -123,7 +123,8 @@ describe('investment accounts and 투자 손익', () => {
 
   it('an account is worth its holdings plus the cash waiting in it (예수금)', async () => {
     const { computeNetWorth } = await load();
-    const sec = account('sec', 'investment', 120_000);
+    // 예수금 counts once the user confirmed the balance is that (C06).
+    const sec = { ...account('sec', 'investment', 120_000), depositConfirmed: true };
     const nw = computeNetWorth({
       accounts: [sec, account('noran', 'investment', 1_850_000)],
       investments: [

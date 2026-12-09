@@ -13,8 +13,9 @@ import EmptyState from '@/components/ui/EmptyState';
 import { IconDisplay, IconPicker } from '@/components/ui/IconPicker';
 import Sheet from '@/components/ui/Sheet';
 import { useAccounts } from '@/lib/accounts';
-import { dayKeyOffset, localDayKey, parseLocalDay, todayKey } from '@/lib/dates';
-import { fmt } from '@/lib/format';
+import { parseLocalDay, todayKey } from '@/lib/dates';
+import { fmt, fmtShort } from '@/lib/format';
+import { changedFields, savedLoan } from '@/lib/loan-edit';
 import {
   computeMonthlyPayment,
   nextLoanDue,
@@ -24,7 +25,9 @@ import {
   useLoans,
 } from '@/lib/loans';
 import { isOwnerLoanDebt } from '@/lib/owner-ledger';
+import { loansBesideOwner } from '@/lib/receivables';
 import type { Loan } from '@/lib/types';
+import { useOwnerOwed } from '@/lib/use-reimburse';
 
 const COLORS = ['#3182F6', '#00B956', '#F472B6', '#FF8A1F', '#8B5CF6', '#14B8A6'];
 
@@ -33,6 +36,9 @@ export default function LoansPage() {
   const toast = useToast();
   const { mode } = useMode();
   const { items, ready, add, update, remove } = useLoans();
+  const { allAccounts } = useAccounts();
+  // The owner's loan to the business sits in 대표에게 갚을 돈, as in the wallet.
+  const owed = useOwnerOwed();
   const [editing, setEditing] = useState<Loan | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -46,7 +52,9 @@ export default function LoansPage() {
   }
 
   const list = items.filter((l) => l.scope === mode);
-  const totalDebt = list.reduce((s, l) => s + l.remaining, 0);
+  // The total the wallet's 대출 잔액 shows.
+  const { listed, inOwner } = loansBesideOwner(list, owed);
+  const totalDebt = listed.reduce((s, l) => s + l.remaining, 0);
 
   const startNew = () => {
     setEditing({
@@ -60,7 +68,8 @@ export default function LoansPage() {
       rate: 4,
       termMonths: 60,
       startDate: todayKey(),
-      dueDate: dayKeyOffset(365 * 5),
+      // Worked out from the loan date and the term on save (savedLoan).
+      dueDate: '',
       color: COLORS[Math.floor(Math.random() * COLORS.length)],
     });
     setCreating(true);
@@ -95,6 +104,7 @@ export default function LoansPage() {
           />
           <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 4 }}>
             {list.length}건
+            {inOwner > 0 && ` · 대표 차입금 ${fmtShort(inOwner)}원은 대표에게 갚을 돈에 있어요`}
           </p>
         </div>
       </section>
@@ -109,6 +119,11 @@ export default function LoansPage() {
               const pct = l.principal > 0 ? Math.round((paid / l.principal) * 100) : 0;
               const every = paymentEvery(l);
               const periodInterest = ((l.remaining * (l.rate / 100)) / 12) * every;
+              // No rate, no term: it is repaid on 정산 with the 사업자 대여금.
+              const owner = isOwnerLoanDebt(l);
+              // Auto payment waits while the account it is paid from is gone.
+              const noAccount =
+                !owner && !!l.autoPayment && !allAccounts.some((a) => a.id === l.linkedAccountId);
               return (
                 <button
                   key={l.id}
@@ -137,7 +152,8 @@ export default function LoansPage() {
                         }}
                       >
                         <span className="truncate">{l.name}</span>
-                        {!isOwnerLoanDebt(l) && termsMissing(l) && <MissingChip />}
+                        {!owner && termsMissing(l) && <MissingChip />}
+                        {noAccount && <MissingChip label="출금 계좌 정하기" />}
                       </p>
                       <p
                         className="truncate"
@@ -146,7 +162,9 @@ export default function LoansPage() {
                           fontSize: 11,
                         }}
                       >
-                        {l.lender} · 연 {l.rate}% · {l.termMonths}개월
+                        {owner
+                          ? `${l.lender || '대표'} · 정산`
+                          : `${l.lender} · 연 ${l.rate}% · ${l.termMonths}개월`}
                       </p>
                     </div>
                     <div className="text-right">
@@ -162,17 +180,19 @@ export default function LoansPage() {
                       >
                         −{fmt(l.remaining)}
                       </p>
-                      <p
-                        className="tnum mt-0.5"
-                        style={{
-                          color: 'var(--color-text-3)',
-                          fontSize: 10,
-                          fontWeight: 600,
-                        }}
-                      >
-                        {every === 1 ? '월' : `${every}개월`} 이자 약{' '}
-                        {fmt(Math.round(periodInterest))}원
-                      </p>
+                      {!owner && (
+                        <p
+                          className="tnum mt-0.5"
+                          style={{
+                            color: 'var(--color-text-3)',
+                            fontSize: 10,
+                            fontWeight: 600,
+                          }}
+                        >
+                          {every === 1 ? '월' : `${every}개월`} 이자 약{' '}
+                          {fmt(Math.round(periodInterest))}원
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div
@@ -227,28 +247,11 @@ export default function LoansPage() {
           loan={editing}
           isNew={creating}
           onSave={(l) => {
-            // Switching auto payment on starts from the next due date: `remaining`
-            // as entered already reflects every payment made so far.
-            const stamped =
-              l.autoPayment && (creating || !editing.autoPayment)
-                ? { ...l, postedThrough: new Date().toISOString() }
-                : l;
-            // The maturity date follows the loan date and the term.
-            const start = parseLocalDay(stamped.startDate);
-            const next = Number.isNaN(start.getTime())
-              ? stamped
-              : {
-                  ...stamped,
-                  dueDate: localDayKey(
-                    new Date(
-                      start.getFullYear(),
-                      start.getMonth() + stamped.termMonths,
-                      start.getDate(),
-                    ),
-                  ),
-                };
+            const next = savedLoan(l, { creating, wasAuto: !!editing.autoPayment });
             if (creating) add(next);
-            else update(next.id, next);
+            // Only what the sheet changed: an auto payment posted while it was
+            // open keeps its `remaining` and `postedThrough`.
+            else update(next.id, changedFields(editing, next));
             toast.show(creating ? '대출 추가 완료' : '수정 완료', 'success');
             setEditing(null);
             setCreating(false);
@@ -293,20 +296,30 @@ function LoanEditor({
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState(loan);
+  const [openedAt] = useState(() => new Date());
   const { accounts } = useAccounts();
+  // 대표 차입금: no rate, no term, no auto payment — it is repaid on 정산.
+  const owner = isOwnerLoanDebt(draft);
   const computed = computeMonthlyPayment(draft.principal, draft.rate, draft.termMonths);
   const monthly = draft.monthlyPayment ?? computed;
   const every = paymentEvery(draft);
   // A fixed monthly figure only describes a plain monthly loan; with a grace
   // period or a quarterly schedule the payment is worked out per due date.
   const plain = every === 1 && !draft.graceUntil;
-  const due = nextLoanDue({ ...draft, postedThrough: undefined });
+  // The loan as saving it would leave it — auto payment switched on starts
+  // from now — so the next payment and the schedule below agree.
+  const asSaved = useMemo(
+    () => savedLoan(draft, { creating: isNew, wasAuto: !!loan.autoPayment, now: openedAt }),
+    [draft, isNew, loan.autoPayment, openedAt],
+  );
+  const due = nextLoanDue(asSaved);
   const valid =
     draft.name.trim().length > 0 &&
     draft.principal > 0 &&
-    draft.termMonths > 0 &&
-    // Auto payment silently never posts without both.
-    (!draft.autoPayment || (!!draft.paymentDay && !!draft.linkedAccountId));
+    (owner ||
+      (draft.termMonths > 0 &&
+        // Auto payment silently never posts without both.
+        (!draft.autoPayment || (!!draft.paymentDay && !!draft.linkedAccountId))));
 
   // A stored payment that merely equals the formula keeps following it when the
   // terms change; one the user typed (an interest-only loan, a rounded bank figure) stays.
@@ -324,7 +337,7 @@ function LoanEditor({
         style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
       >
         {isNew ? '대출 추가' : '대출 편집'}
-        {!isNew && !isOwnerLoanDebt(draft) && termsMissing(draft) && <MissingChip />}
+        {!isNew && !owner && termsMissing(draft) && <MissingChip />}
       </h2>
 
       <Field label="아이콘">
@@ -366,6 +379,21 @@ function LoanEditor({
         />
       </Field>
 
+      {/* Said in so many words: only a loan marked here loses its terms when saved. */}
+      {draft.scope === 'business' && (
+        <button
+          type="button"
+          onClick={() => setDraft({ ...draft, ownerLoan: !owner })}
+          className="tap mb-3 flex w-full items-center justify-between rounded-xl px-4 py-3"
+          style={{ background: 'var(--color-gray-100)' }}
+        >
+          <span style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}>
+            대표 차입금 (대표에게 빌린 돈)
+          </span>
+          <SmallSwitch on={owner} />
+        </button>
+      )}
+
       <div className="grid grid-cols-2 gap-2">
         <Field label="원금 *">
           <NumInput
@@ -387,14 +415,16 @@ function LoanEditor({
         </Field>
       </div>
 
-      <div className="grid grid-cols-2 gap-2">
-        <Field label="연 이자율 (%)">
-          <NumInput value={draft.rate} onChange={(n) => setTerms({ rate: n })} step="0.01" />
-        </Field>
-        <Field label="기간 (개월)">
-          <NumInput value={draft.termMonths} onChange={(n) => setTerms({ termMonths: n })} />
-        </Field>
-      </div>
+      {!owner && (
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="연 이자율 (%)">
+            <NumInput value={draft.rate} onChange={(n) => setTerms({ rate: n })} step="0.01" />
+          </Field>
+          <Field label="기간 (개월)">
+            <NumInput value={draft.termMonths} onChange={(n) => setTerms({ termMonths: n })} />
+          </Field>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-2">
         <Field label="대출일">
@@ -403,14 +433,102 @@ function LoanEditor({
             onChange={(v) => v && setDraft({ ...draft, startDate: v })}
           />
         </Field>
-        <Field label="거치 종료일 (이자만)">
-          <DateInput
-            value={draft.graceUntil ?? ''}
-            onChange={(v) => setDraft({ ...draft, graceUntil: v || undefined })}
-          />
-        </Field>
+        {owner ? (
+          <Field label="갚기로 한 날 (선택)">
+            <DateInput value={draft.dueDate} onChange={(v) => setDraft({ ...draft, dueDate: v })} />
+          </Field>
+        ) : (
+          <Field label="거치 종료일 (이자만)">
+            <DateInput
+              value={draft.graceUntil ?? ''}
+              onChange={(v) => setDraft({ ...draft, graceUntil: v || undefined })}
+            />
+          </Field>
+        )}
       </div>
 
+      {!owner && (
+        <BankTerms
+          draft={draft}
+          setDraft={setDraft}
+          every={every}
+          plain={plain}
+          monthly={monthly}
+          due={due}
+          accounts={accounts}
+        />
+      )}
+
+      {!owner && <ScheduleTable loan={asSaved} />}
+
+      <div className="mt-4 flex gap-2">
+        {onDelete && (
+          <button
+            type="button"
+            onClick={onDelete}
+            className="tap h-12 rounded-xl px-4"
+            style={{
+              background: 'var(--color-danger-soft)',
+              color: 'var(--color-danger)',
+              fontSize: 'var(--text-sm)',
+              fontWeight: 700,
+            }}
+          >
+            삭제
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onCancel}
+          className="tap h-12 flex-1 rounded-xl"
+          style={{
+            background: 'var(--color-gray-100)',
+            color: 'var(--color-text-1)',
+            fontSize: 'var(--text-sm)',
+            fontWeight: 700,
+          }}
+        >
+          취소
+        </button>
+        <button
+          type="button"
+          disabled={!valid}
+          onClick={() => onSave(draft)}
+          className="tap h-12 flex-1 rounded-xl"
+          style={{
+            background: valid ? 'var(--color-primary)' : 'var(--color-gray-200)',
+            color: valid ? '#fff' : 'var(--color-text-4)',
+            fontSize: 'var(--text-sm)',
+            fontWeight: 700,
+          }}
+        >
+          저장
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
+/** A bank loan's 납부 주기, 납부일, 상환액 and 자동 상환 — a 대표 차입금 has none of them. */
+function BankTerms({
+  draft,
+  setDraft,
+  every,
+  plain,
+  monthly,
+  due,
+  accounts,
+}: {
+  draft: Loan;
+  setDraft: (l: Loan) => void;
+  every: number;
+  plain: boolean;
+  monthly: number;
+  due: ReturnType<typeof nextLoanDue>;
+  accounts: ReturnType<typeof useAccounts>['accounts'];
+}) {
+  return (
+    <>
       <Field label="납부 주기">
         <div className="grid grid-cols-4 gap-2">
           {(
@@ -589,59 +707,15 @@ function LoanEditor({
           </Field>
         </>
       )}
-
-      {!isOwnerLoanDebt(draft) && <ScheduleTable loan={draft} />}
-
-      <div className="mt-4 flex gap-2">
-        {onDelete && (
-          <button
-            type="button"
-            onClick={onDelete}
-            className="tap h-12 rounded-xl px-4"
-            style={{
-              background: 'var(--color-danger-soft)',
-              color: 'var(--color-danger)',
-              fontSize: 'var(--text-sm)',
-              fontWeight: 700,
-            }}
-          >
-            삭제
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={onCancel}
-          className="tap h-12 flex-1 rounded-xl"
-          style={{
-            background: 'var(--color-gray-100)',
-            color: 'var(--color-text-1)',
-            fontSize: 'var(--text-sm)',
-            fontWeight: 700,
-          }}
-        >
-          취소
-        </button>
-        <button
-          type="button"
-          disabled={!valid}
-          onClick={() => onSave(draft)}
-          className="tap h-12 flex-1 rounded-xl"
-          style={{
-            background: valid ? 'var(--color-primary)' : 'var(--color-gray-200)',
-            color: valid ? '#fff' : 'var(--color-text-4)',
-            fontSize: 'var(--text-sm)',
-            fontWeight: 700,
-          }}
-        >
-          저장
-        </button>
-      </div>
-    </Sheet>
+    </>
   );
 }
 
-/** Rate 0 or no payment day: the schedule and the wallet's figures are not worked out. */
-function MissingChip() {
+/**
+ * 조건 미입력: rate 0 or no payment day — the schedule and the wallet's
+ * figures are not worked out. Also says what else a loan is waiting for.
+ */
+function MissingChip({ label = '조건 미입력' }: { label?: string }) {
   return (
     <span
       className="shrink-0 rounded-full px-2 py-0.5"
@@ -652,7 +726,7 @@ function MissingChip() {
         fontWeight: 800,
       }}
     >
-      조건 미입력
+      {label}
     </span>
   );
 }

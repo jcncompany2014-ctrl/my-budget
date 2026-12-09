@@ -24,6 +24,7 @@ export default function CreditLinePage() {
   const toast = useToast();
   const { mode } = useMode();
   const { items, ready, add, update, remove } = useCreditLines();
+  const { allAccounts } = useAccounts();
   const [editing, setEditing] = useState<LineOfCredit | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -96,6 +97,9 @@ export default function CreditLinePage() {
             {list.map((l) => {
               const pct = l.limit > 0 ? Math.round((l.used / l.limit) * 100) : 0;
               const monthlyInterest = computeMonthlyInterest(l.used, l.rate);
+              // Auto interest waits while the account it is paid from is gone.
+              const noAccount =
+                !!l.autoInterest && !allAccounts.some((a) => a.id === l.linkedAccountId);
               return (
                 <button
                   key={l.id}
@@ -136,6 +140,19 @@ export default function CreditLinePage() {
                             }}
                           >
                             조건 미입력
+                          </span>
+                        )}
+                        {noAccount && (
+                          <span
+                            className="shrink-0 rounded-full px-2 py-0.5"
+                            style={{
+                              background: 'var(--color-gray-100)',
+                              color: 'var(--color-text-2)',
+                              fontSize: 10,
+                              fontWeight: 800,
+                            }}
+                          >
+                            출금 계좌 정하기
                           </span>
                         )}
                       </p>
@@ -492,6 +509,11 @@ function Editor({
                 })
               )}
             </div>
+            {draft.linkedAccountId && !accounts.some((a) => a.id === draft.linkedAccountId) && (
+              <p className="mt-1.5 text-xs font-bold" style={{ color: 'var(--color-danger)' }}>
+                출금 계좌가 없어요
+              </p>
+            )}
           </Field>
         </>
       )}
