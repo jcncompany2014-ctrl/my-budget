@@ -13,6 +13,13 @@ export const fmtShort = (n: number) => {
   return fmt(n);
 };
 
+/**
+ * Money that moves without being spending or income: transfers, 대표 인출 ·
+ * 대표 보수 (cross-ledger, see owner-ledger.ts), 투자·출자금, savings, loan
+ * principal on the business side and 잔액 보정. 설비 · 보증금 · 환급·이자 are
+ * business money that is neither the month's cost nor 매출 — the P&L and the
+ * cash flow show them on their own lines.
+ */
 const TRANSFER_LIKE_CATS = new Set([
   'transfer',
   'biz_transfer',
@@ -27,6 +34,9 @@ const TRANSFER_LIKE_CATS = new Set([
   'biz_deposit',
   'biz_nonop',
 ]);
+
+/** Business categories are all 'biz_…' — none of them is ever part of a personal figure. */
+const isBusinessCat = (catId: string) => catId.startsWith('biz_');
 
 /** Categories a budget can meaningfully cap — i.e. ones whose rows count as spending. */
 export const isSpendingCategory = (catId: string) => !TRANSFER_LIKE_CATS.has(catId);
@@ -48,11 +58,12 @@ export const isIncome = (t: { amount: number; cat: string; transferPairId?: stri
  * Money that came in for the personal ledger: income, plus what the owner
  * draws from the business (대표 보수) — the user lives on that. A 대납 정산
  * transfer (pair id 'settle-…') is the business paying back what it owed, not
- * income.
+ * income. A row under a business category never counts, whatever its ledger.
  */
 export const isPersonalInflow = (t: { amount: number; cat: string; transferPairId?: string }) =>
-  isIncome(t) ||
-  (t.cat === 'owner_pay' && t.amount > 0 && !t.transferPairId?.startsWith('settle-'));
+  !isBusinessCat(t.cat) &&
+  (isIncome(t) ||
+    (t.cat === 'owner_pay' && t.amount > 0 && !t.transferPairId?.startsWith('settle-')));
 
 /**
  * Expand a transaction into category-amount pairs, honoring splits if present.

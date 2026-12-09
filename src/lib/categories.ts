@@ -324,6 +324,22 @@ export const CATEGORIES: Record<string, Category> = {
 
 export const isIncomeCategory = (catId: string) => CATEGORIES[catId]?.kind === 'income';
 
+/** Business money in that is never 매출: 투자·출자금 and 환급·이자. */
+const NOT_REVENUE = new Set(['biz_capital', 'biz_nonop']);
+
+/**
+ * 매출 — every business income category, hidden legacy ones (현금 · 배달앱)
+ * included, except money in that is not a sale. The one list behind the P&L,
+ * 부가세 매출세액 and the 종합소득세 총수입금액.
+ */
+export const REVENUE_CATS: ReadonlySet<string> = new Set(
+  Object.values(CATEGORIES)
+    .filter((c) => c.scope === 'business' && c.kind === 'income' && !NOT_REVENUE.has(c.id))
+    .map((c) => c.id),
+);
+
+export const isRevenueCategory = (catId: string) => REVENUE_CATS.has(catId);
+
 export const isTransferCategory = (catId: string) =>
   catId === 'transfer' ||
   catId === 'biz_transfer' ||
@@ -341,7 +357,8 @@ export const expenseCategoriesByScope = (scope: Scope) =>
   categoriesByScope(scope).filter((c) => c.kind !== 'income' && !isTransferCategory(c.id));
 
 // 투자·출자금 is offered as money in (an angel investment arrives as a deposit),
-// though it stays out of revenue everywhere — see TRANSFER_LIKE_CATS in format.ts.
+// though it stays out of revenue everywhere — see REVENUE_CATS above and
+// TRANSFER_LIKE_CATS in format.ts.
 export const incomeCategoriesByScope = (scope: Scope) =>
   categoriesByScope(scope).filter(
     (c) => c.kind === 'income' && (!isTransferCategory(c.id) || c.id === 'biz_capital'),

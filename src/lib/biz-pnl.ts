@@ -1,4 +1,4 @@
-import { CATEGORIES } from '@/lib/categories';
+import { CATEGORIES, isRevenueCategory } from '@/lib/categories';
 import { localDayKey } from '@/lib/dates';
 import { expandByCategory, isSpendingCategory } from '@/lib/format';
 import type { Transaction } from '@/lib/types';
@@ -10,7 +10,9 @@ import type { Transaction } from '@/lib/types';
  * array, like the ledger index); a statement for a month, a quarter or a year
  * is the sum of its buckets.
  *
- * - Revenue is sales. 투자·출자금, 환급·이자 and 보증금 are money in, not sales.
+ * - Revenue is sales: every category in REVENUE_CATS, hidden legacy ones
+ *   included. 투자·출자금, 환급·이자 and 보증금 are money in, not sales — and
+ *   so is a personal income category on a business row (환급, 이자 …).
  * - 설비 (biz_capex) is an asset bought: outside 영업이익 (shown on its own),
  *   inside 부가세 매입. 보증금 comes back when the lease ends: never a cost.
  * - Transfers, 대표 인출, 대출 원금 are neither income nor cost.
@@ -147,9 +149,13 @@ export function pnlByMonth(tx: readonly Transaction[]): Map<string, PnlMonth> {
       }
       if (!isSpendingCategory(cat)) continue;
       const m = bucket(t);
-      if (CATEGORIES[cat]?.kind === 'income') {
+      if (isRevenueCategory(cat)) {
         m.revenue += part.amount;
         m.sales[GROUP_OF[cat] ?? 'other'] += part.amount;
+        continue;
+      }
+      if (CATEGORIES[cat]?.kind === 'income') {
+        m.nonop += part.amount;
         continue;
       }
       const cost = -part.amount;
