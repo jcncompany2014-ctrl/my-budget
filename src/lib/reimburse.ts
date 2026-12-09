@@ -1,8 +1,9 @@
+import { isSpendable } from '@/lib/account-kinds';
 import { fallbackCategory, guessCategory } from '@/lib/auto-categorize';
 import { CATEGORIES, isIncomeCategory, isTransferCategory } from '@/lib/categories';
 import type { CategoryRule } from '@/lib/category-rules';
 import { isHistoryOnly } from '@/lib/integrity';
-import type { Account, Scope, Transaction } from '@/lib/types';
+import type { Account, RecurringItem, Scope, Transaction } from '@/lib/types';
 
 /**
  * 사업 대납 — business expenses paid with personal money.
@@ -109,6 +110,19 @@ export function toPersonalPatch(
 }
 
 /**
+ * The accounts a 정산 pays out of (business) or into (personal): bank and cash
+ * that can be spent today — never locked savings (청년도약 · 청약 · 공제), a
+ * receivable or a card.
+ */
+export function payoutAccounts(
+  accounts: readonly Account[],
+  recurring: readonly RecurringItem[],
+  scope: Scope,
+): Account[] {
+  return accounts.filter((a) => a.scope === scope && isSpendable(a, recurring));
+}
+
+/**
  * The transfer that settles `rows`: one leg out of the business account, one
  * into the personal account, both outside income and expense.
  */
@@ -198,7 +212,34 @@ export function planPartialSettlement(
  * Fields of the paid-back piece cut from `row`: a row whose amount was already
  * in the balances when it was recorded (an opening row) stays that way, so
  * deleting the piece later never moves a balance.
+ *
+ * A 할부 purchase keeps its plan on both pieces, each billed in the same parts
+ * of its own amount: what the card bills each month and the 할부 left add up
+ * to the purchase's (within a won of rounding while parts remain, exactly at
+ * the end) — see splitFamily for keeping the plan one.
  */
 export function splitPiecePatch(row: Transaction): Partial<Transaction> {
   return isHistoryOnly(row) ? { opening: true } : {};
+}
+
+/** storage.splitTransaction's piece ids: `{id}-s{base36}`, cut again `…-s{…}-s{…}`. */
+const SPLIT_SUFFIX = /(?:-s[0-9a-z]+)+$/;
+
+/**
+ * The rows one purchase was cut into by 일부 돌려받기 — `row` alone when it was
+ * never cut. They are one purchase on the card, so a 할부 change on one is a
+ * change on all of them. Pieces share the purchase's account, date and shop.
+ */
+export function splitFamily(row: Transaction, all: readonly Transaction[]): Transaction[] {
+  if (row.transferPairId) return [row];
+  const root = row.id.replace(SPLIT_SUFFIX, '');
+  const piece = (t: Transaction) =>
+    (t.id === root || t.id.startsWith(`${root}-s`)) &&
+    t.id.replace(SPLIT_SUFFIX, '') === root &&
+    !t.transferPairId &&
+    t.acc === row.acc &&
+    t.date === row.date &&
+    t.merchant === row.merchant;
+  const family = all.filter((t) => t.id === row.id || piece(t));
+  return family.length > 0 ? family : [row];
 }

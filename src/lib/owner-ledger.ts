@@ -1,3 +1,4 @@
+import { lastTransferTarget } from '@/lib/default-account';
 import { fmtShort } from '@/lib/format';
 import { dueTotal } from '@/lib/reimburse';
 import { buildTransferLegs } from '@/lib/transfers';
@@ -70,8 +71,80 @@ export function ownerLoanDebt(loans: readonly Loan[]): Loan | undefined {
   return best;
 }
 
-/** The id of the business row that repays the owner's loan — tx-effects lowers the loan by it. */
+/**
+ * The id of the business row that repays the owner's loan — tx-effects lowers
+ * the loan by it, and links it to the personal pair `xfer-{seq}` written with it.
+ */
 export const ownerRepaymentId = (seq: string, loanId: string) => `loan-repay-${seq}-${loanId}`;
+
+const LEND_ID_PREFIX = 'loan-lend-';
+
+/** The id of the business row of a 대여 — tx-effects raises the loan by it (see ownerRepaymentId). */
+export const ownerLendId = (seq: string, loanId: string) => `${LEND_ID_PREFIX}${seq}-${loanId}`;
+
+const isCashLike = (a: Account) => a.type === 'bank' || a.type === 'cash';
+
+/**
+ * The account a new transfer out of `fromId` starts on: where the last one
+ * went (lastTransferTarget) — unless that was the 사업자 대여금. A 대여's
+ * personal leg ends there, but the money went to the business, and a plain
+ * transfer into the receivable would raise it with no business side. So the
+ * next one starts on the business account the last 대여 paid into (else the
+ * business main account), where /transfer records it as a 대여 again; from
+ * anything but my own bank or cash, nowhere ('').
+ */
+export function defaultTransferTarget(
+  history: Transaction[],
+  accounts: Account[],
+  fromId: string,
+): string {
+  const to = lastTransferTarget(history, accounts, fromId);
+  const target = accounts.find((a) => a.id === to);
+  if (!target || !isOwnerLoanReceivable(target)) return to;
+  const from = accounts.find((a) => a.id === fromId);
+  if (!from || from.scope !== 'personal' || !isCashLike(from)) return '';
+  let lend: Transaction | undefined;
+  for (const t of history) {
+    if (!t.id.startsWith(LEND_ID_PREFIX) || (lend && t.date <= lend.date)) continue;
+    lend = t;
+  }
+  const cash = accounts.filter((a) => a.scope === 'business' && isCashLike(a));
+  const into = cash.find((a) => a.id === lend?.acc) ?? cash.find((a) => a.main) ?? cash[0];
+  return into?.id ?? '';
+}
+
+/** A 사업자 대여금 account, for the first 대여 when there is none yet. */
+export function newOwnerLoanReceivable(id = `acc-lent-${Date.now().toString(36)}`): Account {
+  return {
+    id,
+    name: '사업자 대여금',
+    bank: '대여금',
+    type: 'receivable',
+    balance: 0,
+    color: '#64748B',
+    scope: 'personal',
+    ownerLoan: true,
+  };
+}
+
+/** The business side of it, 대표 차입금 — no schedule: it is paid back when the business can. */
+export function newOwnerLoanDebt(id = `loan-${Date.now().toString(36)}`, startDate = ''): Loan {
+  return {
+    id,
+    name: '대표 차입금',
+    emoji: 'lucide:Landmark',
+    scope: 'business',
+    lender: '대표',
+    principal: 0,
+    remaining: 0,
+    rate: 0,
+    termMonths: 0,
+    startDate,
+    dueDate: '',
+    color: '#64748B',
+    ownerLoan: true,
+  };
+}
 
 /**
  * 대여금 돌려받기: the business pays back part of what its owner lent it.
@@ -118,6 +191,53 @@ export function buildOwnerLoanRepayment(args: {
   return [...legs, repay];
 }
 
+/**
+ * 대여: the owner lends the business more (돌려받을 돈, unlike 출자).
+ *
+ * The mirror of buildOwnerLoanRepayment. Personal ledger — money leaves the
+ * bank into the 사업자 대여금 receivable (a plain transfer pair). Business
+ * ledger — one row into the business bank under 대출 원금, whose id ends with
+ * the loan's id so the 대표 차입금 grows with it (and shrinks again when the
+ * row is deleted). Neither ledger's net worth moves, and nothing is income.
+ */
+export function buildOwnerLoanAdvance(args: {
+  amount: number;
+  receivable: Account;
+  personal: Account;
+  business: Account;
+  loan: Loan;
+  /** ISO timestamp for every row. */
+  date: string;
+  /** Unique suffix for the ids (callers pass a timestamp). */
+  seq: string;
+  memo?: string;
+}): Transaction[] {
+  const { receivable, personal, business, loan, date, seq } = args;
+  const amount = Math.round(Math.abs(args.amount));
+  if (!(amount > 0)) return [];
+  const memo = args.memo?.trim();
+  const legs = buildTransferLegs({
+    fromAcc: personal,
+    toAcc: receivable,
+    amount,
+    date,
+    memo: memo || '사업 대여',
+    seq,
+    merchants: { from: `사업 대여 → ${business.name}`, to: `사업 대여 ← ${personal.name}` },
+  });
+  const borrow: Transaction = {
+    id: ownerLendId(seq, loan.id),
+    date,
+    amount,
+    cat: 'biz_loan_principal',
+    merchant: '대표 차입',
+    memo: memo || `← ${personal.name}`,
+    acc: business.id,
+    scope: 'business',
+  };
+  return [...legs, borrow];
+}
+
 /** What a payment of `amount` would leave in `account`, as a message — null when it stays at or above zero. */
 export function overdrawMessage(account: Account | undefined, amount: number): string | null {
   if (!account) return null;
@@ -125,7 +245,12 @@ export function overdrawMessage(account: Account | undefined, amount: number): s
   return after < 0 ? `정산 후 ${account.name} 잔액 −${fmtShort(-after)}` : null;
 }
 
-/** Why a repayment of `amount` can't be recorded as it stands, or null when it can. */
+/**
+ * Why a repayment of `amount` can't be recorded as it stands, or null when it
+ * can. A business balance the payment would take below zero is no reason: the
+ * money has already moved, and the app's balance may only be behind the bank —
+ * overdrawMessage says so beside the button instead.
+ */
 export function ownerRepaymentProblem(args: {
   amount: number;
   receivable?: Account;
@@ -140,5 +265,5 @@ export function ownerRepaymentProblem(args: {
   if (!(amount > 0)) return null;
   if (amount > receivable.balance) return `대여금 ${fmtShort(receivable.balance)}보다 많아요`;
   if (amount > loan.remaining) return `대표 차입금 남은 ${fmtShort(loan.remaining)}보다 많아요`;
-  return overdrawMessage(business, amount);
+  return null;
 }

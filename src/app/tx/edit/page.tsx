@@ -11,6 +11,7 @@ import { CATEGORIES, expenseCategoriesByScope, incomeCategoriesByScope } from '@
 import { localDayKey, localTimeHHMM } from '@/lib/dates';
 import { fmt } from '@/lib/format';
 import { useAllTransactions } from '@/lib/storage';
+import { accountChoices, isOwnerMoveRow } from '@/lib/tx-effects';
 import type { Scope, Transaction } from '@/lib/types';
 
 export default function EditTxPageWrap() {
@@ -84,9 +85,11 @@ function EditTxPage() {
   }
 
   // Both legs of a transfer share amount, date and memo; its direction and category are fixed.
-  const isLeg = !!item.transferPairId;
-  // The row's own ledger, plus its current account (a 대납 row sits on a personal card).
-  const accounts = allAccounts.filter((a) => a.scope === scope || a.id === item.acc);
+  // The same holds for the business row of a 대여금 돌려받기 or 대여 (its amount and date go to
+  // all three rows).
+  const isLeg = !!item.transferPairId || isOwnerMoveRow(item);
+  // The current account's ledger (a 대납 row sits on a personal card), as on the detail page.
+  const accounts = accountChoices(item, allAccounts);
   const totalSplit = splits.reduce((s, x) => s + Math.abs(x.amount), 0);
   const numericAbs = Math.abs(Number(amount) || 0);
   const splitsRemainder = numericAbs - totalSplit;
