@@ -50,23 +50,11 @@ export default function BusinessProfilePage() {
 
       <Section title="수수료율" topGap={4}>
         <div className="space-y-2 rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
-          <Field label="카드 수수료 (%)">
+          {/* 배달앱 수수료 (a restaurant setting) is no longer shown; its stored value is kept. */}
+          <Field label="PG·카드 수수료 (%)">
             <DecimalInput
               value={draft.cardFeeRate}
               onChange={(n) => setDraft({ ...draft, cardFeeRate: n })}
-              className="tnum h-12 w-full rounded-xl px-4 outline-none"
-              style={{
-                background: 'var(--color-gray-100)',
-                color: 'var(--color-text-1)',
-                fontSize: 'var(--text-base)',
-                fontWeight: 500,
-              }}
-            />
-          </Field>
-          <Field label="배달앱 수수료 (%)">
-            <DecimalInput
-              value={draft.deliveryFeeRate}
-              onChange={(n) => setDraft({ ...draft, deliveryFeeRate: n })}
               className="tnum h-12 w-full rounded-xl px-4 outline-none"
               style={{
                 background: 'var(--color-gray-100)',

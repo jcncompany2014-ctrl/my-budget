@@ -14,15 +14,27 @@ import Sheet from '@/components/ui/Sheet';
 import { useAllAccounts } from '@/lib/accounts';
 import { lastTransferTarget } from '@/lib/default-account';
 import { fmt } from '@/lib/format';
-import { addTransactions, useAllTransactions } from '@/lib/storage';
-import { buildTransferLegs } from '@/lib/transfers';
+import { addTransactions, allTransactions, useAllTransactions } from '@/lib/storage';
+import {
+  buildTransferLegs,
+  findDepositAccount,
+  newDepositAccount,
+  TRANSFER_KIND_LABEL,
+  type TransferKind,
+  transferKind,
+} from '@/lib/transfers';
 import type { Account } from '@/lib/types';
+
+/** Stands in for the 임차보증금 account until the first deposit creates it. */
+const NEW_DEPOSIT_ID = '__new-deposit__';
+
+const isCashLike = (a: Account) => a.type === 'bank' || a.type === 'cash';
 
 export default function TransferPage() {
   const router = useRouter();
   const toast = useToast();
   const { mode } = useMode();
-  const { accounts } = useAllAccounts();
+  const { accounts, add: addAccount, remove: removeAccount } = useAllAccounts();
   const { tx: history, remove } = useAllTransactions();
 
   const [amount, setAmount] = useState('');
@@ -45,24 +57,66 @@ export default function TransferPage() {
     setToId(lastTransferTarget(history, accounts, fromId));
   }, [fromId, toTouched, history, accounts]);
 
-  const fromAcc = accounts.find((a) => a.id === fromId);
-  const toAcc = accounts.find((a) => a.id === toId);
-  const isCross = fromAcc && toAcc && fromAcc.scope !== toAcc.scope;
+  // The 임차보증금 account exists only once a deposit has been paid; until then
+  // the 보증금 shortcut points at a stand-in that the transfer creates.
+  const deposit = findDepositAccount(accounts);
+  const standIn = useMemo(() => newDepositAccount(NEW_DEPOSIT_ID), []);
+  const pickable = useMemo(
+    () =>
+      toId === NEW_DEPOSIT_ID || fromId === NEW_DEPOSIT_ID ? [...accounts, standIn] : accounts,
+    [accounts, standIn, toId, fromId],
+  );
+  const fromAcc = pickable.find((a) => a.id === fromId);
+  const toAcc = pickable.find((a) => a.id === toId);
+  const kind: TransferKind = fromAcc && toAcc ? transferKind(fromAcc, toAcc) : 'plain';
 
-  const valid = !!fromAcc && !!toAcc && fromAcc.id !== toAcc.id && Number(amount) > 0;
+  const valid =
+    !!fromAcc &&
+    !!toAcc &&
+    fromAcc.id !== toAcc.id &&
+    fromAcc.id !== NEW_DEPOSIT_ID &&
+    Number(amount) > 0;
+
+  // Shortcuts for the money between the owner and the business.
+  const mainOf = (scope: Account['scope']) => {
+    const cash = accounts.filter((a) => a.scope === scope && isCashLike(a));
+    return cash.find((a) => a.main) ?? cash[0];
+  };
+  const myMain = mainOf('personal');
+  const bizMain = mainOf('business');
+  const presets: { kind: TransferKind; from?: Account; to?: Account }[] = [
+    { kind: 'capital', from: myMain, to: bizMain },
+    { kind: 'draw', from: bizMain, to: myMain },
+    { kind: 'deposit', from: bizMain, to: deposit ?? standIn },
+  ];
+  const applyPreset = (p: (typeof presets)[number]) => {
+    if (!p.from || !p.to) return;
+    setToTouched(true);
+    setFromId(p.from.id);
+    setToId(p.to.id);
+  };
 
   const submit = () => {
     if (!valid || !fromAcc || !toAcc) return;
+    // The first deposit creates the 임차보증금 account (before the rows, so its balance moves).
+    let target = toAcc;
+    let created: Account | null = null;
+    if (toAcc.id === NEW_DEPOSIT_ID) {
+      created = newDepositAccount();
+      addAccount(created);
+      target = created;
+    }
     const legs = buildTransferLegs({
       fromAcc,
-      toAcc,
+      toAcc: target,
       amount: Number(amount),
       date: date.toISOString(),
       memo: memo.trim(),
     });
     // One write for both legs — never a transfer with only one side saved.
     addTransactions(legs);
-    toast.show(`${toAcc.name}(으)로 ${fmt(Number(amount))}원`, {
+    const label = kind === 'plain' ? '' : `${TRANSFER_KIND_LABEL[kind]} · `;
+    toast.show(`${label}${target.name}(으)로 ${fmt(Number(amount))}원`, {
       variant: 'success',
       durationMs: 4500,
       action: {
@@ -70,6 +124,10 @@ export default function TransferPage() {
         onClick: () => {
           // Removing one leg takes its pair with it.
           remove(legs[0].id);
+          // …and an account this transfer created goes too, if nothing else uses it.
+          if (created && !allTransactions().some((t) => t.acc === created?.id)) {
+            removeAccount(created.id);
+          }
           toast.show('취소됨', 'info');
         },
       },
@@ -82,11 +140,6 @@ export default function TransferPage() {
     setFromId(toId);
     setToId(fromId);
   };
-
-  const crossLabel = useMemo(() => {
-    if (!fromAcc || !toAcc || fromAcc.scope === toAcc.scope) return '';
-    return fromAcc.scope === 'business' ? '사장 인출' : '자본 투입';
-  }, [fromAcc, toAcc]);
 
   return (
     <div className="flex min-h-dvh flex-col" style={{ background: 'var(--color-card)' }}>
@@ -120,7 +173,7 @@ export default function TransferPage() {
         </p>
         {/* Fixed height so the keypad does not jump when the tag appears. */}
         <p className="mt-1 h-5">
-          {isCross && (
+          {kind !== 'plain' && (
             <span
               className="rounded-full px-2 py-0.5"
               style={{
@@ -130,23 +183,48 @@ export default function TransferPage() {
                 fontWeight: 700,
               }}
             >
-              {crossLabel}
+              {TRANSFER_KIND_LABEL[kind]}
             </span>
           )}
         </p>
       </section>
 
+      {bizMain && (
+        <section className="no-scrollbar flex gap-1.5 overflow-x-auto px-4 pb-2">
+          {presets.map((p) => {
+            const on = kind === p.kind;
+            return (
+              <button
+                key={p.kind}
+                type="button"
+                disabled={!p.from || !p.to}
+                onClick={() => applyPreset(p)}
+                className="tap shrink-0 rounded-full px-3 py-1.5 disabled:opacity-40"
+                style={{
+                  background: on ? 'var(--color-primary)' : 'var(--color-gray-100)',
+                  color: on ? '#fff' : 'var(--color-text-2)',
+                  fontSize: 'var(--text-xs)',
+                  fontWeight: 700,
+                }}
+              >
+                {TRANSFER_KIND_LABEL[p.kind]}
+              </button>
+            );
+          })}
+        </section>
+      )}
+
       <section className="relative grid grid-cols-2 gap-2 px-4 pb-2">
         <AccountPicker
           label="보낼 계좌"
-          accounts={accounts}
+          accounts={pickable}
           selectedId={fromId}
           onSelect={setFromId}
           excludeId={toId}
         />
         <AccountPicker
           label="받을 계좌"
-          accounts={accounts}
+          accounts={pickable}
           selectedId={toId}
           onSelect={(id) => {
             setToTouched(true);
@@ -266,8 +344,9 @@ function AccountPicker({
               className="tnum mt-0.5"
               style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
             >
-              {fmt(Math.abs(selected.balance))}원 ·{' '}
-              {selected.scope === 'business' ? '사업' : '개인'}
+              {selected.id === NEW_DEPOSIT_ID
+                ? '새 계좌 · 사업'
+                : `${fmt(Math.abs(selected.balance))}원 · ${selected.scope === 'business' ? '사업' : '개인'}`}
             </p>
           </>
         ) : (

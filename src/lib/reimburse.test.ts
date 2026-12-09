@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isExpense, isIncome } from '@/lib/format';
 import {
   buildSettlement,
@@ -6,10 +6,14 @@ import {
   costPatch,
   dueTotal,
   isCosted,
+  oldestFirst,
+  planPartialSettlement,
+  splitPiecePatch,
   toBusinessPatch,
   toPersonalPatch,
   usuallyReimbursed,
 } from '@/lib/reimburse';
+import { KEYS } from '@/lib/storage-keys';
 import type { Account, Transaction } from '@/lib/types';
 
 const account = (id: string, scope: Account['scope'], type: Account['type'] = 'bank'): Account => ({
@@ -157,5 +161,114 @@ describe('a 대납 row carried as debt only', () => {
     const back = { ...debt, ...costPatch(debt, true, []) };
     expect(back.cat).toBe('biz_etc');
     expect(isExpense(back)).toBe(true);
+  });
+});
+
+describe('일부 돌려받기', () => {
+  const due = (id: string, day: number, amount: number, over: Partial<Transaction> = {}) =>
+    ({
+      id,
+      date: new Date(2026, 10, day, 12).toISOString(),
+      amount,
+      cat: 'biz_purchase',
+      merchant: id,
+      acc: 'card',
+      scope: 'business',
+      reimburse: 'due',
+      ...over,
+    }) as Transaction;
+
+  it('settles the oldest rows whole and cuts the one where the money runs out', () => {
+    const rows = [due('new', 20, -50_000), due('old', 1, -300_000), due('mid', 10, -200_000)];
+    expect(oldestFirst(rows).map((t) => t.id)).toEqual(['old', 'mid', 'new']);
+    const plan = planPartialSettlement(rows, 400_000);
+    expect(plan.whole.map((t) => t.id)).toEqual(['old']);
+    expect(plan.split).toMatchObject({ row: { id: 'mid' }, part: 100_000 });
+    expect(plan.settled).toBe(400_000);
+    // Exactly the oldest two: nothing to cut.
+    expect(planPartialSettlement(rows, 500_000)).toMatchObject({ split: null, settled: 500_000 });
+    // More than is owed settles what is owed.
+    expect(planPartialSettlement(rows, 9_000_000).settled).toBe(550_000);
+  });
+
+  it('passes over a row that cannot be cut, and settled rows are not owed', () => {
+    const rows = [
+      due('split', 1, -300_000, {
+        splits: [
+          { cat: 'biz_purchase', amount: 200_000 },
+          { cat: 'biz_packaging', amount: 100_000 },
+        ],
+      }),
+      due('done', 2, -100_000, { reimburse: 'done' }),
+      due('plain', 3, -200_000),
+    ];
+    const plan = planPartialSettlement(rows, 150_000);
+    expect(plan.whole).toEqual([]);
+    expect(plan.split).toMatchObject({ row: { id: 'plain' }, part: 150_000 });
+  });
+
+  it('the cut piece of an opening row stays an opening row', () => {
+    expect(splitPiecePatch(due('reimb-open-20261114', 1, -1_597_722))).toEqual({ opening: true });
+    expect(splitPiecePatch(due('x', 1, -1, { opening: true }))).toEqual({ opening: true });
+    expect(splitPiecePatch(due('x', 1, -1))).toEqual({});
+  });
+
+  describe('recorded', () => {
+    beforeEach(() => vi.resetModules());
+
+    const put = (key: string, value: unknown) =>
+      window.localStorage.setItem(key, JSON.stringify(value));
+    const rows = () =>
+      JSON.parse(window.localStorage.getItem(KEYS.transactions) ?? '[]') as Transaction[];
+    const balance = (id: string) =>
+      (JSON.parse(window.localStorage.getItem(KEYS.accounts) ?? '[]') as Account[]).find(
+        (a) => a.id === id,
+      )?.balance;
+
+    it('cuts the last row, marks only the paid part done, and undo puts the row back whole', async () => {
+      const biz = { ...account('biz', 'business'), balance: 1_000_000 };
+      const kb = account('kb', 'personal');
+      put(KEYS.accounts, [account('card', 'personal', 'card'), biz, kb]);
+      const opening = due('reimb-open-20261114', 5, -1_597_722, { cat: 'biz_transfer' });
+      put(KEYS.transactions, [due('new', 20, -50_000), opening, due('old', 1, -300_000)]);
+      const { settlePartially } = await import('@/lib/use-reimburse');
+
+      const done = settlePartially({
+        amount: 400_000,
+        from: biz,
+        to: kb,
+        date: new Date(2026, 11, 9, 12).toISOString(),
+        seq: 'p1',
+      });
+      expect(done?.amount).toBe(400_000);
+      const after = rows();
+      const piece = after.find((t) => t.id.startsWith('reimb-open-20261114-s'));
+      expect(piece).toMatchObject({ amount: -100_000, reimburse: 'done', opening: true });
+      expect(after.find((t) => t.id === 'reimb-open-20261114')).toMatchObject({
+        amount: -1_497_722,
+        reimburse: 'due',
+      });
+      expect(after.find((t) => t.id === 'old')?.reimburse).toBe('done');
+      expect(after.find((t) => t.id === 'new')?.reimburse).toBe('due');
+      const out = after.find((t) => t.id === 'settle-p1-a');
+      expect(out?.settles?.slice().sort()).toEqual(['old', piece?.id ?? ''].sort());
+      expect(out?.transferPairId).toBe('settle-p1');
+      expect(balance('biz')).toBe(600_000);
+      expect(balance('kb')).toBe(400_000);
+      // The opening row's card balance never moved.
+      expect(balance('card')).toBe(0);
+      expect(dueTotal(after)).toBe(1_597_722 + 50_000 - 100_000);
+
+      done?.undo();
+      const back = rows();
+      expect(back.map((t) => [t.id, t.amount, t.reimburse])).toEqual([
+        ['new', -50_000, 'due'],
+        ['reimb-open-20261114', -1_597_722, 'due'],
+        ['old', -300_000, 'due'],
+      ]);
+      expect(balance('biz')).toBe(1_000_000);
+      expect(balance('kb')).toBe(0);
+      expect(balance('card')).toBe(0);
+    });
   });
 });
