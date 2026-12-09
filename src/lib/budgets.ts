@@ -8,6 +8,7 @@ import { localDayKey } from '@/lib/dates';
 import { expandByCategory, isExpense, isSpendingCategory } from '@/lib/format';
 import { ledgerIndex, monthAgg } from '@/lib/ledger-index';
 import { isPaymentMonth, loanPayment, useLoans } from '@/lib/loans';
+import { isOwnerLoanDebt } from '@/lib/owner-ledger';
 import { fxRateToKRW } from '@/lib/quotes';
 import {
   chargeKRW,
@@ -221,6 +222,7 @@ export type LoanCharge = {
 /**
  * Payments of auto-paid loans that fall in the month — the ones the app posts
  * itself (auto payment on, an account and a payment day set, money still owed).
+ * Never the 대표 차입금: it is repaid through 정산, not on a day.
  */
 export function loanCharges(loans: readonly Loan[], scope: Scope, ym: string): LoanCharge[] {
   const [y, m] = parseYm(ym);
@@ -228,6 +230,7 @@ export function loanCharges(loans: readonly Loan[], scope: Scope, ym: string): L
   const out: LoanCharge[] = [];
   for (const l of loans) {
     if (l.scope !== scope || !l.autoPayment || !l.linkedAccountId || !l.paymentDay) continue;
+    if (isOwnerLoanDebt(l)) continue;
     if (!(l.remaining > 0) || !isPaymentMonth(l, y, m)) continue;
     const day = Math.min(Math.max(1, l.paymentDay), last);
     const due = new Date(y, m, day, 9);
@@ -300,6 +303,34 @@ export function rowsOfMonth(tx: readonly Transaction[], scope: Scope, ym: string
   return out;
 }
 
+/** The generators take a debit up to 3 days off its day as the payment, across a month's end too. */
+const EDGE_DAYS = 3;
+
+/**
+ * One pass over the ledger for a month: its rows (rowsOfMonth), and `edge` —
+ * the app's payment rows (`recurring`) dated in the 3 days either side of it.
+ * A payment the bank took a day or two early or late keeps its date, but its
+ * id (`recur-…`, `loan-…`) names the month it pays.
+ */
+export function monthRows(
+  tx: readonly Transaction[],
+  scope: Scope,
+  ym: string,
+): { rows: Transaction[]; edge: Transaction[] } {
+  const [y, m] = parseYm(ym);
+  const lo = localDayKey(new Date(y, m, 1 - EDGE_DAYS));
+  const hi = localDayKey(new Date(y, m + 1, EDGE_DAYS));
+  const rows: Transaction[] = [];
+  const edge: Transaction[] = [];
+  for (const t of tx) {
+    if ((t.scope ?? 'personal') !== scope) continue;
+    const day = localDayKey(t.date);
+    if (day.startsWith(ym)) rows.push(t);
+    else if (t.recurring && day >= lo && day <= hi) edge.push(t);
+  }
+  return { rows, edge };
+}
+
 export type FixedMatch = {
   /** Spending that paid fixed charges, by category (splits under their own categories). */
   byCat: Map<string, number>;
@@ -310,7 +341,18 @@ export type FixedMatch = {
 };
 
 // The generator's ids: `recur-<year>-<month index>-<item id>`, the deposit leg ending in '-in'.
-const RECUR_ID = /^recur-\d{4}-\d{1,2}-(.+)$/;
+const RECUR_ID = /^recur-(\d{4})-(\d{1,2})-(.+)$/;
+
+/**
+ * The 정기결제 a row the app posted (or took over) pays: given `month` ([year,
+ * month index]), only when its id names that month, wherever the row is dated.
+ */
+function paysFor(t: Transaction, month?: readonly [number, number]): string | undefined {
+  const hit = RECUR_ID.exec(t.id);
+  if (!hit) return undefined;
+  if (month && (Number(hit[1]) !== month[0] || Number(hit[2]) !== month[1])) return undefined;
+  return hit[3];
+}
 
 /** A card charge of a 정기결제 drifts with the exchange rate and the bill, not by more than this. */
 const closeTo = (amount: number, expected: number) =>
@@ -322,12 +364,20 @@ const closeTo = (amount: number, expected: number) =>
  * about its amount — first rows named like an item (same shop or brand), then
  * rows only filed under its category, the closest amount winning. Each item
  * is paid by one row at most and each row pays one item.
+ *
+ * Given `edge` (monthRows: the app's payment rows dated just across the
+ * month's ends), a row the app posted pays the month its id names: one of
+ * `edge` can pay this month, and one of this month's rows naming another month
+ * does not. Without it — a caller with the month's rows only — a payment pays
+ * the month it is dated in, as it always did. Spending is counted by date
+ * either way.
  */
 export function matchFixed(
   rows: readonly Transaction[],
   items: readonly RecurringItem[],
   ym: string,
   usdKrw?: number | null,
+  edge?: readonly Transaction[],
 ): FixedMatch {
   const byCat = new Map<string, number>();
   const paid = new Map<string, Transaction>();
@@ -342,15 +392,20 @@ export function matchFixed(
     }
   };
 
+  const [y, m] = parseYm(ym);
+  const month = edge ? ([y, m] as const) : undefined;
   for (const t of rows) {
     if (!t.recurring) continue;
     taken.add(t.id);
     count(t);
-    const id = RECUR_ID.exec(t.id)?.[1];
+    const id = paysFor(t, month);
     if (id && t.amount < 0 && known.has(id)) paid.set(id, t);
   }
+  for (const t of edge ?? []) {
+    const id = t.recurring ? paysFor(t, month) : undefined;
+    if (id && t.amount < 0 && known.has(id) && !paid.has(id)) paid.set(id, t);
+  }
 
-  const [y, m] = parseYm(ym);
   const open = items
     .filter(
       (r) =>
@@ -405,7 +460,9 @@ export function fixedOn(fixed: Pick<FixedMatch, 'rows'>, day: string): Map<strin
  * markdown all show, so they cannot disagree. `byCat` is the month's spending
  * per category (monthAgg(…).byCat) and `rows` the ledger's spending rows of
  * that month (rowsOfMonth, or any pass that keeps the same rows in order);
- * `items` may hold both ledgers' 정기결제.
+ * `items` may hold both ledgers' 정기결제. `edge` (monthRows) only tells which
+ * of them were paid, by the month their ids name (matchFixed); the lines never
+ * count it.
  */
 export function monthBudgetLines(args: {
   budgets: Readonly<Record<string, Budget>>;
@@ -415,10 +472,11 @@ export function monthBudgetLines(args: {
   rows: readonly Transaction[];
   items: readonly RecurringItem[];
   usdKrw?: number | null;
+  edge?: readonly Transaction[];
 }): { lines: BudgetLine[]; fixed: FixedMatch } {
-  const { budgets, scope, ym, byCat, rows, items, usdKrw } = args;
+  const { budgets, scope, ym, byCat, rows, items, usdKrw, edge } = args;
   const mine = items.filter((r) => r.scope === scope);
-  const fixed = matchFixed(rows, mine, ym, usdKrw);
+  const fixed = matchFixed(rows, mine, ym, usdKrw, edge);
   return { lines: budgetLines(budgets, byCat, scope, fixed.byCat), fixed };
 }
 
@@ -502,11 +560,11 @@ export function useMonthBudget(scope: Scope, ym: string) {
   const budgets = useMemo(() => budgetsFor(data, scope), [data, scope]);
   const items = useMemo(() => allItems.filter((r) => r.scope === scope), [allItems, scope]);
   const loans = useMemo(() => allLoans.filter((l) => l.scope === scope), [allLoans, scope]);
-  const rows = useMemo(() => rowsOfMonth(tx, scope, ym), [tx, scope, ym]);
+  const { rows, edge } = useMemo(() => monthRows(tx, scope, ym), [tx, scope, ym]);
   const agg = monthAgg(ledgerIndex(tx), scope, ym);
   const { lines, fixed } = useMemo(
-    () => monthBudgetLines({ budgets, scope, ym, byCat: agg.byCat, rows, items, usdKrw }),
-    [budgets, scope, ym, agg, rows, items, usdKrw],
+    () => monthBudgetLines({ budgets, scope, ym, byCat: agg.byCat, rows, items, usdKrw, edge }),
+    [budgets, scope, ym, agg, rows, items, usdKrw, edge],
   );
   const plan = useMemo(
     () => monthPlan({ budgets, scope, ym, items, loans, usdKrw }),
@@ -528,6 +586,8 @@ export function useMonthBudget(scope: Scope, ym: string) {
     items,
     loans,
     rows,
+    /** The app's payment rows dated just across the month's edges (monthRows). */
+    edge,
     paid: fixed.paid,
     usdKrw,
   };

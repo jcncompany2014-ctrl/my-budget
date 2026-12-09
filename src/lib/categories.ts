@@ -195,6 +195,15 @@ export const CATEGORIES: Record<string, Category> = {
     color: '#8B95A1',
     scope: 'business',
   },
+  // 이자비용: a loan's or a 마이너스 통장's interest — a cost, with no VAT in it.
+  // Rows filed before it existed stay 대출 이자 ('loan_payment').
+  biz_interest: {
+    id: 'biz_interest',
+    name: '대출 이자',
+    emoji: '🏛️',
+    color: '#64748B',
+    scope: 'business',
+  },
   biz_lab: {
     id: 'biz_lab',
     name: '성분분석·인허가',

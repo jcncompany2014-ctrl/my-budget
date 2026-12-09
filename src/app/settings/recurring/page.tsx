@@ -20,6 +20,7 @@ import {
   cycleLabel,
   daysUntilItem,
   defaultModeFor,
+  editedTransfer,
   FALLBACK_USD_KRW,
   isActiveAt,
   modeOf,
@@ -248,6 +249,7 @@ export default function RecurringSettingsPage() {
           item={editing}
           isNew={creating}
           accounts={accounts}
+          allAccounts={allAccounts}
           tx={tx}
           rate={rate}
           onSave={handleSave}
@@ -287,6 +289,7 @@ function RecurringEditor({
   item,
   isNew,
   accounts,
+  allAccounts,
   tx,
   rate,
   onSave,
@@ -295,7 +298,10 @@ function RecurringEditor({
 }: {
   item: RecurringItem;
   isNew: boolean;
+  /** This ledger's accounts, to pick from. */
   accounts: Account[];
+  /** Both ledgers', as the generator sees them (a 입금 계좌 may be the other ledger's). */
+  allAccounts: Account[];
   tx: Transaction[];
   rate: number | null;
   onSave: (r: RecurringItem) => void;
@@ -350,8 +356,9 @@ function RecurringEditor({
 
   const acc = accPick ? accPick.id : suggestedAcc;
   const payer = accounts.find((a) => a.id === acc) ?? accounts.find((a) => a.main) ?? accounts[0];
-  // Money moved within one account is no transfer: 입금 is never the paying account.
-  const toAcc = draft.toAcc && draft.toAcc !== payer?.id ? draft.toAcc : undefined;
+  // Money moved within one account is no transfer: 입금 is never the paying account,
+  // nor one that is gone — such a transfer waits, and is saved once another is picked.
+  const { toAcc, waits } = editedTransfer(draft, payer?.id, allAccounts);
   const target = toAcc ? accounts.find((a) => a.id === toAcc) : undefined;
   const cat = catPicked ? draft.cat : savingCat(draft, target);
   const recMode: RecurringMode = modePick ?? (isNew ? defaultModeFor(payer) : modeOf(draft));
@@ -365,7 +372,8 @@ function RecurringEditor({
     draft.day >= 1 &&
     draft.day <= 31 &&
     (currency === 'USD' ? usdOk : draft.amount > 0) &&
-    (!yearly || (!!draft.month && draft.month >= 1 && draft.month <= 12));
+    (!yearly || (!!draft.month && draft.month >= 1 && draft.month <= 12)) &&
+    !waits;
 
   const save = () => {
     if (!valid) return;
@@ -566,7 +574,7 @@ function RecurringEditor({
         </div>
       </div>
 
-      {accounts.length > 1 && (
+      {(accounts.length > 1 || waits) && (
         <>
           <AccountChips
             label="출금 계좌"
@@ -575,22 +583,31 @@ function RecurringEditor({
             options={accounts.filter((a) => a.type !== 'receivable')}
             onChange={(id) => {
               setAccPick({ id });
-              if (draft.toAcc === id) patch({ toAcc: undefined });
-              else setDirty(true);
+              // Never drops the 입금 계좌: picked as the payer too, it waits for another.
+              setDirty(true);
             }}
           />
           {/* Money that lands in another of my accounts is posted as a transfer, not spending. */}
           <AccountChips
             label="입금 계좌 (적금·이체)"
             none="없음"
-            value={toAcc}
+            // One it waits on is no chip: nothing reads as picked.
+            value={draft.toAcc}
             options={accounts.filter((a) => a.id !== payer?.id && a.type !== 'receivable')}
             onChange={(id) => patch({ toAcc: id })}
           />
+          {waits && (
+            <p
+              className="-mt-2 mb-4"
+              style={{ color: 'var(--color-danger)', fontSize: 12, fontWeight: 700 }}
+            >
+              입금 계좌를 다시 골라 주세요
+            </p>
+          )}
         </>
       )}
 
-      {!toAcc && (
+      {!draft.toAcc && (
         <div className="mb-4">
           <label className={fieldLabel} style={{ color: 'var(--color-text-2)' }}>
             기록 방식

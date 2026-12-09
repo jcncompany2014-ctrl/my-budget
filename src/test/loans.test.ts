@@ -159,7 +159,9 @@ describe('repayment schedule', () => {
   });
 
   it('says the terms are missing instead of guessing', () => {
-    expect(termsMissing({ rate: 0, paymentDay: 14 })).toBe(true);
+    // A rate of 0 is entered: an interest-free loan (fx2-engine2).
+    expect(termsMissing({ rate: 0, paymentDay: 14 })).toBe(false);
+    expect(termsMissing({ rate: Number.NaN, paymentDay: 14 })).toBe(true);
     expect(termsMissing({ rate: 3.9, paymentDay: undefined })).toBe(true);
     expect(termsMissing({ rate: 3.9, paymentDay: 20 })).toBe(false);
     const o = loanOutlook(loan({ paymentDay: undefined }), today);

@@ -9,7 +9,7 @@ import { useAllAccounts } from '@/lib/accounts';
 import { nextBill, type Outflow, shortfalls } from '@/lib/card-billing';
 import { todayKey } from '@/lib/dates';
 import { fmt } from '@/lib/format';
-import { nextLoanDue, termsMissing, useLoans } from '@/lib/loans';
+import { nextLoanDue, useLoans } from '@/lib/loans';
 import { isOwnerLoanDebt } from '@/lib/owner-ledger';
 import { fxIdOf, fxRateToKRW, type QuoteId, useQuotes } from '@/lib/quotes';
 import { chargeKRW, daysUntilItem, useRecurring } from '@/lib/recurring';
@@ -78,10 +78,11 @@ export default function UpcomingRecurring() {
       });
     }
     for (const l of loans) {
-      // The owner's own loan is paid back by hand; terms not entered give no amount.
-      if (l.scope !== mode || !l.autoPayment || isOwnerLoanDebt(l) || termsMissing(l)) continue;
+      // The owner's own loan is paid back through 정산, never on a day.
+      if (l.scope !== mode || !l.autoPayment || isOwnerLoanDebt(l)) continue;
       const due = nextLoanDue(l, now);
-      if (!due || due.daysUntil > HORIZON_DAYS || due.interest + due.principal <= 0) continue;
+      // What auto payment will post; nothing when it works out to no amount.
+      if (!due || due.daysUntil > HORIZON_DAYS || !(due.interest + due.principal > 0)) continue;
       list.push({
         id: l.id,
         name: l.name,

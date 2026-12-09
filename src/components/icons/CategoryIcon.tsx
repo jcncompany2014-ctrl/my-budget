@@ -119,6 +119,7 @@ const ICON_OF: Record<string, LucideIcon> = {
   biz_insurance: Shield,
   biz_tax: FileText,
   biz_fee: CreditCard,
+  biz_interest: Percent,
   biz_etc: Wallet,
   biz_transfer: ArrowLeftRight,
   biz_owner_draw: DoorOpen,

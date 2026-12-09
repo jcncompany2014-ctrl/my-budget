@@ -156,6 +156,21 @@ export function transferWaits(
   );
 }
 
+/**
+ * The 입금 계좌 the editor saves an item with, paid from `payer`. One the
+ * transfer would wait on (transferWaits) is not kept, and `waits` holds the
+ * save until another account — or 없음 — is picked: saved as it stands, the
+ * transfer would quietly become money that lands nowhere.
+ */
+export function editedTransfer(
+  draft: Pick<RecurringItem, 'scope' | 'toAcc'>,
+  payer: string | undefined,
+  accounts: readonly Pick<Account, 'id' | 'scope' | 'main'>[],
+): { toAcc?: string; waits: boolean } {
+  const waits = transferWaits({ acc: payer, scope: draft.scope, toAcc: draft.toAcc }, accounts);
+  return { toAcc: waits ? undefined : draft.toAcc, waits };
+}
+
 export type RecurringMode = NonNullable<RecurringItem['mode']>;
 
 /** 기록 방식, with the default for items saved before it existed. */

@@ -103,6 +103,7 @@ export default function BudgetPage() {
             budgets={month.budgets}
             paid={month.paid}
             rows={month.rows}
+            edge={month.edge}
             usdKrw={month.usdKrw}
           />
         </>
@@ -421,7 +422,8 @@ type FixedRow = {
 /**
  * The month's fixed charges in day order (10 · 15 · 23 · 30 …): a 정기결제 is
  * 나감 once a row paid it, D-n while its day is ahead, and 기록 없음 when the
- * day passed without one — never assumed paid because the date went by.
+ * day passed without one — never assumed paid because the date went by. A
+ * payment counts for the month its id names, wherever its date fell (`edge`).
  */
 function fixedRows(args: {
   scope: Scope;
@@ -432,9 +434,10 @@ function fixedRows(args: {
   budgets: Readonly<Record<string, Budget>>;
   paid: ReadonlyMap<string, Transaction>;
   rows: readonly Transaction[];
+  edge: readonly Transaction[];
   usdKrw: number | null;
 }): FixedRow[] {
-  const { scope, ym, isCurrent, items, loans, budgets, paid, rows, usdKrw } = args;
+  const { scope, ym, isCurrent, items, loans, budgets, paid, rows, edge, usdKrw } = args;
   const [y, m] = parseYm(ym);
   const today = new Date();
   const out: FixedRow[] = [];
@@ -466,6 +469,7 @@ function fixedRows(args: {
     });
   }
   const ids = new Set(rows.map((t) => t.id));
+  for (const t of edge) ids.add(t.id);
   for (const c of loanCharges(loans, scope, ym)) {
     let status: FixedRow['status'] = c.rowIds.some((id) => ids.has(id)) ? 'paid' : 'missing';
     let daysLeft: number | undefined;
@@ -499,12 +503,13 @@ function FixedCard(props: {
   budgets: Readonly<Record<string, Budget>>;
   paid: ReadonlyMap<string, Transaction>;
   rows: readonly Transaction[];
+  edge: readonly Transaction[];
   usdKrw: number | null;
 }) {
-  const { scope, ym, isCurrent, items, loans, budgets, paid, rows, usdKrw } = props;
+  const { scope, ym, isCurrent, items, loans, budgets, paid, rows, edge, usdKrw } = props;
   const list = useMemo(
-    () => fixedRows({ scope, ym, isCurrent, items, loans, budgets, paid, rows, usdKrw }),
-    [scope, ym, isCurrent, items, loans, budgets, paid, rows, usdKrw],
+    () => fixedRows({ scope, ym, isCurrent, items, loans, budgets, paid, rows, edge, usdKrw }),
+    [scope, ym, isCurrent, items, loans, budgets, paid, rows, edge, usdKrw],
   );
   if (list.length === 0) return null;
   const done = list.filter((r) => r.status === 'paid').length;

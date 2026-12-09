@@ -18,8 +18,11 @@ import type { Transaction } from '@/lib/types';
 
 const KEY = KEYS.transactions;
 
+/** Every row in one of the two ledgers: a scope that is neither (missing, mistyped) reads as mine. */
 function normalize(list: Transaction[]): Transaction[] {
-  return list.map((t) => (t.scope ? t : { ...t, scope: 'personal' }));
+  return list.map((t) =>
+    t.scope === 'personal' || t.scope === 'business' ? t : { ...t, scope: 'personal' },
+  );
 }
 
 // ─── Module-level singleton ───
