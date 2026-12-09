@@ -368,8 +368,9 @@ const MERCHANT_HINTS: Array<[RegExp, string]> = [
     'culture',
   ],
   [/올리브영|화장품|미용실|네일|헤어|뷰티|피부과|에스테틱/i, 'beauty'],
+  // Before 의료·건강: "국민건강보험" is a premium, not a clinic.
   [
-    /삼성화재|현대해상|db손해|db손보|kb손해|메리츠화재|한화손해|흥국화재|롯데손해|삼성생명|한화생명|교보생명|신한라이프|보험료|보험/i,
+    /삼성화재|현대해상|db손해|db손보|kb손해|메리츠화재|한화손해|흥국화재|롯데손해|하나손해|캐롯손해|mg손해|농협손해|삼성생명|한화생명|교보생명|신한라이프|kb라이프|aia생명|라이나생명|동양생명|미래에셋생명|농협생명|흥국생명|abl생명|메트라이프|보험료|보험/i,
     'insurance',
   ],
   [/약국|병원|의원|치과|한의원|건강|영양제/i, 'health'],
@@ -377,8 +378,9 @@ const MERCHANT_HINTS: Array<[RegExp, string]> = [
     /무신사|29cm|쿠팡|네이버쇼핑|11번가|지마켓|옥션|이마트|홈플러스|롯데마트|다이소|이케아/i,
     'shopping',
   ],
+  // Before the 관리비 row of 생활: a phone or internet bill is 통신.
   [
-    /\bkt\b|케이티|skt|sk텔레콤|lg\s?u\+|엘지유플러스|통신비|알뜰폰|헬로모바일|리브엠|kt엠모바일/i,
+    /\bkt\b|케이티|skt|sk텔레콤|lg\s?u\+|엘지유플러스|통신비|알뜰폰|헬로모바일|리브\s?엠|리브\s?m|liiv\s?m|kt\s?엠모바일|kt\s?m\s?모바일|브로드밴드|헬로비전|스카이라이프|세븐모바일|토스모바일|휴대폰\s?요금|핸드폰\s?요금/i,
     'telecom',
   ],
   [/관리비|전기|수도|가스/i, 'living'],
@@ -388,12 +390,19 @@ const MERCHANT_HINTS: Array<[RegExp, string]> = [
   [/정기|구독|멤버십|premium|premium|notion|chatgpt|claude/i, 'subs'],
 ];
 
+/**
+ * Brands whose registry entry predates a more specific category: the carriers
+ * were filed under 생활 before 통신 existed.
+ */
+const BRAND_CAT: Record<string, string> = { skt: 'telecom', kt: 'telecom', lguplus: 'telecom' };
+
 export function suggestCategory(merchant: string, scope: Scope): string | null {
   if (scope === 'business') return null; // business default to no suggest
   const m = merchant.trim();
   if (!m) return null;
   // A recognized franchise knows its own category ("APPLE.COM/BILL" → 구독).
-  const brandCat = findBrand(m)?.cat;
+  const brand = findBrand(m);
+  const brandCat = brand ? (BRAND_CAT[brand.id] ?? brand.cat) : undefined;
   if (brandCat) return brandCat;
   for (const [pattern, catId] of MERCHANT_HINTS) {
     if (pattern.test(m)) return catId;

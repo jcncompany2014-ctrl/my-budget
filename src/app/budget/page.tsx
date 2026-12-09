@@ -1,280 +1,601 @@
 'use client';
 
-import { BarChart3, Receipt } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Ellipsis } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import CategoryIcon from '@/components/icons/CategoryIcon';
+import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import { useMode } from '@/components/ModeProvider';
 import TopBar from '@/components/TopBar';
-import EmptyState from '@/components/ui/EmptyState';
-import { useBudgets } from '@/lib/budgets';
-import { CATEGORIES } from '@/lib/categories';
-import { localDayKey, todayKey } from '@/lib/dates';
-import { fmt, spendByCategory } from '@/lib/format';
-import { useTransactions } from '@/lib/storage';
+import {
+  activeIn,
+  type BudgetLine,
+  budgetTotal,
+  budgetUsed,
+  isFixedCost,
+  loanCharges,
+  type MonthPlan,
+  parseYm,
+  REST_KEY,
+  useMonthBudget,
+} from '@/lib/budgets';
+import { localDayKey } from '@/lib/dates';
+import { fmt } from '@/lib/format';
+import { monthKeyOffset } from '@/lib/ledger-index';
+import {
+  chargeKRW,
+  daysUntilDate,
+  nextOccurrence,
+  occurrenceIn,
+  runsInMonth,
+} from '@/lib/recurring';
+import { monthRange, presetSearch } from '@/lib/search-view';
+import type { Budget, Loan, RecurringItem, Scope, Transaction } from '@/lib/types';
 
+const daysIn = (ym: string) => {
+  const [y, m] = parseYm(ym);
+  return new Date(y, m + 1, 0).getDate();
+};
+
+function monthLabel(ym: string) {
+  const [y, m] = parseYm(ym);
+  return y === new Date().getFullYear() ? `${m + 1}월` : `${y}년 ${m + 1}월`;
+}
+
+/** 한 달 예산: the month's plan, each budget line, and the fixed charges by day. */
 export default function BudgetPage() {
-  const router = useRouter();
-  const { tx } = useTransactions();
   const { mode } = useMode();
-  const { budgets, ready: budgetsReady } = useBudgets();
+  // Months back from this one; the label is derived, so a page left open past midnight stays right.
+  const [offset, setOffset] = useState(0);
+  const ym = monthKeyOffset(offset);
+  const month = useMonthBudget(mode, ym);
+  const isCurrent = offset === 0;
 
-  // Same figure as the home budget card: real spending this month, splits honoured.
-  const spent = useMemo(() => {
-    const monthKey = todayKey().slice(0, 7);
-    return spendByCategory(tx.filter((t) => localDayKey(t.date).startsWith(monthKey)));
-  }, [tx]);
-
-  const personalBudgets = Object.entries(budgets).map(([cat, b]) => {
-    const used = spent.get(cat) ?? 0;
-    const pct = b.limit > 0 ? Math.min(100, Math.round((used / b.limit) * 100)) : 0;
-    return { cat, limit: b.limit, used, pct, info: CATEGORIES[cat] };
-  });
-
-  const businessBreakdown = useMemo(() => {
-    const arr = Array.from(spent.entries())
-      .map(([cat, used]) => ({ cat, used, info: CATEGORIES[cat] }))
-      .filter((x) => x.info?.scope === 'business')
-      .sort((a, b) => b.used - a.used);
-    const total = arr.reduce((s, i) => s + i.used, 0);
-    return { arr, total };
-  }, [spent]);
-
-  if (mode === 'business') {
-    return (
-      <>
-        <TopBar
-          title="고정비·비용"
-          right={
-            <button
-              type="button"
-              onClick={() => router.back()}
-              className="tap rounded-full px-3 py-2 text-sm font-semibold"
-              style={{ color: 'var(--color-text-3)' }}
-            >
-              완료
-            </button>
-          }
-        />
-
-        <section className="px-5 pb-3 pt-1">
-          <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
-            <p className="text-xs font-medium" style={{ color: 'var(--color-text-3)' }}>
-              이번 달 비용 합계
-            </p>
-            <p
-              className="tnum mt-1 text-2xl font-extrabold"
-              style={{ color: 'var(--color-danger)' }}
-            >
-              -{fmt(businessBreakdown.total)}원
-            </p>
-            <p className="mt-1 text-xs" style={{ color: 'var(--color-text-3)' }}>
-              {businessBreakdown.arr.length}개 카테고리
-            </p>
-          </div>
-        </section>
-
-        <section className="px-5 pb-10 pt-4">
-          <h2 className="mb-3 text-base font-bold" style={{ color: 'var(--color-text-1)' }}>
-            카테고리별 지출
-          </h2>
-
-          {businessBreakdown.arr.length === 0 ? (
-            <EmptyState icon={Receipt} iconColor="#F59E0B" title="비용 거래가 없어요" />
-          ) : (
-            <div
-              className="overflow-hidden rounded-2xl"
-              style={{ background: 'var(--color-card)' }}
-            >
-              {businessBreakdown.arr.map((i, idx) => {
-                const pct = Math.round((i.used / businessBreakdown.total) * 100);
-                return (
-                  <div
-                    key={i.cat}
-                    className="flex items-center gap-3 px-4 py-3"
-                    style={{
-                      borderBottom:
-                        idx < businessBreakdown.arr.length - 1
-                          ? '1px solid var(--color-divider)'
-                          : 'none',
-                    }}
-                  >
-                    <CategoryIcon catId={i.cat} size={40} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-baseline justify-between">
-                        <p
-                          className="text-[15px] font-semibold"
-                          style={{ color: 'var(--color-text-1)' }}
-                        >
-                          {i.info?.name ?? i.cat}
-                        </p>
-                        <p
-                          className="tnum text-[15px] font-bold"
-                          style={{ color: 'var(--color-text-1)' }}
-                        >
-                          {fmt(i.used)}원
-                        </p>
-                      </div>
-                      <div className="mt-1 flex items-center gap-2">
-                        <div
-                          className="relative h-1.5 flex-1 overflow-hidden rounded-full"
-                          style={{ background: 'var(--color-gray-150)' }}
-                        >
-                          <div
-                            className="absolute inset-y-0 left-0 rounded-full"
-                            style={{
-                              width: `${pct}%`,
-                              background: i.info?.color ?? 'var(--color-primary)',
-                            }}
-                          />
-                        </div>
-                        <span
-                          className="tnum w-10 text-right text-xs"
-                          style={{ color: 'var(--color-text-3)' }}
-                        >
-                          {pct}%
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      </>
-    );
-  }
-
-  // ─── Personal mode ───
-  const totalLimit = personalBudgets.reduce((s, i) => s + i.limit, 0);
-  const totalUsed = personalBudgets.reduce((s, i) => s + i.used, 0);
-  const totalPct = totalLimit > 0 ? Math.min(100, Math.round((totalUsed / totalLimit) * 100)) : 0;
+  // The current month is measured against the days gone by, a past one against all of it.
+  const today = new Date();
+  const total = daysIn(ym);
+  const elapsed = isCurrent ? today.getDate() : total;
+  const pace = isCurrent ? elapsed / total : undefined;
 
   return (
     <>
       <TopBar
-        title="예산"
+        title={mode === 'business' ? '사업 예산' : '예산'}
         right={
           <Link
             href="/settings/budgets"
-            className="tap rounded-full px-3 py-2 text-sm font-semibold"
-            style={{ color: 'var(--color-primary)' }}
+            className="tap rounded-full px-3 py-2"
+            style={{ color: 'var(--color-primary)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
           >
             설정
           </Link>
         }
       />
 
-      {!budgetsReady ? null : personalBudgets.length === 0 ? (
-        <section className="px-5 pb-10 pt-4">
-          <EmptyState
-            icon={BarChart3}
-            iconColor="#FF8A1F"
-            title="설정된 예산이 없어요"
-            cta={{ href: '/settings/budgets', label: '예산 설정' }}
-          />
-        </section>
-      ) : (
+      {month.ready && (
         <>
-          <section className="px-5 pb-3 pt-1">
-            <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
-              <p className="text-xs font-medium" style={{ color: 'var(--color-text-3)' }}>
-                이번 달 총 예산
-              </p>
-              <p
-                className="tnum mt-1 text-2xl font-extrabold"
-                style={{ color: 'var(--color-text-1)' }}
-              >
-                {fmt(totalUsed)}
-                <span className="text-base font-semibold" style={{ color: 'var(--color-text-3)' }}>
-                  {' '}
-                  / {fmt(totalLimit)}원
-                </span>
-              </p>
-              <div
-                className="mt-3 h-2 overflow-hidden rounded-full"
-                style={{ background: 'var(--color-gray-150)' }}
-              >
-                <div
-                  className="h-full rounded-full transition-all"
-                  style={{
-                    width: `${totalPct}%`,
-                    background:
-                      totalPct >= 100
-                        ? 'var(--color-danger)'
-                        : totalPct >= 80
-                          ? 'var(--color-orange-500)'
-                          : 'var(--color-primary)',
-                  }}
-                />
-              </div>
-            </div>
-          </section>
+          <PlanCard
+            plan={month.plan}
+            out={month.out}
+            daysLeft={isCurrent ? total - elapsed : null}
+            recorded={month.days}
+            elapsed={elapsed}
+            switcher={
+              <MonthSwitch
+                label={monthLabel(ym)}
+                onPrev={() => setOffset((o) => o - 1)}
+                onNext={isCurrent ? undefined : () => setOffset((o) => Math.min(0, o + 1))}
+              />
+            }
+          />
 
-          <section className="px-5 pb-10 pt-4">
-            <h2 className="mb-3 text-base font-bold" style={{ color: 'var(--color-text-1)' }}>
-              카테고리별
-            </h2>
-            <div className="space-y-2">
-              {personalBudgets.map((i) => (
-                <BudgetCard key={i.cat} item={i} />
-              ))}
-            </div>
-          </section>
+          <LinesCard lines={month.lines} pace={pace} offset={offset} />
+
+          <FixedCard
+            scope={mode}
+            ym={ym}
+            isCurrent={isCurrent}
+            items={month.items}
+            loans={month.loans}
+            budgets={month.budgets}
+            paid={month.paid}
+            rows={month.rows}
+            usdKrw={month.usdKrw}
+          />
         </>
       )}
     </>
   );
 }
 
-type Item = {
-  cat: string;
-  limit: number;
-  used: number;
-  pct: number;
-  info?: { name: string; emoji: string; color: string };
-};
+function MonthSwitch({
+  label,
+  onPrev,
+  onNext,
+}: {
+  label: string;
+  onPrev: () => void;
+  /** Absent on the current month: there is nothing ahead to look at yet. */
+  onNext?: () => void;
+}) {
+  const btn = 'tap flex h-7 w-7 items-center justify-center rounded-full disabled:opacity-30';
+  const style = { background: 'var(--color-gray-100)', color: 'var(--color-text-1)' };
+  return (
+    <div className="flex items-center gap-1.5">
+      <button type="button" onClick={onPrev} className={btn} style={style} aria-label="이전 달">
+        <ChevronLeft size={15} strokeWidth={2.6} />
+      </button>
+      <span
+        className="tnum min-w-[2.75rem] text-center"
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 800 }}
+      >
+        {label}
+      </span>
+      <button
+        type="button"
+        onClick={onNext}
+        disabled={!onNext}
+        className={btn}
+        style={style}
+        aria-label="다음 달"
+      >
+        <ChevronRight size={15} strokeWidth={2.6} />
+      </button>
+    </div>
+  );
+}
 
-function BudgetCard({ item }: { item: Item }) {
-  const remaining = item.limit - item.used;
-  const over = item.used > item.limit;
+function PlanCard({
+  plan,
+  out,
+  daysLeft,
+  recorded,
+  elapsed,
+  switcher,
+}: {
+  plan: MonthPlan;
+  out: number;
+  daysLeft: number | null;
+  recorded: number;
+  elapsed: number;
+  switcher: React.ReactNode;
+}) {
+  const has = plan.total > 0;
+  // Card capture was off for weeks at a time: a month with rows on fewer than
+  // half its days reads low, and says so instead of looking thrifty.
+  const thin = elapsed >= 5 && recorded / elapsed < 0.5;
+  return (
+    <section className="px-5 pb-3 pt-1">
+      <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
+        <div className="flex items-center justify-between gap-2">
+          <p
+            className="tnum"
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+          >
+            한 달 계획
+            {daysLeft !== null && <span style={{ fontWeight: 500 }}> · {daysLeft}일 남음</span>}
+          </p>
+          {switcher}
+        </div>
+        <p
+          className="tnum mt-1 tracking-tight"
+          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-2xl)', fontWeight: 800 }}
+        >
+          {has ? `${fmt(plan.total)}원` : '—'}
+        </p>
+
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          <PlanPart label="쓰는 돈" value={plan.spend} />
+          <PlanPart label="고정" value={plan.fixed} />
+          <PlanPart label="저축" value={plan.saving} />
+        </div>
+
+        {/* No pace mark here: 저축 and most 고정 leave early in the month by design. */}
+        {has && <Bar value={out} max={plan.total} height={8} />}
+        <div
+          className="tnum mt-2 flex justify-between gap-2"
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
+        >
+          <span>나간 돈 {fmt(out)}원</span>
+          {has && (
+            <span
+              style={{
+                color: out > plan.total ? 'var(--color-danger)' : 'var(--color-text-3)',
+                fontWeight: out > plan.total ? 700 : 500,
+              }}
+            >
+              {out > plan.total
+                ? `${fmt(out - plan.total)}원 넘음`
+                : `${fmt(plan.total - out)}원 남음`}
+            </span>
+          )}
+        </div>
+        {thin && (
+          <p
+            className="mt-2"
+            style={{ color: '#B45309', fontSize: 'var(--text-xxs)', fontWeight: 600 }}
+          >
+            기록된 날 {recorded}/{elapsed}일 · 실제로 나간 돈은 더 많을 수 있어요
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function PlanPart({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-xl px-3 py-2" style={{ background: 'var(--color-gray-50)' }}>
+      <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}>
+        {label}
+      </p>
+      <p
+        className="tnum mt-0.5 truncate"
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+      >
+        {value > 0 ? fmt(value) : '0'}
+      </p>
+    </div>
+  );
+}
+
+function Bar({
+  value,
+  max,
+  tick,
+  height = 6,
+}: {
+  value: number;
+  max: number;
+  tick?: number;
+  height?: number;
+}) {
+  const ratio = max > 0 ? value / max : 0;
   const color =
-    item.pct >= 100
+    ratio > 1
       ? 'var(--color-danger)'
-      : item.pct >= 80
+      : ratio >= 0.8
         ? 'var(--color-orange-500)'
         : 'var(--color-primary)';
-
   return (
-    <div className="rounded-2xl px-4 py-4" style={{ background: 'var(--color-card)' }}>
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <CategoryIcon catId={item.cat} size={40} />
-          <div>
-            <p className="text-[15px] font-semibold" style={{ color: 'var(--color-text-1)' }}>
-              {item.info?.name ?? item.cat}
-            </p>
+    <div
+      className="relative mt-2 overflow-hidden rounded-full"
+      style={{ height, background: 'var(--color-gray-150)' }}
+    >
+      <div
+        className="h-full rounded-full"
+        style={{ width: `${Math.min(100, Math.max(0, ratio * 100))}%`, background: color }}
+      />
+      {tick !== undefined && (
+        // How far into the month today is — spending left of it is on pace.
+        <div
+          aria-hidden
+          className="absolute inset-y-0"
+          style={{
+            left: `${Math.min(100, tick * 100)}%`,
+            width: 2,
+            background: 'var(--color-text-2)',
+            opacity: 0.35,
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function RestIcon({ size }: { size: number }) {
+  return (
+    <div
+      className="flex shrink-0 items-center justify-center rounded-full"
+      style={{
+        width: size,
+        height: size,
+        background: 'var(--color-gray-100)',
+        color: 'var(--color-text-2)',
+      }}
+    >
+      <Ellipsis size={size * 0.52} strokeWidth={2.2} />
+    </div>
+  );
+}
+
+function LinesCard({
+  lines,
+  pace,
+  offset,
+}: {
+  lines: BudgetLine[];
+  pace?: number;
+  offset: number;
+}) {
+  const limit = budgetTotal(lines);
+  const used = budgetUsed(lines);
+  return (
+    <section className="px-5 pb-3">
+      <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
+        <div className="flex items-baseline justify-between px-4 pb-1 pt-4">
+          <p style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}>
+            항목별
+          </p>
+          {lines.length > 0 && (
             <p
-              className="text-xs"
-              style={{ color: over ? 'var(--color-danger)' : 'var(--color-text-3)' }}
+              className="tnum"
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
             >
-              {over ? `${fmt(item.used - item.limit)}원 초과` : `${fmt(remaining)}원 남음`}
+              {fmt(used)} / {fmt(limit)}원
             </p>
-          </div>
+          )}
         </div>
-        <p className="tnum text-[14px] font-bold" style={{ color: 'var(--color-text-1)' }}>
-          {fmt(item.used)}
-          <span style={{ color: 'var(--color-text-3)' }}> / {fmt(item.limit)}</span>
+        {lines.length === 0 ? (
+          <p
+            className="px-4 pb-4 pt-1"
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+          >
+            항목별 예산 없음
+          </p>
+        ) : (
+          lines.map((l) => <LineRow key={l.key} line={l} pace={pace} offset={offset} />)
+        )}
+      </div>
+    </section>
+  );
+}
+
+function LineRow({ line, pace, offset }: { line: BudgetLine; pace?: number; offset: number }) {
+  const over = line.used > line.limit;
+  const rest = line.key === REST_KEY;
+  const body = (
+    <>
+      {rest ? <RestIcon size={36} /> : <CategoryIcon catId={line.key} size={36} />}
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline justify-between gap-2">
+          <p
+            className="truncate"
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+          >
+            {line.name}
+          </p>
+          <p
+            className="tnum shrink-0"
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+          >
+            {fmt(line.used)}
+            <span style={{ color: 'var(--color-text-3)', fontWeight: 500 }}>
+              {' '}
+              / {fmt(line.limit)}
+            </span>
+          </p>
+        </div>
+        <Bar value={line.used} max={line.limit} tick={pace} />
+        <p
+          className="tnum mt-1"
+          style={{
+            color: over ? 'var(--color-danger)' : 'var(--color-text-3)',
+            fontSize: 'var(--text-xxs)',
+            fontWeight: over ? 700 : 500,
+          }}
+        >
+          {over ? `${fmt(line.used - line.limit)}원 넘음` : `${fmt(line.limit - line.used)}원 남음`}
         </p>
       </div>
-      <div
-        className="mt-3 h-1.5 overflow-hidden rounded-full"
-        style={{ background: 'var(--color-gray-150)' }}
-      >
-        <div className="h-full rounded-full" style={{ width: `${item.pct}%`, background: color }} />
+    </>
+  );
+  const style = { borderTop: '1px solid var(--color-divider)' };
+  // A category opens its rows for the month; 그 외 전부 spans many, so it has nowhere to go.
+  if (rest) {
+    return (
+      <div className="flex items-center gap-3 px-4 py-3" style={style}>
+        {body}
       </div>
-    </div>
+    );
+  }
+  return (
+    <Link
+      href="/search"
+      onClick={() => presetSearch({ cat: line.key, ...monthRange(offset) })}
+      className="tap flex items-center gap-3 px-4 py-3"
+      style={style}
+    >
+      {body}
+    </Link>
+  );
+}
+
+type FixedRow = {
+  id: string;
+  day: number;
+  name: string;
+  cat: string;
+  amount: number;
+  status: 'paid' | 'due' | 'missing' | 'bundled';
+  daysLeft?: number;
+  /** Planned under its category's own budget line rather than as 고정. */
+  budgeted?: boolean;
+  saving?: boolean;
+  href: string;
+};
+
+/**
+ * The month's fixed charges in day order (10 · 15 · 23 · 30 …): a 정기결제 is
+ * 나감 once a row paid it, D-n while its day is ahead, and 기록 없음 when the
+ * day passed without one — never assumed paid because the date went by.
+ */
+function fixedRows(args: {
+  scope: Scope;
+  ym: string;
+  isCurrent: boolean;
+  items: readonly RecurringItem[];
+  loans: readonly Loan[];
+  budgets: Readonly<Record<string, Budget>>;
+  paid: ReadonlyMap<string, Transaction>;
+  rows: readonly Transaction[];
+  usdKrw: number | null;
+}): FixedRow[] {
+  const { scope, ym, isCurrent, items, loans, budgets, paid, rows, usdKrw } = args;
+  const [y, m] = parseYm(ym);
+  const today = new Date();
+  const out: FixedRow[] = [];
+  for (const r of items) {
+    if (!r.toAcc && !isFixedCost(r)) continue;
+    if (!runsInMonth(r, m) || !activeIn(r, y, m)) continue;
+    let status: FixedRow['status'] = 'missing';
+    let daysLeft: number | undefined;
+    if (paid.has(r.id)) status = 'paid';
+    else if ((r.mode ?? 'post') === 'none') status = 'bundled';
+    else if (isCurrent) {
+      const next = nextOccurrence(r, today);
+      if (next && localDayKey(next).startsWith(ym)) {
+        status = 'due';
+        daysLeft = daysUntilDate(next, today);
+      }
+    }
+    out.push({
+      id: r.id,
+      day: occurrenceIn(r.day, y, m).getDate(),
+      name: r.name,
+      cat: r.cat,
+      amount: Math.round(chargeKRW(r, usdKrw)),
+      status,
+      daysLeft,
+      budgeted: !r.toAcc && !!budgets[r.cat],
+      saving: !!r.toAcc,
+      href: '/settings/recurring',
+    });
+  }
+  const ids = new Set(rows.map((t) => t.id));
+  for (const c of loanCharges(loans, scope, ym)) {
+    let status: FixedRow['status'] = c.rowIds.some((id) => ids.has(id)) ? 'paid' : 'missing';
+    let daysLeft: number | undefined;
+    if (status === 'missing' && isCurrent) {
+      const d = daysUntilDate(new Date(y, m, c.day), today);
+      if (d >= 0) {
+        status = 'due';
+        daysLeft = d;
+      }
+    }
+    out.push({
+      id: `loan-${c.loan.id}`,
+      day: c.day,
+      name: c.loan.name,
+      cat: 'loan_payment',
+      amount: c.amount,
+      status,
+      daysLeft,
+      href: '/settings/loans',
+    });
+  }
+  return out.sort((a, b) => a.day - b.day || a.name.localeCompare(b.name, 'ko'));
+}
+
+function FixedCard(props: {
+  scope: Scope;
+  ym: string;
+  isCurrent: boolean;
+  items: readonly RecurringItem[];
+  loans: readonly Loan[];
+  budgets: Readonly<Record<string, Budget>>;
+  paid: ReadonlyMap<string, Transaction>;
+  rows: readonly Transaction[];
+  usdKrw: number | null;
+}) {
+  const { scope, ym, isCurrent, items, loans, budgets, paid, rows, usdKrw } = props;
+  const list = useMemo(
+    () => fixedRows({ scope, ym, isCurrent, items, loans, budgets, paid, rows, usdKrw }),
+    [scope, ym, isCurrent, items, loans, budgets, paid, rows, usdKrw],
+  );
+  if (list.length === 0) return null;
+  const done = list.filter((r) => r.status === 'paid').length;
+  const expected = list.filter((r) => r.status !== 'bundled').length;
+
+  return (
+    <section className="px-5 pb-6">
+      <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
+        <div className="flex items-baseline justify-between px-4 pb-1 pt-4">
+          <p style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}>
+            {scope === 'business' ? '고정비' : '고정 · 저축'}
+          </p>
+          <p className="tnum" style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}>
+            {done}/{expected} 나감
+          </p>
+        </div>
+        {list.map((r) => (
+          <Link
+            key={r.id}
+            href={r.href}
+            className="tap flex items-center gap-3 px-4 py-2.5"
+            style={{ borderTop: '1px solid var(--color-divider)' }}
+          >
+            <span
+              className="tnum w-8 shrink-0"
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+            >
+              {r.day}일
+            </span>
+            <MerchantAvatar merchant={r.name} catId={r.cat} size={30} />
+            <div className="min-w-0 flex-1">
+              <p
+                className="truncate"
+                style={{
+                  color: 'var(--color-text-1)',
+                  fontSize: 'var(--text-sm)',
+                  fontWeight: 600,
+                }}
+              >
+                {r.name}
+              </p>
+              <p
+                className="tnum truncate"
+                style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
+              >
+                {fmt(r.amount)}원{r.saving ? ' · 저축' : r.budgeted ? ' · 예산에 포함' : ''}
+              </p>
+            </div>
+            <Status row={r} />
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function Status({ row }: { row: FixedRow }) {
+  if (row.status === 'paid') {
+    return (
+      <span
+        className="flex shrink-0 items-center gap-0.5"
+        style={{ color: 'var(--color-primary)', fontSize: 'var(--text-xxs)', fontWeight: 800 }}
+      >
+        <Check size={12} strokeWidth={3} />
+        나감
+      </span>
+    );
+  }
+  if (row.status === 'due') {
+    const soon = (row.daysLeft ?? 99) <= 3;
+    return (
+      <span
+        className="tnum shrink-0 rounded-full px-2 py-0.5"
+        style={{
+          background: soon ? 'var(--color-text-1)' : 'var(--color-gray-100)',
+          color: soon ? 'var(--color-card)' : 'var(--color-text-2)',
+          fontSize: 10,
+          fontWeight: 800,
+        }}
+      >
+        {row.daysLeft === 0 ? '오늘' : `D-${row.daysLeft}`}
+      </span>
+    );
+  }
+  return (
+    <span
+      className="shrink-0"
+      style={{
+        color: row.status === 'missing' ? '#B45309' : 'var(--color-text-3)',
+        fontSize: 'var(--text-xxs)',
+        fontWeight: 700,
+      }}
+    >
+      {row.status === 'missing' ? '기록 없음' : '묶음'}
+    </span>
   );
 }
