@@ -1,8 +1,12 @@
 'use client';
 
 import { localDayKey } from '@/lib/dates';
+import { resetInboxSeen } from '@/lib/inbox-seen';
+import { isHistoryOnly } from '@/lib/integrity';
+import { DATA_FIXES, fitsShape, PERSISTED, type PersistedKey } from '@/lib/persisted-keys';
 import { saveFile } from '@/lib/save-file';
 import { KEYS } from '@/lib/storage-keys';
+import { writeStorageValue } from '@/lib/store-factory';
 import type {
   Account,
   Budget,
@@ -57,6 +61,12 @@ export type BackupFile = {
   netWorthHistory?: unknown;
   /** Auto-record history — holds the cards still waiting to be matched to an account. */
   inboxLog?: unknown[];
+  holds?: unknown[];
+  moneyChecks?: unknown[];
+  principles?: unknown;
+  cardIgnore?: unknown[];
+  inboxPaused?: unknown;
+  dataFixes?: unknown[];
 };
 
 function read<T>(key: string, fallback: T): T {
@@ -70,44 +80,19 @@ function read<T>(key: string, fallback: T): T {
   }
 }
 
-function writeIf(key: string, val: unknown) {
-  if (typeof window === 'undefined') return;
-  if (val === null || val === undefined) return;
-  window.localStorage.setItem(key, JSON.stringify(val));
+/** What an absent key exports as — the required fields of BackupFile get an empty value. */
+function emptyFor(p: PersistedKey): unknown {
+  if (p.shape === 'array') return [];
+  if (p.field === 'budgets') return {};
+  if (p.field === 'profile') return { name: '' };
+  return null;
 }
 
+/** Everything the app keeps, as one backup file (see lib/persisted-keys.ts for the list). */
 export function exportAll(): BackupFile {
-  return {
-    version: 6,
-    exportedAt: new Date().toISOString(),
-    profile: read<{ name: string }>(KEYS.profile, { name: '' }),
-    businessProfile: read<unknown>(KEYS.businessProfile, null),
-    transactions: read<Transaction[]>(KEYS.transactions, []),
-    accounts: read<Account[]>(KEYS.accounts, []),
-    budgets: read<Record<string, Budget>>(KEYS.budgets, {}),
-    goals: read<SavingsGoal[]>(KEYS.goals, []),
-    recurring: read<RecurringItem[]>(KEYS.recurring, []),
-    loans: read<Loan[]>(KEYS.loans, []),
-    creditLines: read<LineOfCredit[]>(KEYS.creditLines, []),
-    vendors: read<Vendor[]>(KEYS.vendors, []),
-    employees: read<Employee[]>(KEYS.employees, []),
-    locations: read<BusinessLocation[]>(KEYS.locations, []),
-    investments: read<Investment[]>(KEYS.investments, []),
-    favorites: read<Favorite[]>(KEYS.favorites, []),
-    challenges: read<Challenge[]>(KEYS.challenges, []),
-    customCategories: read<CustomCategory[]>(KEYS.customCategories, []),
-    categoryRules: read<unknown[]>('asset/category-rules/v1', []),
-    activeLocation: read<string | null>(KEYS.activeLocation, null),
-    yearlyGoals: read<unknown>(KEYS.yearlyGoals, null),
-    events: read<unknown[]>(KEYS.events, []),
-    mode: read<unknown>(KEYS.mode, null),
-    language: read<unknown>(KEYS.language, null),
-    currency: read<unknown>(KEYS.currency, null),
-    taxpayerType: read<unknown>(KEYS.taxpayerType, null),
-    inboxKey: read<string | null>(KEYS.inboxKey, null),
-    netWorthHistory: read<unknown>(KEYS.netWorthHistory, null),
-    inboxLog: read<unknown[]>(KEYS.inboxLog, []),
-  };
+  const out: Record<string, unknown> = { version: 6, exportedAt: new Date().toISOString() };
+  for (const p of PERSISTED) out[p.field] = read<unknown>(p.key, emptyFor(p));
+  return out as BackupFile;
 }
 
 /** Resolves false when the share sheet was dismissed without saving. */
@@ -116,132 +101,99 @@ export function downloadBackup(): Promise<boolean> {
   return saveFile(`가계부-백업-${localDayKey(new Date())}.json`, blob);
 }
 
-type ImportResult = {
-  transactions: number;
-  accounts: number;
-  budgets: number;
-  goals: number;
-  recurring: number;
-  loans: number;
-  creditLines: number;
-  vendors: number;
-  employees: number;
-  locations: number;
-  investments: number;
-  favorites: number;
-  challenges: number;
-  customCategories: number;
-};
+export type ImportResult = { transactions: number } & Record<string, number>;
 
-const ARRAY_ENTITIES: Array<{
-  bodyKey: keyof BackupFile;
-  storageKey: string;
-  resultKey: keyof ImportResult;
-}> = [
-  { bodyKey: 'accounts', storageKey: KEYS.accounts, resultKey: 'accounts' },
-  { bodyKey: 'goals', storageKey: KEYS.goals, resultKey: 'goals' },
-  { bodyKey: 'recurring', storageKey: KEYS.recurring, resultKey: 'recurring' },
-  { bodyKey: 'loans', storageKey: KEYS.loans, resultKey: 'loans' },
-  { bodyKey: 'creditLines', storageKey: KEYS.creditLines, resultKey: 'creditLines' },
-  { bodyKey: 'vendors', storageKey: KEYS.vendors, resultKey: 'vendors' },
-  { bodyKey: 'employees', storageKey: KEYS.employees, resultKey: 'employees' },
-  { bodyKey: 'locations', storageKey: KEYS.locations, resultKey: 'locations' },
-  { bodyKey: 'investments', storageKey: KEYS.investments, resultKey: 'investments' },
-  { bodyKey: 'favorites', storageKey: KEYS.favorites, resultKey: 'favorites' },
-  { bodyKey: 'challenges', storageKey: KEYS.challenges, resultKey: 'challenges' },
-  { bodyKey: 'customCategories', storageKey: KEYS.customCategories, resultKey: 'customCategories' },
-];
+/**
+ * Notices are acknowledged (deleted from the server) once a backup holds their
+ * rows, so a row recorded from a card notice after a file was made may exist
+ * nowhere but on this device. A restore keeps those rows: payments recorded
+ * from notices, absent from the file, dated within two days before the file
+ * was made or later.
+ */
+const LATE_WINDOW_MS = 2 * 86_400_000;
 
-/** Replace the stored data with a parsed backup. Throws when it is not one. */
+function lateNotificationRows(fileTx: Transaction[], exportedAt: unknown): Transaction[] {
+  if (typeof exportedAt !== 'string') return [];
+  const since = Date.parse(exportedAt) - LATE_WINDOW_MS;
+  if (!Number.isFinite(since)) return [];
+  const inFile = new Set(fileTx.map((t) => t.id));
+  return read<Transaction[]>(KEYS.transactions, []).filter(
+    (t) =>
+      t.source === 'notification' &&
+      t.id.startsWith('ntf-') &&
+      !inFile.has(t.id) &&
+      Date.parse(t.date) >= since,
+  );
+}
+
+/** The file's balances don't include the kept rows: apply them. */
+function withRows(accounts: Account[], rows: Transaction[]): Account[] {
+  const delta = new Map<string, number>();
+  for (const t of rows) {
+    if (isHistoryOnly(t)) continue;
+    delta.set(t.acc, (delta.get(t.acc) ?? 0) + t.amount);
+  }
+  if (delta.size === 0) return accounts;
+  return accounts.map((a) =>
+    delta.has(a.id)
+      ? { ...a, balance: Math.round((a.balance + (delta.get(a.id) ?? 0)) * 100) / 100 }
+      : a,
+  );
+}
+
+/** The file's auto-record log plus this device's entries for the kept rows. */
+function withLog(fileLog: unknown[], kept: Transaction[]): unknown[] {
+  if (kept.length === 0) return fileLog;
+  const keptIds = new Set(kept.map((t) => t.id));
+  const inFile = new Set(
+    fileLog.map((e) => (e && typeof e === 'object' ? (e as { id?: unknown }).id : undefined)),
+  );
+  const mine = read<unknown[]>(KEYS.inboxLog, []).filter((e) => {
+    if (!e || typeof e !== 'object') return false;
+    const entry = e as { id?: unknown; txId?: unknown };
+    return typeof entry.txId === 'string' && keptIds.has(entry.txId) && !inFile.has(entry.id);
+  });
+  return [...mine, ...fileLog];
+}
+
+/**
+ * Replace the stored data with a parsed backup. Throws when it is not one.
+ * Only what the file contains is written — a key it lacks keeps its value.
+ */
 export function applyBackup(parsed: unknown): ImportResult {
-  let transactions: Transaction[] | null = null;
-  let body: Record<string, unknown> = {};
+  let body: Record<string, unknown>;
   if (Array.isArray(parsed)) {
-    transactions = parsed as Transaction[];
+    body = { transactions: parsed };
   } else if (parsed && typeof parsed === 'object') {
     body = parsed as Record<string, unknown>;
-    transactions = Array.isArray(body.transactions) ? (body.transactions as Transaction[]) : null;
   } else {
     throw new Error('잘못된 백업 파일이에요');
   }
 
-  // Only overwrite transactions when the backup actually contains them.
-  // Earlier versions wrote an empty array on missing-or-malformed input,
-  // which silently wiped every transaction the user had.
-  if (transactions !== null) {
-    writeIf(KEYS.transactions, transactions);
-  }
+  const fileTx = Array.isArray(body.transactions) ? (body.transactions as Transaction[]) : null;
+  const late = fileTx ? lateNotificationRows(fileTx, body.exportedAt) : [];
 
-  const result: ImportResult = {
-    transactions: transactions?.length ?? 0,
-    accounts: 0,
-    budgets: 0,
-    goals: 0,
-    recurring: 0,
-    loans: 0,
-    creditLines: 0,
-    vendors: 0,
-    employees: 0,
-    locations: 0,
-    investments: 0,
-    favorites: 0,
-    challenges: 0,
-    customCategories: 0,
-  };
-
-  for (const e of ARRAY_ENTITIES) {
-    const v = body[e.bodyKey as string];
-    if (Array.isArray(v)) {
-      writeIf(e.storageKey, v);
-      (result[e.resultKey] as number) = v.length;
+  const result: ImportResult = { transactions: 0 };
+  for (const p of PERSISTED) {
+    let value = body[p.field];
+    if (!fitsShape(p.shape, value)) continue;
+    if (p.key === KEYS.transactions && late.length > 0) {
+      value = [...late, ...(value as Transaction[])];
+    } else if (p.key === KEYS.accounts && late.length > 0) {
+      value = withRows(value as Account[], late);
+    } else if (p.key === KEYS.inboxLog) {
+      value = withLog(value as unknown[], late);
     }
+    writeStorageValue(p.key, value);
+    if (Array.isArray(value)) result[p.field] = value.length;
+    else if (p.field === 'budgets') result.budgets = Object.keys(value as object).length;
   }
-
-  if (body.budgets && typeof body.budgets === 'object') {
-    writeIf(KEYS.budgets, body.budgets);
-    result.budgets = Object.keys(body.budgets as Record<string, unknown>).length;
+  // A file that doesn't say which one-off fixes its data has been through gets
+  // them all again (each is guarded and does nothing where it doesn't apply).
+  if (!fitsShape('array', body.dataFixes) && typeof window !== 'undefined') {
+    window.localStorage.removeItem(DATA_FIXES);
   }
-
-  if (body.profile && typeof body.profile === 'object') {
-    writeIf(KEYS.profile, body.profile);
-  }
-  if (body.businessProfile && typeof body.businessProfile === 'object') {
-    writeIf(KEYS.businessProfile, body.businessProfile);
-  }
-  if (Array.isArray(body.categoryRules)) {
-    writeIf('asset/category-rules/v1', body.categoryRules);
-  }
-  // v6 settings restore
-  if (body.activeLocation !== undefined && body.activeLocation !== null) {
-    writeIf(KEYS.activeLocation, body.activeLocation);
-  }
-  if (body.yearlyGoals !== undefined && body.yearlyGoals !== null) {
-    writeIf(KEYS.yearlyGoals, body.yearlyGoals);
-  }
-  if (Array.isArray(body.events)) {
-    writeIf(KEYS.events, body.events);
-  }
-  if (body.mode !== undefined && body.mode !== null) {
-    writeIf(KEYS.mode, body.mode);
-  }
-  if (body.language !== undefined && body.language !== null) {
-    writeIf(KEYS.language, body.language);
-  }
-  if (body.currency !== undefined && body.currency !== null) {
-    writeIf(KEYS.currency, body.currency);
-  }
-  if (body.taxpayerType !== undefined && body.taxpayerType !== null) {
-    writeIf(KEYS.taxpayerType, body.taxpayerType);
-  }
-  if (typeof body.inboxKey === 'string') {
-    writeIf(KEYS.inboxKey, body.inboxKey);
-  }
-  if (body.netWorthHistory && typeof body.netWorthHistory === 'object') {
-    writeIf(KEYS.netWorthHistory, body.netWorthHistory);
-  }
-  if (Array.isArray(body.inboxLog)) {
-    writeIf(KEYS.inboxLog, body.inboxLog);
-  }
+  resetInboxSeen();
   return result;
 }
 
@@ -269,20 +221,24 @@ export function importBackup(file: File): Promise<ImportResult> {
 
 export function clearAll() {
   if (typeof window === 'undefined') return;
-  const allKeys = Object.values(KEYS) as string[];
-  for (const k of allKeys) {
+  const keys = new Set<string>([
+    ...(Object.values(KEYS) as string[]),
+    ...PERSISTED.map((p) => p.key),
+  ]);
+  for (const k of keys) window.localStorage.removeItem(k);
+  // Device-local state outside the registry
+  for (const k of [
+    'asset/auto-backup/v1',
+    'asset/auto-backup-meta/v1',
+    'asset/auto-payroll-last/v1',
+    'asset/auto-recurring-last/v1',
+    'asset/auto-loan-last/v1',
+    'asset/auto-credit-line-last/v1',
+    'asset/smart-dismissed/v1',
+    SERVER_BACKUP_KEY,
+    'asset/install-hint-dismissed',
+    'asset/audit-log/v1', // legacy
+  ]) {
     window.localStorage.removeItem(k);
   }
-  // Auxiliary keys not in KEYS registry
-  window.localStorage.removeItem('asset/category-rules/v1');
-  window.localStorage.removeItem('asset/auto-backup/v1');
-  window.localStorage.removeItem('asset/auto-backup-meta/v1');
-  window.localStorage.removeItem('asset/auto-payroll-last/v1');
-  window.localStorage.removeItem('asset/auto-recurring-last/v1');
-  window.localStorage.removeItem('asset/auto-loan-last/v1');
-  window.localStorage.removeItem('asset/auto-credit-line-last/v1');
-  window.localStorage.removeItem('asset/smart-dismissed/v1');
-  window.localStorage.removeItem(SERVER_BACKUP_KEY);
-  window.localStorage.removeItem('asset/install-hint-dismissed');
-  window.localStorage.removeItem('asset/audit-log/v1'); // legacy
 }

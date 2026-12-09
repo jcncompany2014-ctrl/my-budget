@@ -1,8 +1,9 @@
 'use client';
 
+import { KEYS } from '@/lib/storage-keys';
 import { createListStore } from '@/lib/store-factory';
 
-export const CATEGORY_RULES_KEY = 'asset/category-rules/v1';
+export const CATEGORY_RULES_KEY = KEYS.categoryRules;
 const KEY = CATEGORY_RULES_KEY;
 
 export type CategoryRule = {

@@ -4,6 +4,7 @@ import { ensureAutoCardPayment } from '@/lib/auto-card-payment';
 import { ensureAutoLoanPayment } from '@/lib/auto-loan-payment';
 import { ensureAutoRecurring } from '@/lib/auto-recurring';
 import { applyTxToAccounts, reverseTxFromAccounts } from '@/lib/integrity';
+import { MIRRORED, REMOTE_LISTS, REMOTE_VALUES } from '@/lib/persisted-keys';
 import { KEYS } from '@/lib/storage-keys';
 import { createValueStore, readStorageValue, writeStorageValue } from '@/lib/store-factory';
 import type { Transaction } from '@/lib/types';
@@ -21,53 +22,9 @@ import type { Transaction } from '@/lib/types';
 const BASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const API_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
-/** Uploaded keys. Device preferences and the inbox secret stay on the device. */
-const MIRRORED: string[] = [
-  KEYS.transactions,
-  KEYS.accounts,
-  KEYS.budgets,
-  KEYS.goals,
-  KEYS.recurring,
-  KEYS.loans,
-  KEYS.creditLines,
-  KEYS.vendors,
-  KEYS.employees,
-  KEYS.locations,
-  KEYS.investments,
-  KEYS.favorites,
-  KEYS.challenges,
-  KEYS.customCategories,
-  KEYS.yearlyGoals,
-  KEYS.events,
-  KEYS.profile,
-  KEYS.businessProfile,
-  KEYS.taxpayerType,
-  KEYS.netWorthHistory,
-  'asset/category-rules/v1',
-];
-
-/** Collections a remote edit may address, by name. */
-const LISTS: Record<string, string> = {
-  accounts: KEYS.accounts,
-  recurring: KEYS.recurring,
-  loans: KEYS.loans,
-  investments: KEYS.investments,
-  goals: KEYS.goals,
-  creditLines: KEYS.creditLines,
-  favorites: KEYS.favorites,
-  vendors: KEYS.vendors,
-  employees: KEYS.employees,
-  locations: KEYS.locations,
-  challenges: KEYS.challenges,
-  customCategories: KEYS.customCategories,
-};
-const VALUES: Record<string, string> = {
-  budgets: KEYS.budgets,
-  profile: KEYS.profile,
-  businessProfile: KEYS.businessProfile,
-  yearlyGoals: KEYS.yearlyGoals,
-  taxpayerType: KEYS.taxpayerType,
-};
+/** Uploaded keys and remote-edit names — see lib/persisted-keys.ts. The inbox secret is never mirrored. */
+const LISTS = REMOTE_LISTS;
+const VALUES = REMOTE_VALUES;
 
 export type CloudStatus = {
   status: 'pending' | 'approved';

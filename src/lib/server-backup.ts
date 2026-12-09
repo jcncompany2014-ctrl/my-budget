@@ -2,6 +2,7 @@
 
 import { applyBackup, type BackupFile, exportAll, SERVER_BACKUP_KEY } from '@/lib/backup';
 import { localDayKey } from '@/lib/dates';
+import { SERVER_WATCHED } from '@/lib/persisted-keys';
 import { KEYS } from '@/lib/storage-keys';
 import { createValueStore, readStorageValue, writeStorageValue } from '@/lib/store-factory';
 
@@ -65,29 +66,8 @@ const GIVE_UP_AFTER = 5;
  */
 export type BackupResult = 'saved' | 'current' | 'off' | 'failed' | 'held' | 'refused';
 
-/** Keys whose content the backup carries (see `exportAll`). */
-const WATCHED: string[] = [
-  KEYS.transactions,
-  KEYS.accounts,
-  KEYS.budgets,
-  KEYS.goals,
-  KEYS.recurring,
-  KEYS.loans,
-  KEYS.creditLines,
-  KEYS.vendors,
-  KEYS.employees,
-  KEYS.locations,
-  KEYS.investments,
-  KEYS.favorites,
-  KEYS.challenges,
-  KEYS.customCategories,
-  KEYS.yearlyGoals,
-  KEYS.events,
-  KEYS.profile,
-  KEYS.businessProfile,
-  KEYS.taxpayerType,
-  'asset/category-rules/v1',
-];
+/** Keys whose change is worth a new upload (see lib/persisted-keys.ts). */
+const WATCHED = SERVER_WATCHED;
 
 function fnv(h: number, raw: string): number {
   let x = h;

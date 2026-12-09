@@ -28,11 +28,22 @@ export const KEYS = {
   currency: 'asset/currency/v1',
   taxpayerType: 'asset/taxpayer-type/v1',
   netWorthHistory: 'asset/networth-history/v1',
+  categoryRules: 'asset/category-rules/v1',
+  // 큰 지출 룰 (lib/holds.ts), monthly 돈 점검 (lib/money-check.ts), my own money rules (lib/principles.ts)
+  holds: 'asset/holds/v1',
+  moneyChecks: 'asset/money-checks/v1',
+  principles: 'asset/principles/v1',
+  // Device-local: next actions hidden for the month (lib/next-actions.ts)
+  hiddenActions: 'asset/hidden-actions/v1',
   // Card-notification auto-record (iPhone Shortcut → /api/inbox)
   inboxKey: 'asset/inbox-key/v1',
   inboxLog: 'asset/inbox-log/v1',
   inboxSeen: 'asset/inbox-seen/v1',
   inboxStatus: 'asset/inbox-status/v1',
+  /** Cards whose notices should never ask which account they are (CardAsk → 무시). */
+  cardIgnore: 'asset/card-ignore/v1',
+  /** Auto-record paused: the address is kept (and the server backup with it), the queue is not pulled. */
+  inboxPaused: 'asset/inbox-paused/v1',
   // Cloud mirror + remote edits (lib/cloud-sync.ts)
   syncKey: 'asset/sync-key/v1',
   syncOff: 'asset/sync-off/v1',

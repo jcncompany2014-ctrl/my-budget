@@ -1,3 +1,5 @@
+import { markDirty } from '@/lib/dirty';
+
 /** Fired on `window` when a write cannot fit even after freeing the auto-backup copy. */
 export const STORAGE_FULL_EVENT = 'asset:storage-full';
 
@@ -10,6 +12,7 @@ const AUTO_BACKUP_KEY = 'asset/auto-backup/v1';
  * can say so instead of pretending the save worked) and the error propagates.
  */
 export function setStoredItem(key: string, value: string) {
+  markDirty(key);
   try {
     window.localStorage.setItem(key, value);
   } catch (first) {

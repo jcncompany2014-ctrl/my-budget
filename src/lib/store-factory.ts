@@ -1,6 +1,7 @@
 'use client';
 
 import { useSyncExternalStore } from 'react';
+import { markDirty } from '@/lib/dirty';
 import { setStoredItem } from '@/lib/safe-storage';
 
 type Migrator<T> = (data: unknown) => T;
@@ -54,6 +55,8 @@ const parseCache = new Map<string, unknown>();
 
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
+    // Written by another tab: counts as a change for background uploads too.
+    if (e.key) markDirty(e.key);
     if (e.key && parseCache.has(e.key)) {
       parseCache.delete(e.key);
       notify(e.key);

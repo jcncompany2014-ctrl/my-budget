@@ -22,6 +22,10 @@ const TRANSFER_LIKE_CATS = new Set([
   'saving',
   'biz_loan_principal',
   'adjust',
+  // Business money that is neither this month's cost nor revenue
+  'biz_capex',
+  'biz_deposit',
+  'biz_nonop',
 ]);
 
 /** Categories a budget can meaningfully cap — i.e. ones whose rows count as spending. */
@@ -39,6 +43,16 @@ export const isExpense = (t: { amount: number; cat: string; transferPairId?: str
  */
 export const isIncome = (t: { amount: number; cat: string; transferPairId?: string }) =>
   t.amount > 0 && !TRANSFER_LIKE_CATS.has(t.cat) && !t.transferPairId;
+
+/**
+ * Money that came in for the personal ledger: income, plus what the owner
+ * draws from the business (대표 보수) — the user lives on that. A 대납 정산
+ * transfer (pair id 'settle-…') is the business paying back what it owed, not
+ * income.
+ */
+export const isPersonalInflow = (t: { amount: number; cat: string; transferPairId?: string }) =>
+  isIncome(t) ||
+  (t.cat === 'owner_pay' && t.amount > 0 && !t.transferPairId?.startsWith('settle-'));
 
 /**
  * Expand a transaction into category-amount pairs, honoring splits if present.

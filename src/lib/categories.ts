@@ -15,6 +15,10 @@ export const CATEGORIES: Record<string, Category> = {
   travel: { id: 'travel', name: '여행', emoji: '✈️', color: '#06B6D4', scope: 'personal' },
   education: { id: 'education', name: '교육', emoji: '📚', color: '#4F46E5', scope: 'personal' },
   subs: { id: 'subs', name: '구독', emoji: '🔁', color: '#0EA5E9', scope: 'personal' },
+  date: { id: 'date', name: '데이트', emoji: '💞', color: '#F43F5E', scope: 'personal' },
+  telecom: { id: 'telecom', name: '통신', emoji: '📱', color: '#6366F1', scope: 'personal' },
+  insurance: { id: 'insurance', name: '보험', emoji: '🛡️', color: '#0D9488', scope: 'personal' },
+  etc: { id: 'etc', name: '기타', emoji: '🧺', color: '#94A3B8', scope: 'personal' },
   transfer: { id: 'transfer', name: '이체', emoji: '↔️', color: '#94A3B8', scope: 'personal' },
   saving: { id: 'saving', name: '저축', emoji: '🌱', color: '#1FBA6E', scope: 'personal' },
   // Interest is the cost of a loan; the principal part of a payment only moves
@@ -107,9 +111,23 @@ export const CATEGORIES: Record<string, Category> = {
   // ─── Business expense ───
   biz_purchase: {
     id: 'biz_purchase',
-    name: '매입·재료',
+    name: '원재료',
     emoji: '📦',
     color: '#F97316',
+    scope: 'business',
+  },
+  biz_packaging: {
+    id: 'biz_packaging',
+    name: '포장재·보냉재',
+    emoji: '🧊',
+    color: '#F59E0B',
+    scope: 'business',
+  },
+  biz_shipping: {
+    id: 'biz_shipping',
+    name: '배송비',
+    emoji: '🚚',
+    color: '#06B6D4',
     scope: 'business',
   },
   biz_rent: { id: 'biz_rent', name: '임대료', emoji: '🏢', color: '#0EA5E9', scope: 'business' },
@@ -122,9 +140,16 @@ export const CATEGORIES: Record<string, Category> = {
   },
   biz_utility: {
     id: 'biz_utility',
-    name: '공과금',
+    name: '관리비·공과금',
     emoji: '💡',
     color: '#FBBF24',
+    scope: 'business',
+  },
+  biz_cloud: {
+    id: 'biz_cloud',
+    name: '통신·클라우드',
+    emoji: '☁️',
+    color: '#6366F1',
     scope: 'business',
   },
   biz_marketing: {
@@ -163,7 +188,36 @@ export const CATEGORIES: Record<string, Category> = {
     scope: 'business',
   },
   biz_tax: { id: 'biz_tax', name: '세금·공과', emoji: '🧾', color: '#EF4444', scope: 'business' },
-  biz_fee: { id: 'biz_fee', name: '수수료', emoji: '💳', color: '#8B95A1', scope: 'business' },
+  biz_fee: {
+    id: 'biz_fee',
+    name: '결제·판매 수수료',
+    emoji: '💳',
+    color: '#8B95A1',
+    scope: 'business',
+  },
+  biz_lab: {
+    id: 'biz_lab',
+    name: '성분분석·인허가',
+    emoji: '🧪',
+    color: '#10B981',
+    scope: 'business',
+  },
+  // An asset bought, not a cost of the month: outside 영업이익, inside 부가세 매입.
+  biz_capex: {
+    id: 'biz_capex',
+    name: '설비·시설',
+    emoji: '🏭',
+    color: '#475569',
+    scope: 'business',
+  },
+  // Money that comes back when the lease ends (임차보증금): never a cost.
+  biz_deposit: {
+    id: 'biz_deposit',
+    name: '보증금',
+    emoji: '🔑',
+    color: '#64748B',
+    scope: 'business',
+  },
   biz_etc: { id: 'biz_etc', name: '기타 경비', emoji: '🧰', color: '#94A3B8', scope: 'business' },
   biz_transfer: {
     id: 'biz_transfer',
@@ -174,16 +228,24 @@ export const CATEGORIES: Record<string, Category> = {
   },
   biz_owner_draw: {
     id: 'biz_owner_draw',
-    name: '사장 인출',
+    name: '대표 인출',
     emoji: '🚪',
     color: '#6B7684',
     scope: 'business',
   },
 
   // ─── Business income ───
+  biz_sales_sub: {
+    id: 'biz_sales_sub',
+    name: '정기구독 매출',
+    emoji: '🔁',
+    color: '#00B956',
+    kind: 'income',
+    scope: 'business',
+  },
   biz_sales_card: {
     id: 'biz_sales_card',
-    name: '카드 매출',
+    name: '단건 매출',
     emoji: '💳',
     color: '#00B956',
     kind: 'income',
@@ -194,6 +256,15 @@ export const CATEGORIES: Record<string, Category> = {
     name: '현금 매출',
     emoji: '💵',
     color: '#1FBA6E',
+    kind: 'income',
+    scope: 'business',
+    hidden: true,
+  },
+  biz_sales_market: {
+    id: 'biz_sales_market',
+    name: '스마트스토어·마켓',
+    emoji: '🛒',
+    color: '#22C55E',
     kind: 'income',
     scope: 'business',
   },
@@ -212,10 +283,11 @@ export const CATEGORIES: Record<string, Category> = {
     color: '#22C55E',
     kind: 'income',
     scope: 'business',
+    hidden: true,
   },
   biz_other: {
     id: 'biz_other',
-    name: '기타 수입',
+    name: '기타 매출',
     emoji: '💰',
     color: '#84CC16',
     kind: 'income',
@@ -223,9 +295,18 @@ export const CATEGORIES: Record<string, Category> = {
   },
   biz_capital: {
     id: 'biz_capital',
-    name: '자본 투입',
+    name: '투자·출자금',
     emoji: '💼',
     color: '#3182F6',
+    kind: 'income',
+    scope: 'business',
+  },
+  // Money in that is not revenue: 세금 환급, 이자, 보증금 반환 차액 …
+  biz_nonop: {
+    id: 'biz_nonop',
+    name: '환급·이자 (매출 아님)',
+    emoji: '↩️',
+    color: '#0EA5E9',
     kind: 'income',
     scope: 'business',
   },
@@ -233,7 +314,7 @@ export const CATEGORIES: Record<string, Category> = {
   // Personal income for owner — when business pays the owner
   owner_pay: {
     id: 'owner_pay',
-    name: '사장 보수',
+    name: '대표 보수',
     emoji: '💵',
     color: '#3182F6',
     kind: 'income',
@@ -254,13 +335,17 @@ export const isTransferCategory = (catId: string) =>
 const SYSTEM_CATS = new Set(['loan_principal', 'biz_loan_principal', 'adjust']);
 
 export const categoriesByScope = (scope: Scope) =>
-  Object.values(CATEGORIES).filter((c) => c.scope === scope && !SYSTEM_CATS.has(c.id));
+  Object.values(CATEGORIES).filter((c) => c.scope === scope && !SYSTEM_CATS.has(c.id) && !c.hidden);
 
 export const expenseCategoriesByScope = (scope: Scope) =>
   categoriesByScope(scope).filter((c) => c.kind !== 'income' && !isTransferCategory(c.id));
 
+// 투자·출자금 is offered as money in (an angel investment arrives as a deposit),
+// though it stays out of revenue everywhere — see TRANSFER_LIKE_CATS in format.ts.
 export const incomeCategoriesByScope = (scope: Scope) =>
-  categoriesByScope(scope).filter((c) => c.kind === 'income' && !isTransferCategory(c.id));
+  categoriesByScope(scope).filter(
+    (c) => c.kind === 'income' && (!isTransferCategory(c.id) || c.id === 'biz_capital'),
+  );
 
 /** Suggest a category by merchant name. Heuristic mapping. */
 const MERCHANT_HINTS: Array<[RegExp, string]> = [
@@ -283,12 +368,20 @@ const MERCHANT_HINTS: Array<[RegExp, string]> = [
     'culture',
   ],
   [/올리브영|화장품|미용실|네일|헤어|뷰티|피부과|에스테틱/i, 'beauty'],
-  [/약국|병원|의원|치과|한의원|건강|영양제|보험/i, 'health'],
+  [
+    /삼성화재|현대해상|db손해|db손보|kb손해|메리츠화재|한화손해|흥국화재|롯데손해|삼성생명|한화생명|교보생명|신한라이프|보험료|보험/i,
+    'insurance',
+  ],
+  [/약국|병원|의원|치과|한의원|건강|영양제/i, 'health'],
   [
     /무신사|29cm|쿠팡|네이버쇼핑|11번가|지마켓|옥션|이마트|홈플러스|롯데마트|다이소|이케아/i,
     'shopping',
   ],
-  [/관리비|전기|수도|가스|\bkt\b|skt|lg\s?u\+|통신비/i, 'living'],
+  [
+    /\bkt\b|케이티|skt|sk텔레콤|lg\s?u\+|엘지유플러스|통신비|알뜰폰|헬로모바일|리브엠|kt엠모바일/i,
+    'telecom',
+  ],
+  [/관리비|전기|수도|가스/i, 'living'],
   [/펫|동물병원|사료|반려/i, 'pet'],
   [/항공|호텔|여행|에어비앤비|airbnb/i, 'travel'],
   [/학원|교육|책|서점|yes24|알라딘|문제집|유데미|udemy|coursera|클래스101/i, 'education'],

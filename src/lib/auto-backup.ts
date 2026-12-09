@@ -1,7 +1,6 @@
 'use client';
 
-import { exportAll } from '@/lib/backup';
-import { KEYS } from '@/lib/storage-keys';
+import { applyBackup, exportAll } from '@/lib/backup';
 
 const KEY = 'asset/auto-backup/v1';
 const META_KEY = 'asset/auto-backup-meta/v1';
@@ -42,40 +41,13 @@ export function lastAutoBackupAt(): Date | null {
   }
 }
 
-const RESTORE_MAP: Array<[string, string]> = [
-  ['transactions', KEYS.transactions],
-  ['accounts', KEYS.accounts],
-  ['budgets', KEYS.budgets],
-  ['goals', KEYS.goals],
-  ['recurring', KEYS.recurring],
-  ['loans', KEYS.loans],
-  ['creditLines', KEYS.creditLines],
-  ['vendors', KEYS.vendors],
-  ['employees', KEYS.employees],
-  ['locations', KEYS.locations],
-  ['investments', KEYS.investments],
-  ['favorites', KEYS.favorites],
-  ['challenges', KEYS.challenges],
-  ['customCategories', KEYS.customCategories],
-  ['profile', KEYS.profile],
-  ['businessProfile', KEYS.businessProfile],
-];
-
+/** Restore the local copy through the same path as a backup file (late notices kept, queue re-read). */
 export function restoreLastAutoBackup(): boolean {
   if (typeof window === 'undefined') return false;
   const raw = window.localStorage.getItem(KEY);
   if (!raw) return false;
   try {
-    const data = JSON.parse(raw) as Record<string, unknown>;
-    for (const [bodyKey, storageKey] of RESTORE_MAP) {
-      const v = data?.[bodyKey];
-      if (v !== undefined && v !== null) {
-        window.localStorage.setItem(storageKey, JSON.stringify(v));
-      }
-    }
-    if (Array.isArray(data.categoryRules)) {
-      window.localStorage.setItem('asset/category-rules/v1', JSON.stringify(data.categoryRules));
-    }
+    applyBackup(JSON.parse(raw));
     return true;
   } catch {
     return false;

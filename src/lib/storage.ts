@@ -2,7 +2,13 @@
 
 import { useMemo, useSyncExternalStore } from 'react';
 import { useMode } from '@/components/ModeProvider';
-import { applyTxToAccounts, reverseTxFromAccounts, transferPairIds } from '@/lib/integrity';
+import {
+  applyBalanceDeltas,
+  applyTxToAccounts,
+  balanceDeltas,
+  reverseTxFromAccounts,
+  transferPairIds,
+} from '@/lib/integrity';
 import { setStoredItem } from '@/lib/safe-storage';
 import { SEED_TRANSACTIONS } from '@/lib/seed';
 import { KEYS } from '@/lib/storage-keys';
@@ -193,6 +199,47 @@ export function patchTransactions(
   if (ids.length === 0) return;
   const set = new Set(ids);
   commitTx(getCachedTx().map((t) => (set.has(t.id) ? { ...t, ...patch } : t)));
+}
+
+/**
+ * Split one row into two that add up to it — e.g. a 대납 row the business pays
+ * back in part. `part` (positive) becomes a new row with `piece` applied; the
+ * original keeps the rest. No balance moves: the account saw the same total.
+ * Returns [rest, piece], or null when the split makes no sense.
+ */
+export function splitTransaction(
+  id: string,
+  part: number,
+  piece: Partial<Transaction> = {},
+): [Transaction, Transaction] | null {
+  const cur = getCachedTx();
+  const t = cur.find((x) => x.id === id);
+  if (!t || t.transferPairId || t.splits?.length) return null;
+  const abs = Math.abs(t.amount);
+  const p = Math.round(part);
+  if (!(p > 0) || p >= abs) return null;
+  const sign = t.amount < 0 ? -1 : 1;
+  const rest: Transaction = { ...t, amount: sign * (abs - p) };
+  const pieceRow: Transaction = {
+    ...t,
+    ...piece,
+    id: `${t.id}-s${Date.now().toString(36)}`,
+    amount: sign * p,
+  };
+  commitTx(cur.flatMap((x) => (x.id === id ? [pieceRow, rest] : [x])));
+  return [rest, pieceRow];
+}
+
+/**
+ * Rows the app generates itself (정기결제, 대출 상환, 카드값, 이자): one ledger
+ * write and one accounts write, rows before balances, through the cached
+ * array. No 대납/원금 side effects — a generator keeps its own cursor and
+ * loan balance.
+ */
+export function commitGenerated(rows: Transaction[]) {
+  if (rows.length === 0) return;
+  commitTx([...rows, ...getCachedTx()]);
+  applyBalanceDeltas(balanceDeltas(rows));
 }
 
 export function useTransactions() {
