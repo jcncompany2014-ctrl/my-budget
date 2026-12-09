@@ -5,6 +5,8 @@ import { ensureAutoLoanPayment } from '@/lib/auto-loan-payment';
 import { ensureAutoRecurring } from '@/lib/auto-recurring';
 import { generationOf, keyGeneration } from '@/lib/dirty';
 import { MIRRORED, REMOTE_LISTS, REMOTE_VALUES } from '@/lib/persisted-keys';
+import { normalizePrinciples } from '@/lib/principles';
+import { normalizeProfile } from '@/lib/profile';
 import { storedJson } from '@/lib/server-backup';
 import {
   addTransactions,
@@ -12,9 +14,16 @@ import {
   patchTransactions,
   removeTransactions,
   updateTransaction,
+  updateTransactions,
 } from '@/lib/storage';
 import { KEYS } from '@/lib/storage-keys';
-import { createValueStore, readStorageValue, writeStorageValue } from '@/lib/store-factory';
+import {
+  createValueStore,
+  readStorageValue,
+  removeStorageValue,
+  writeStorageValue,
+} from '@/lib/store-factory';
+import { TAXPAYER_LABEL } from '@/lib/taxpayer';
 import type { Transaction } from '@/lib/types';
 
 /**
@@ -291,17 +300,21 @@ async function run(keepalive: boolean): Promise<AppliedBatch | null> {
   const ops = (reply.ops ?? []).filter((o) => !acked.has(o.id));
   if (ops.length === 0) return null;
 
-  const snapshot = MIRRORED.map((key) => [key, window.localStorage.getItem(key)] as const);
+  // What each step changed, so 되돌리기 takes back exactly that — never a copy
+  // of the whole ledger written over rows recorded since (a card notice
+  // imported while the toast was up, a row typed in the meantime).
+  const steps: Undo[] = [];
   const log: CloudLogEntry[] = [];
   for (const o of ops) {
-    const result = applyRemoteOp(o.op);
+    const { result, undo } = applyOp(o.op);
+    steps.push(...undo);
     // Persist the ack before the next op so a crash can't replay this one.
     const acks = readStorageValue<Ack[]>(KEYS.syncAcks, []);
     window.localStorage.setItem(KEYS.syncAcks, JSON.stringify([...acks, { id: o.id, result }]));
     log.push({ at: new Date().toISOString(), note: o.note || '수정', result });
   }
   // An edit may add an item that is already due (e.g. today's loan payment).
-  each([ensureAutoRecurring, ensureAutoLoanPayment, ensureAutoCardPayment]);
+  steps.push(...generate());
   writeStorageValue(
     KEYS.syncLog,
     [...log.reverse(), ...readStorageValue<CloudLogEntry[]>(KEYS.syncLog, [])].slice(0, 30),
@@ -310,21 +323,243 @@ async function run(keepalive: boolean): Promise<AppliedBatch | null> {
   // Confirm + upload the result right away so the chat side sees it.
   await exchange(true);
 
+  let undone = false;
   return {
     notes: log.filter((l) => l.result === 'ok').map((l) => l.note),
     failed: log.filter((l) => l.result !== 'ok').length,
     undo: () => {
-      for (const [key, raw] of snapshot) {
-        if (raw === null) continue;
-        try {
-          writeStorageValue(key, JSON.parse(raw));
-        } catch {
-          // was not JSON before either
-        }
-      }
+      if (undone) return;
+      undone = true;
+      undoSteps(steps);
       void syncCloud();
     },
   };
+}
+
+/* ─── Undo ───────────────────────────────────────────────────────────── */
+
+/**
+ * What one step of an applied batch changed, as it was right before and right
+ * after the step. Undone newest first, against the data as it is by then.
+ */
+type Undo =
+  /** Rows the step put in the ledger. */
+  | { kind: 'added'; ids: string[] }
+  /** Rows the step took out. `quiet`: taking them out moved no balance (keepBalances). */
+  | { kind: 'removed'; rows: Transaction[]; quiet: boolean }
+  /** Rows the step edited. */
+  | { kind: 'edited'; rows: Array<[before: Transaction, after: Transaction]> }
+  /**
+   * A list's items. `byRows`: what moved its running totals (a balance, a
+   * loan's remaining) were rows the step wrote — taking those rows out puts
+   * the totals back, so they are left to that.
+   */
+  | { kind: 'list'; key: string; before: Item[]; after: Item[]; byRows: boolean }
+  /** A whole value; `before` is its stored text, null when there was none. */
+  | { kind: 'value'; key: string; before: string | null; after: unknown };
+
+/**
+ * Totals the ledger's rows keep moving. A hand edit to one is undone as the
+ * amount it moved, so a card notice that moved the same balance since stays.
+ */
+const RUNNING: Record<string, readonly string[]> = {
+  [KEYS.accounts]: ['balance'],
+  [KEYS.loans]: ['remaining'],
+};
+
+/** The lists the generators below write besides the ledger. */
+const GENERATED = [KEYS.accounts, KEYS.loans, KEYS.recurring] as const;
+
+/** Run the generators — and keep what they wrote, so an undo takes that back too. */
+function generate(): Undo[] {
+  const ids = new Set(allTransactions().map((t) => t.id));
+  const lists = GENERATED.map((key) => ({
+    key,
+    gen: keyGeneration(key),
+    raw: window.localStorage.getItem(key),
+  }));
+  each([ensureAutoRecurring, ensureAutoLoanPayment, ensureAutoCardPayment]);
+  const out: Undo[] = [];
+  for (const l of lists) {
+    if (keyGeneration(l.key) === l.gen) continue;
+    out.push({
+      kind: 'list',
+      key: l.key,
+      before: parseList(l.raw),
+      after: readStorageValue<Item[]>(l.key, []),
+      byRows: true,
+    });
+  }
+  const added = allTransactions().filter((t) => !ids.has(t.id));
+  if (added.length > 0) out.push({ kind: 'added', ids: added.map((t) => t.id) });
+  return out;
+}
+
+function parseList(raw: string | null): Item[] {
+  try {
+    const v = raw === null ? [] : (JSON.parse(raw) as unknown);
+    return Array.isArray(v) ? (v as Item[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function undoSteps(steps: Undo[]) {
+  for (const step of [...steps].reverse()) {
+    try {
+      undoStep(step);
+    } catch {
+      // the steps before it still go back
+    }
+  }
+}
+
+function undoStep(u: Undo) {
+  if (u.kind === 'added') {
+    const have = new Set(allTransactions().map((t) => t.id));
+    // A card notice imported since may have found the row as its own charge
+    // and recorded nothing else: that row stays, or the payment is gone.
+    const log = readStorageValue<{ status?: unknown; txId?: unknown }[]>(KEYS.inboxLog, []);
+    const claimed = new Set(
+      (Array.isArray(log) ? log : []).flatMap((e) => (e?.status === 'duplicate' ? [e.txId] : [])),
+    );
+    removeTransactions(u.ids.filter((id) => have.has(id) && !claimed.has(id)));
+    return;
+  }
+  if (u.kind === 'removed') {
+    const have = new Set(allTransactions().map((t) => t.id));
+    const back = u.rows.filter((t) => !have.has(t.id));
+    if (back.length === 0) return;
+    if (!u.quiet) {
+      addTransactions(back);
+      return;
+    }
+    // Taken out without moving a balance: back the same way.
+    addTransactions(back.map((t) => ({ ...t, opening: true })));
+    patchTransactions(
+      back.filter((t) => t.opening !== true).map((t) => t.id),
+      { opening: undefined },
+    );
+    return;
+  }
+  if (u.kind === 'edited') {
+    const now = new Map(allTransactions().map((t) => [t.id, t]));
+    const edits: Array<[string, Partial<Transaction>]> = [];
+    for (const [before, after] of u.rows) {
+      const cur = now.get(before.id);
+      const patch = cur ? revertFields(before, after, cur) : null;
+      if (patch) edits.push([before.id, patch as Partial<Transaction>]);
+    }
+    // Through the ledger, so balances and a transfer's other leg follow.
+    updateTransactions(edits);
+    return;
+  }
+  if (u.kind === 'list') {
+    const cur = readStorageValue<Item[]>(u.key, []);
+    if (!Array.isArray(cur)) return;
+    const before = new Map(u.before.map((i, at) => [i.id, { item: i, at }]));
+    const after = new Map(u.after.map((i) => [i.id, i]));
+    const running = RUNNING[u.key] ?? [];
+    let changed = false;
+    const next = cur.flatMap((c) => {
+      const a = after.get(c.id);
+      if (!a) return [c];
+      const b = before.get(c.id)?.item;
+      if (!b) {
+        // Added by the step: out again, unless it was changed since.
+        if (!same(c, a)) return [c];
+        changed = true;
+        return [];
+      }
+      const patch = revertFields(b, a, c, running, u.byRows);
+      if (!patch) return [c];
+      changed = true;
+      return [withoutUndefined({ ...c, ...patch })];
+    });
+    // Items the step removed come back where they were.
+    for (const [id, { item, at }] of before) {
+      if (after.has(id) || next.some((c) => c.id === id)) continue;
+      next.splice(Math.min(at, next.length), 0, item);
+      changed = true;
+    }
+    if (changed) writeStorageValue(u.key, next);
+    return;
+  }
+  // A value written over since keeps what was written.
+  let cur: unknown;
+  try {
+    const raw = window.localStorage.getItem(u.key);
+    cur = raw === null ? undefined : JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (!same(cur, u.after)) return;
+  if (u.before === null) {
+    removeStorageValue(u.key);
+    return;
+  }
+  try {
+    writeStorageValue(u.key, JSON.parse(u.before));
+  } catch {
+    // was not JSON before either
+  }
+}
+
+/**
+ * The fields a step changed, set back — those still as the step left them; a
+ * field changed again since keeps that change. A running total is moved back
+ * by what the step moved it (or left to the rows, `byRows`).
+ */
+function revertFields(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  cur: Record<string, unknown>,
+  running: readonly string[] = [],
+  byRows = false,
+): Record<string, unknown> | null {
+  const patch: Record<string, unknown> = {};
+  let any = false;
+  for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (k === 'id' || same(before[k], after[k])) continue;
+    if (running.includes(k)) {
+      const b = before[k];
+      const a = after[k];
+      const c = cur[k];
+      if (byRows || typeof b !== 'number' || typeof a !== 'number' || typeof c !== 'number') {
+        continue;
+      }
+      patch[k] = Math.round((c - (a - b)) * 100) / 100;
+      any = true;
+      continue;
+    }
+    if (!same(cur[k], after[k])) continue;
+    patch[k] = before[k];
+    any = true;
+  }
+  return any ? patch : null;
+}
+
+/** Equal as stored: a field set to undefined is a field not there. */
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((x, i) => same(x, b[i]))
+    );
+  }
+  const ra = a as Record<string, unknown>;
+  const rb = b as Record<string, unknown>;
+  const ka = Object.keys(ra).filter((k) => ra[k] !== undefined);
+  const kb = Object.keys(rb).filter((k) => rb[k] !== undefined);
+  return ka.length === kb.length && ka.every((k) => same(ra[k], rb[k]));
+}
+
+function withoutUndefined<T extends Record<string, unknown>>(o: T): T {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 }
 
 /* ─── Remote edits ───────────────────────────────────────────────────── */
@@ -333,17 +568,32 @@ type Item = { id: string } & Record<string, unknown>;
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
-const isItem = (v: unknown): v is Item => isObject(v) && typeof v.id === 'string' && v.id !== '';
+/** Every ledger the app has: a row or item filed under any other one breaks the screens that index by it. */
+const isScope = (v: unknown) => v === undefined || v === 'personal' || v === 'business';
+const isItem = (v: unknown): v is Item =>
+  isObject(v) && typeof v.id === 'string' && v.id !== '' && isScope(v.scope);
 const isIds = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((x) => typeof x === 'string');
 const isTx = (v: unknown): v is Transaction =>
   isItem(v) &&
   typeof v.date === 'string' &&
+  Number.isFinite(Date.parse(v.date)) &&
   typeof v.amount === 'number' &&
   Number.isFinite(v.amount) &&
   typeof v.acc === 'string' &&
   typeof v.cat === 'string' &&
   typeof v.merchant === 'string';
+
+/**
+ * Whole values a remote `set` may write, made whole the way their stores read
+ * them — a partial 원칙 object would otherwise reach screens that expect every
+ * field. Undefined: not a value this key can hold.
+ */
+const NORMALIZE: Record<string, (v: unknown) => unknown> = {
+  principles: (v) => normalizePrinciples(v),
+  profile: (v) => normalizeProfile(v),
+  taxpayerType: (v) => (typeof v === 'string' && Object.hasOwn(TAXPAYER_LABEL, v) ? v : undefined),
+};
 
 /**
  * A loan or 정기결제 that arrives without a cursor would be back-filled for the
@@ -381,11 +631,19 @@ function stampNew<T extends { id: string }>(key: string, items: T[], known: Set<
  * or, for `set`, also budgets / profile / businessProfile / yearlyGoals / taxpayerType.
  */
 export function applyRemoteOp(op: unknown): string {
+  return applyOp(op).result;
+}
+
+type Applied = { result: string; undo: Undo[] };
+const fail = (result: string): Applied => ({ result, undo: [] });
+const ok = (...undo: Undo[]): Applied => ({ result: 'ok', undo });
+
+function applyOp(op: unknown): Applied {
   try {
-    if (!isObject(op) || typeof op.type !== 'string') return 'error: not an op';
+    if (!isObject(op) || typeof op.type !== 'string') return fail('error: not an op');
 
     if (op.type === 'tx.add') {
-      if (!Array.isArray(op.items) || !op.items.every(isTx)) return 'error: bad transactions';
+      if (!Array.isArray(op.items) || !op.items.every(isTx)) return fail('error: bad transactions');
       const have = new Set(allTransactions().map((t) => t.id));
       const fresh: Transaction[] = [];
       for (const t of op.items as Transaction[]) {
@@ -394,13 +652,15 @@ export function applyRemoteOp(op: unknown): string {
         fresh.push(op.keepBalances === true ? { ...t, opening: true } : t);
       }
       addTransactions(fresh);
-      return 'ok';
+      return ok({ kind: 'added', ids: fresh.map((t) => t.id) });
     }
     if (op.type === 'tx.remove') {
-      if (!isIds(op.ids)) return 'error: bad ids';
-      if (op.keepBalances === true) {
+      if (!isIds(op.ids)) return fail('error: bad ids');
+      const quiet = op.keepBalances === true;
+      const all = allTransactions();
+      const was = new Map(all.map((t) => [t.id, t]));
+      if (quiet) {
         const ids = new Set(op.ids);
-        const all = allTransactions();
         const pairs = new Set(
           all.filter((t) => ids.has(t.id) && t.transferPairId).map((t) => t.transferPairId),
         );
@@ -409,73 +669,85 @@ export function applyRemoteOp(op: unknown): string {
           .map((t) => t.id);
         patchTransactions(legs, { opening: true });
       }
-      removeTransactions(op.ids);
-      return 'ok';
+      const removed = removeTransactions(op.ids);
+      return ok({ kind: 'removed', rows: removed.map((t) => was.get(t.id) ?? t), quiet });
     }
     if (op.type === 'tx.patch') {
-      if (typeof op.id !== 'string' || !isObject(op.patch)) return 'error: bad patch';
-      const old = allTransactions().find((t) => t.id === op.id);
-      if (!old) return `error: no transaction ${op.id}`;
+      if (typeof op.id !== 'string' || !isObject(op.patch)) return fail('error: bad patch');
+      const all = allTransactions();
+      const old = all.find((t) => t.id === op.id);
+      if (!old) return fail(`error: no transaction ${op.id}`);
       const patch = { ...op.patch } as Partial<Transaction>;
       delete patch.id;
-      if (!isTx({ ...old, ...patch, id: old.id })) return 'error: bad patch';
+      if (!isTx({ ...old, ...patch, id: old.id })) return fail('error: bad patch');
+      // A transfer's other leg follows the edit.
+      const legs = all.filter(
+        (t) => t.id === old.id || (!!old.transferPairId && t.transferPairId === old.transferPairId),
+      );
       updateTransaction(old.id, patch);
-      return 'ok';
+      const now = new Map(allTransactions().map((t) => [t.id, t]));
+      const rows: Array<[Transaction, Transaction]> = [];
+      for (const t of legs) {
+        const after = now.get(t.id);
+        if (after) rows.push([t, after]);
+      }
+      return ok({ kind: 'edited', rows });
     }
 
-    if (typeof op.key !== 'string') return 'error: no key';
+    if (typeof op.key !== 'string') return fail('error: no key');
     if (op.type === 'set') {
-      const storageKey = LISTS[op.key] ?? VALUES[op.key];
-      if (!storageKey) return `error: unknown key ${op.key}`;
-      if (LISTS[op.key] && !(Array.isArray(op.value) && op.value.every(isItem))) {
-        return 'error: bad list';
+      const listKey = LISTS[op.key];
+      const storageKey = listKey ?? VALUES[op.key];
+      if (!storageKey) return fail(`error: unknown key ${op.key}`);
+      if (listKey && !(Array.isArray(op.value) && op.value.every(isItem))) {
+        return fail('error: bad list');
       }
-      if (op.value === undefined || op.value === null) return 'error: no value';
-      const known = LISTS[op.key]
-        ? new Set(readStorageValue<Item[]>(storageKey, []).map((i) => i.id))
-        : new Set<string>();
-      writeStorageValue(
-        storageKey,
-        LISTS[op.key] ? stampNew(op.key, op.value as Item[], known) : op.value,
-      );
-      return 'ok';
+      if (op.value === undefined || op.value === null) return fail('error: no value');
+      if (listKey) {
+        const before = readStorageValue<Item[]>(storageKey, []);
+        const next = stampNew(op.key, op.value as Item[], new Set(before.map((i) => i.id)));
+        writeStorageValue(storageKey, next);
+        return ok({ kind: 'list', key: storageKey, before, after: next, byRows: false });
+      }
+      const value = NORMALIZE[op.key] ? NORMALIZE[op.key](op.value) : op.value;
+      if (value === undefined) return fail('error: bad value');
+      const before = window.localStorage.getItem(storageKey);
+      writeStorageValue(storageKey, value);
+      return ok({ kind: 'value', key: storageKey, before, after: value });
     }
 
     const storageKey = LISTS[op.key];
-    if (!storageKey) return `error: unknown key ${op.key}`;
+    if (!storageKey) return fail(`error: unknown key ${op.key}`);
     const list = readStorageValue<Item[]>(storageKey, []);
+    const wrote = (next: Item[]) => {
+      writeStorageValue(storageKey, next);
+      return ok({ kind: 'list', key: storageKey, before: list, after: next, byRows: false });
+    };
     if (op.type === 'upsert') {
-      if (!Array.isArray(op.items) || !op.items.every(isItem)) return 'error: bad items';
+      if (!Array.isArray(op.items) || !op.items.every(isItem)) return fail('error: bad items');
       const incoming = new Map((op.items as Item[]).map((i) => [i.id, i]));
       const next = list.map((i) => incoming.get(i.id) ?? i);
       const known = new Set(list.map((i) => i.id));
       for (const i of stampNew(op.key, [...incoming.values()], known)) {
         if (!known.has(i.id)) next.push(i);
       }
-      writeStorageValue(storageKey, next);
-      return 'ok';
+      return wrote(next);
     }
     if (op.type === 'patch') {
-      if (typeof op.id !== 'string' || !isObject(op.patch)) return 'error: bad patch';
-      if (!list.some((i) => i.id === op.id)) return `error: no ${op.key} item ${op.id}`;
-      const patch = op.patch;
-      writeStorageValue(
-        storageKey,
-        list.map((i) => (i.id === op.id ? { ...i, ...patch, id: i.id } : i)),
-      );
-      return 'ok';
+      if (typeof op.id !== 'string' || !isObject(op.patch)) return fail('error: bad patch');
+      const target = list.find((i) => i.id === op.id);
+      if (!target) return fail(`error: no ${op.key} item ${op.id}`);
+      const merged = { ...target, ...op.patch, id: target.id };
+      if (!isItem(merged)) return fail('error: bad patch');
+      return wrote(list.map((i) => (i.id === op.id ? merged : i)));
     }
     if (op.type === 'remove') {
-      if (!isIds(op.ids)) return 'error: bad ids';
+      if (!isIds(op.ids)) return fail('error: bad ids');
       const ids = new Set(op.ids);
-      writeStorageValue(
-        storageKey,
-        list.filter((i) => !ids.has(i.id)),
-      );
-      return 'ok';
+      return wrote(list.filter((i) => !ids.has(i.id)));
     }
-    return `error: unknown op ${op.type}`;
+    return fail(`error: unknown op ${op.type}`);
   } catch (e) {
-    return `error: ${e instanceof Error ? e.message : 'failed'}`;
+    return fail(`error: ${e instanceof Error ? e.message : 'failed'}`);
   }
 }

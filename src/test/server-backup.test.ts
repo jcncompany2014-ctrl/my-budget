@@ -292,7 +292,8 @@ describe('the backup file, spliced from the stored text', () => {
     const expected = { ...exportAll(), exportedAt: at } as Record<string, unknown>;
     delete expected.inboxKey;
     expect(doc).toEqual(expected);
-    expect(doc.mode).toBeNull();
+    // Kept as plain text, it travels as a string — a restore writes it back as one.
+    expect(doc.mode).toBe('business');
     expect(doc.events).toEqual([]);
     // The local copy keeps the address, as a file backup does.
     expect(JSON.parse(backupDocument({ withInboxKey: true }).text).inboxKey).toBe(KEY);

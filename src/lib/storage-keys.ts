@@ -44,6 +44,9 @@ export const KEYS = {
   cardIgnore: 'asset/card-ignore/v1',
   /** Auto-record paused: the address is kept (and the server backup with it), the queue is not pulled. */
   inboxPaused: 'asset/inbox-paused/v1',
+  // Generators' last run, plain text (lib/auto-recurring.ts, lib/auto-loan-payment.ts)
+  autoRecurringLast: 'asset/auto-recurring-last/v1',
+  autoLoanLast: 'asset/auto-loan-last/v1',
   // Cloud mirror + remote edits (lib/cloud-sync.ts)
   syncKey: 'asset/sync-key/v1',
   syncOff: 'asset/sync-off/v1',

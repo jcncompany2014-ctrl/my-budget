@@ -1,7 +1,8 @@
 'use client';
 
+import { fallbackCategory } from '@/lib/auto-categorize';
 import { CATEGORIES } from '@/lib/categories';
-import type { Account, Scope, Transaction } from '@/lib/types';
+import type { Account, CustomCategory, Scope, Transaction } from '@/lib/types';
 
 export type CsvContext = {
   accounts: Account[];
@@ -9,9 +10,21 @@ export type CsvContext = {
   scope: Scope;
   /** Rows already in the ledger — the same row is not imported twice. */
   existing: Transaction[];
+  /** My own categories, matched by name after the built-in ones. */
+  customCategories?: CustomCategory[];
 };
 
 export type CsvResult = { rows: Transaction[]; skipped: number };
+
+/** 출금 / 출금액 / 출금(원) / 찾으신금액 — a statement's money-out column. */
+const OUT_COLUMN = /^(출금|찾으신)\s*(금액|액)?\s*(\(.*\))?$/;
+/** 입금 / 입금액 / 입금(원) / 맡기신금액 — its money-in column. */
+const IN_COLUMN = /^(입금|맡기신)\s*(금액|액)?\s*(\(.*\))?$/;
+
+const toNumber = (s: string) => {
+  const v = Number(s.replace(/[^\d.-]/g, ''));
+  return Number.isFinite(v) ? v : 0;
+};
 
 /**
  * Parses a CSV export (this app's own, or a bank/card statement with the same
@@ -23,8 +36,10 @@ export type CsvResult = { rows: Transaction[]; skipped: number };
  *
  * - 구분 decides the sign when it says 지출/출금 or 수입/입금; a statement that
  *   lists spending as positive numbers still comes in as spending.
- * - 카테고리 and 계좌 are matched by name; unknown ones fall back to a general
- *   category and the main account of the ledger.
+ * - A bank statement with separate 출금 and 입금 columns is read by column: a
+ *   row with an amount in both, or in neither, is skipped.
+ * - 카테고리 and 계좌 are matched by name — a refund keeps its category, minus
+ *   or plus. Unknown ones fall back to 기타 and the main account of the ledger.
  * - A row already present (same minute, amount, merchant and account) is skipped,
  *   so importing a file twice changes nothing.
  */
@@ -47,12 +62,19 @@ export function parseTransactionsCSV(text: string, ctx: CsvContext): CsvResult {
   const catI = idx('카테고리', '분류', 'cat');
   const merchantI = idx('소비처', '거래처', '가맹점', '내용', '적요', 'merchant');
   const memoI = idx('메모', 'memo');
-  const amountI = idx('금액', 'amount');
+  const outI = header.findIndex((h) => OUT_COLUMN.test(h));
+  const inI = header.findIndex((h) => IN_COLUMN.test(h));
+  const split = outI >= 0 && inI >= 0;
+  const amountI = split ? -1 : idx('금액', 'amount');
   const accI = idx('계좌', '카드', 'account');
-  if (dateI < 0 || amountI < 0) return { rows: [], skipped: 0 };
+  if (dateI < 0 || (!split && amountI < 0)) return { rows: [], skipped: 0 };
 
   const catByName = new Map<string, string>();
   for (const c of Object.values(CATEGORIES)) catByName.set(`${c.scope}:${c.name}`, c.id);
+  for (const c of ctx.customCategories ?? []) {
+    const key = `${c.scope}:${c.name}`;
+    if (!catByName.has(key)) catByName.set(key, c.id);
+  }
   const accByName = new Map(ctx.accounts.map((a) => [a.name.trim(), a]));
   const mainOf = (scope: Scope) => {
     const mine = ctx.accounts.filter((a) => a.scope === scope && a.type !== 'receivable');
@@ -69,17 +91,24 @@ export function parseTransactionsCSV(text: string, ctx: CsvContext): CsvResult {
   for (let i = 1; i < lines.length; i++) {
     const cols = parseCSVLine(lines[i]);
     const cell = (at: number) => (at >= 0 ? (cols[at] ?? '').trim() : '');
-    const raw = Number(cell(amountI).replace(/[^\d.-]/g, ''));
     const date = parseFlexibleDate(cell(dateI), cell(timeI));
-    if (!date || !raw) {
+    let amount: number;
+    if (split) {
+      const paid = Math.abs(toNumber(cell(outI)));
+      const got = Math.abs(toNumber(cell(inI)));
+      amount = paid > 0 && got === 0 ? -paid : got > 0 && paid === 0 ? got : 0;
+    } else {
+      const raw = toNumber(cell(amountI));
+      const type = cell(typeI);
+      // A lone 출금 or 입금 column says which way its money went.
+      const out = amountI === outI || /지출|출금|결제|expense|debit/i.test(type);
+      const into = amountI === inI || /수입|입금|income|credit/i.test(type);
+      amount = out ? -Math.abs(raw) : into ? Math.abs(raw) : raw;
+    }
+    if (!date || !amount) {
       skipped++;
       continue;
     }
-
-    const type = cell(typeI);
-    const out = /지출|출금|결제|expense|debit/i.test(type);
-    const into = /수입|입금|income|credit/i.test(type);
-    const amount = out ? -Math.abs(raw) : into ? Math.abs(raw) : raw;
 
     const account = accByName.get(cell(accI)) ?? mainOf(ctx.scope);
     if (!account) {
@@ -87,20 +116,14 @@ export function parseTransactionsCSV(text: string, ctx: CsvContext): CsvResult {
       continue;
     }
     const scope = account.scope;
-    const named = catByName.get(`${scope}:${cell(catI)}`);
-    const kindFits = named
-      ? (CATEGORIES[named].kind === 'income') === amount > 0 || /이체/.test(type)
-      : false;
+    const catName = cell(catI);
+    // Business 대출 이자 is filed under the one 대출 이자 category there is.
     const cat =
-      named && kindFits
-        ? named
-        : amount > 0
-          ? scope === 'business'
-            ? 'biz_other'
-            : 'income'
-          : scope === 'business'
-            ? 'biz_etc'
-            : 'living';
+      catByName.get(`${scope}:${catName}`) ??
+      (scope === 'business' && catName === CATEGORIES.loan_payment.name
+        ? 'loan_payment'
+        : undefined) ??
+      fallbackCategory(scope, amount > 0 ? 'income' : 'expense');
 
     const tx: Transaction = {
       id: `imp-${stamp}-${i}`,
@@ -177,9 +200,12 @@ function parseFlexibleDate(dateStr: string, timeStr: string): string | null {
     dateStr.match(/(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일/);
   if (!m) return null;
   const rest = dateStr.slice((m.index ?? 0) + m[0].length);
-  const t = (timeStr || rest).match(/(오후|PM)?\s*(\d{1,2}):(\d{2})/i);
+  const t = (timeStr || rest).match(/(오전|오후|AM|PM)?\s*(\d{1,2}):(\d{2})/i);
   let hour = t ? Number(t[2]) : 12;
-  if (t?.[1] && hour < 12) hour += 12;
+  const pm = !!t?.[1] && /오후|pm/i.test(t[1]);
+  if (pm && hour < 12) hour += 12;
+  // 오전 12:30 is half past midnight.
+  if (t?.[1] && !pm && hour === 12) hour = 0;
   const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), hour, t ? Number(t[3]) : 0, 0);
   if (Number.isNaN(d.getTime()) || d.getMonth() !== Number(m[2]) - 1) return null;
   return d.toISOString();

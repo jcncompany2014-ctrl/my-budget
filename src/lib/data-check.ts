@@ -1,11 +1,12 @@
 'use client';
 
-import { CATEGORIES } from '@/lib/categories';
+import { fallbackCategory } from '@/lib/auto-categorize';
+import { CATEGORIES, isRevenueCategory } from '@/lib/categories';
 import { localDayKey } from '@/lib/dates';
 import { isSpendingCategory } from '@/lib/format';
 import { KEYS } from '@/lib/storage-keys';
 import { readStorageValue, writeStorageValue } from '@/lib/store-factory';
-import type { Account, CustomCategory, Transaction } from '@/lib/types';
+import type { Account, CustomCategory, Scope, Transaction } from '@/lib/types';
 
 export type IntegrityIssue = {
   /** Stable id so a row can be repaired in isolation. */
@@ -52,32 +53,36 @@ export function checkDataIntegrity(): IntegrityReport {
   const accIds = new Set(accounts.map((a) => a.id));
   const validCatIds = new Set([...Object.keys(CATEGORIES), ...customCats.map((c) => c.id)]);
   // A personal row must not land on a business account (or the other way round).
-  const fallbackAcc = (scope: 'personal' | 'business') => {
+  const mainOf = (scope: Scope) => {
     const mine = accounts.filter((a) => (a.scope ?? 'personal') === scope);
     return (mine.find((a) => a.main) ?? mine.find((a) => a.type !== 'receivable') ?? mine[0])?.id;
+  };
+  const fallbackAcc: Record<Scope, string | undefined> = {
+    personal: mainOf('personal'),
+    business: mainOf('business'),
   };
 
   const issues: IntegrityIssue[] = [];
 
-  // 1) Each tx points at a real account.
+  // 1) Rows of an account that was deleted. Deleting an account keeps its rows
+  // on purpose, so this is a note, not an error. Moving one is offered as
+  // history only (see applyRepairs) — never for a transfer leg, which would
+  // end up moving money from an account to itself.
   for (const t of txs) {
-    if (t.acc && !accIds.has(t.acc)) {
-      issues.push({
-        id: `acc-${t.id}`,
-        severity: 'error',
-        title: '존재하지 않는 계좌의 거래',
-        detail: `${t.merchant} · ${localDayKey(t.date)} · 계좌 ID ${t.acc}`,
-        kind: 'tx_unknown_account',
-        refId: t.id,
-        repair: fallbackAcc(t.scope ?? 'personal')
-          ? {
-              type: 'reassign_account',
-              txId: t.id,
-              toAccId: fallbackAcc(t.scope ?? 'personal') as string,
-            }
-          : undefined,
-      });
-    }
+    if (!t.acc || accIds.has(t.acc)) continue;
+    // A 대납 row was paid with personal money, whichever ledger it is filed in.
+    const to = t.transferPairId
+      ? undefined
+      : fallbackAcc[t.reimburse ? 'personal' : (t.scope ?? 'personal')];
+    issues.push({
+      id: `acc-${t.id}`,
+      severity: 'warning',
+      title: '삭제된 계좌의 거래',
+      detail: `${t.merchant} · ${localDayKey(t.date)}`,
+      kind: 'tx_unknown_account',
+      refId: t.id,
+      repair: to ? { type: 'reassign_account', txId: t.id, toAccId: to } : undefined,
+    });
   }
 
   // 2) Each tx points at a real category (built-in or custom).
@@ -93,14 +98,7 @@ export function checkDataIntegrity(): IntegrityReport {
         repair: {
           type: 'reassign_category',
           txId: t.id,
-          toCatId:
-            (t.scope ?? 'personal') === 'business'
-              ? t.amount > 0
-                ? 'biz_other'
-                : 'biz_etc'
-              : t.amount > 0
-                ? 'income'
-                : 'living',
+          toCatId: fallbackCategory(t.scope ?? 'personal', t.amount > 0 ? 'income' : 'expense'),
         },
       });
     }
@@ -129,11 +127,12 @@ export function checkDataIntegrity(): IntegrityReport {
 
   // 4) Money going out under an income category. The reverse — money coming in
   // under a spending category — is a refund or a cancelled card payment, and
-  // transfers, savings and balance corrections go both ways by design.
+  // transfers, savings and balance corrections go both ways by design. So is a
+  // refunded sale: a minus under a 매출 category is lower 매출.
   for (const t of txs) {
     if (t.transferPairId || !isSpendingCategory(t.cat)) continue;
     const c = CATEGORIES[t.cat];
-    if (c?.kind === 'income' && t.amount < 0) {
+    if (c?.kind === 'income' && t.amount < 0 && !isRevenueCategory(t.cat)) {
       issues.push({
         id: `sign-${t.id}`,
         severity: 'warning',
@@ -161,37 +160,56 @@ export function checkDataIntegrity(): IntegrityReport {
   };
 }
 
+type Repair = NonNullable<IntegrityIssue['repair']>;
+
+function fixOf(r: Repair): (t: Transaction) => Transaction {
+  // History on the account it moves to: its amount left with the deleted
+  // account, so deleting or editing it later must not move this one.
+  if (r.type === 'reassign_account') return (t) => ({ ...t, acc: r.toAccId, opening: true });
+  if (r.type === 'reassign_category') return (t) => ({ ...t, cat: r.toCatId });
+  return (t) => {
+    const lone = { ...t };
+    delete lone.transferPairId;
+    delete lone.transferTo;
+    delete lone.transferCrossMode;
+    return lone;
+  };
+}
+
 /**
- * Apply a single repair. Balances are left alone: they are entered by hand and
- * a row that pointed nowhere never moved one. Returns true if the issue was
- * acted on.
+ * Apply repairs — one read and one write of the ledger however many there
+ * are. Balances are left alone: they are entered by hand, and a row that
+ * pointed nowhere never moved one anyone still has. Returns how many of the
+ * issues were acted on.
  *
  * Writes go through the store layer — a raw localStorage write left the
  * in-memory ledger stale, and the next add or delete wrote the old rows back.
  */
-export function applyRepair(issue: IntegrityIssue): boolean {
-  if (!issue.repair) return false;
-  const r = issue.repair;
-  const txs = readStorageValue<Transaction[]>(KEYS.transactions, []);
-  const patch = (fix: (t: Transaction) => Transaction) => {
-    if (!txs.some((t) => t.id === r.txId)) return false;
-    writeStorageValue(
-      KEYS.transactions,
-      txs.map((t) => (t.id === r.txId ? fix(t) : t)),
+export function applyRepairs(issues: readonly IntegrityIssue[]): number {
+  const byRow = new Map<string, { fix: (t: Transaction) => Transaction; n: number }>();
+  for (const issue of issues) {
+    if (!issue.repair) continue;
+    const fix = fixOf(issue.repair);
+    const prev = byRow.get(issue.repair.txId);
+    byRow.set(
+      issue.repair.txId,
+      prev ? { fix: (t) => fix(prev.fix(t)), n: prev.n + 1 } : { fix, n: 1 },
     );
-    return true;
-  };
-
-  if (r.type === 'reassign_account') return patch((t) => ({ ...t, acc: r.toAccId }));
-  if (r.type === 'reassign_category') return patch((t) => ({ ...t, cat: r.toCatId }));
-  if (r.type === 'unpair_transfer') {
-    return patch((t) => {
-      const lone = { ...t };
-      delete lone.transferPairId;
-      delete lone.transferTo;
-      delete lone.transferCrossMode;
-      return lone;
-    });
   }
-  return false;
+  if (byRow.size === 0) return 0;
+  const txs = readStorageValue<Transaction[]>(KEYS.transactions, []);
+  let done = 0;
+  const next = txs.map((t) => {
+    const r = byRow.get(t.id);
+    if (!r) return t;
+    done += r.n;
+    return r.fix(t);
+  });
+  if (done > 0) writeStorageValue(KEYS.transactions, next);
+  return done;
+}
+
+/** Apply one repair. True if the issue was acted on. */
+export function applyRepair(issue: IntegrityIssue): boolean {
+  return applyRepairs([issue]) > 0;
 }
