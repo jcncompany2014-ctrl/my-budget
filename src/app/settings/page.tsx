@@ -45,7 +45,7 @@ import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Sheet from '@/components/ui/Sheet';
 import { lastAutoBackupAt, restoreLastAutoBackup } from '@/lib/auto-backup';
-import { clearAll, downloadBackup, importBackup } from '@/lib/backup';
+import { clearAll, downloadBackup, importBackup, unreadableRows } from '@/lib/backup';
 import { cloudSyncConfigured } from '@/lib/cloud-sync';
 import { downloadCSV, transactionsToCSV } from '@/lib/csv';
 import { parseTransactionsCSV } from '@/lib/csv-import';
@@ -120,6 +120,21 @@ export default function SettingsPage() {
     setServerDays(list);
   };
 
+  /**
+   * After a restore: what came back — with the rows left out because they
+   * could not be read, if any, and then time to read that — and a reload, so
+   * every screen starts from the restored data.
+   */
+  const restored = (message: string, unreadable: number) => {
+    const left = unreadable > 0;
+    toast.show(
+      left ? `${message} · ${unreadable.toLocaleString('ko-KR')}건은 읽지 못해 뺐어요` : message,
+      left ? 'info' : 'success',
+    );
+    // Long enough for the toast to be seen.
+    setTimeout(() => window.location.reload(), left ? 1800 : 400);
+  };
+
   const onServerRestore = async (id: string) => {
     if (!inboxKey) return;
     const got = await fetchServerBackup(inboxKey, id);
@@ -128,17 +143,25 @@ export default function SettingsPage() {
       toast.show('백업을 가져오지 못했어요', 'error');
       return;
     }
-    restoreServerBackup(data, inboxKey);
-    toast.show(`${describeBackup(data)} 복원 완료`, 'success');
-    setTimeout(() => window.location.reload(), 400);
+    const unreadable = unreadableRows(data);
+    try {
+      restoreServerBackup(data, inboxKey);
+    } catch {
+      toast.show('백업으로 복원하지 못했어요', 'error');
+      return;
+    }
+    restored(
+      unreadable > 0
+        ? `거래 ${(data.transactions.length - unreadable).toLocaleString('ko-KR')}건 복원 완료`
+        : `${describeBackup(data)} 복원 완료`,
+      unreadable,
+    );
   };
 
   const onImport = async (file: File) => {
     try {
       const r = await importBackup(file);
-      toast.show(`거래 ${r.transactions}건 복원 완료`, 'success');
-      // Long enough for the toast to be seen, as the other restores do.
-      setTimeout(() => window.location.reload(), 400);
+      restored(`거래 ${r.transactions.toLocaleString('ko-KR')}건 복원 완료`, r.unreadable);
     } catch (e) {
       toast.show(e instanceof Error ? e.message : '복원 실패', 'error');
     }
@@ -475,11 +498,16 @@ export default function SettingsPage() {
         onCancel={() => setConfirming(null)}
         onConfirm={() => {
           setConfirming(null);
-          if (restoreLastAutoBackup()) {
-            toast.show('자동 백업으로 복원 완료', 'success');
-            setTimeout(() => window.location.reload(), 400);
-          } else {
+          const r = restoreLastAutoBackup();
+          if (typeof r === 'object') {
+            restored('자동 백업으로 복원 완료', r.unreadable);
+          } else if (r === 'none') {
             toast.show('자동 백업이 없어요', 'info');
+          } else {
+            toast.show(
+              r === 'unreadable' ? '자동 백업을 읽지 못했어요' : '자동 백업으로 복원하지 못했어요',
+              'error',
+            );
           }
         }}
       />

@@ -1,6 +1,6 @@
 'use client';
 
-import { applyBackup } from '@/lib/backup';
+import { applyBackup, type ImportResult } from '@/lib/backup';
 import { AUTO_BACKUP_KEY as KEY, AUTO_BACKUP_META_KEY as META_KEY } from '@/lib/safe-storage';
 import { backupDocument, serverBackupActive } from '@/lib/server-backup';
 
@@ -42,16 +42,27 @@ export function lastAutoBackupAt(): Date | null {
   }
 }
 
-/** Restore the local copy through the same path as a backup file (late notices kept, queue re-read). */
-export function restoreLastAutoBackup(): boolean {
-  if (typeof window === 'undefined') return false;
+/**
+ * Restore the local copy through the same path as a backup file (late notices
+ * kept, queue re-read). What was restored — or 'none' when there is no copy,
+ * 'unreadable' when the copy cannot be read, 'failed' when it could not be
+ * written back.
+ */
+export function restoreLastAutoBackup(): ImportResult | 'none' | 'unreadable' | 'failed' {
+  if (typeof window === 'undefined') return 'none';
   const raw = window.localStorage.getItem(KEY);
-  if (!raw) return false;
+  if (!raw) return 'none';
+  let parsed: unknown;
   try {
-    applyBackup(JSON.parse(raw));
-    return true;
+    parsed = JSON.parse(raw);
   } catch {
-    return false;
+    return 'unreadable';
+  }
+  if (!parsed || typeof parsed !== 'object') return 'unreadable';
+  try {
+    return applyBackup(parsed);
+  } catch {
+    return 'failed';
   }
 }
 

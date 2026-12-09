@@ -113,7 +113,11 @@ export function downloadBackup(): Promise<boolean> {
   return saveFile(`가계부-백업-${localDayKey(new Date())}.json`, blob);
 }
 
-export type ImportResult = { transactions: number } & Record<string, number>;
+export type ImportResult = {
+  transactions: number;
+  /** Rows of the file left out: the screens could not show them (see isRow). */
+  unreadable: number;
+} & Record<string, number>;
 
 /**
  * Notices are acknowledged (deleted from the server) once a backup holds their
@@ -211,6 +215,21 @@ function isRow(v: unknown): boolean {
   );
 }
 
+/** The rows a backup lists, or null when it lists none (the ledger then stays as it is). */
+function rowsOf(parsed: unknown): unknown[] | null {
+  if (Array.isArray(parsed)) return parsed;
+  if (!parsed || typeof parsed !== 'object') return null;
+  const rows = (parsed as { transactions?: unknown }).transactions;
+  return Array.isArray(rows) ? rows : null;
+}
+
+/** How many rows of a backup a restore leaves out because the screens could not show them. */
+export function unreadableRows(parsed: unknown): number {
+  let n = 0;
+  for (const t of rowsOf(parsed) ?? []) if (!isRow(t)) n++;
+  return n;
+}
+
 /**
  * A ledger name the app knows. Another spelling ('Business') is read as the
  * one it means, anything else as 개인 — where the row shows and can be fixed,
@@ -225,9 +244,14 @@ function withScope<T>(x: T): T {
 }
 
 /**
- * Replace the stored data with a parsed backup. Throws when it is not one —
- * before anything is written, so a bad file never half-restores. Only what the
- * file contains is written — a key it lacks keeps its value.
+ * Replace the stored data with a parsed backup. Only what the file contains is
+ * written — a key it lacks keeps its value.
+ *
+ * A row the screens could not show (an old remote edit's date this browser
+ * does not read, an amount stored as null) is left out and counted in
+ * `unreadable`: one bad row must not keep the rest of a backup from coming
+ * back. Throws — before anything is written — when the file is not a backup:
+ * not an object, or rows of which not one can be read.
  */
 export function applyBackup(parsed: unknown): ImportResult {
   let body: Record<string, unknown>;
@@ -239,14 +263,19 @@ export function applyBackup(parsed: unknown): ImportResult {
     throw new Error('잘못된 백업 파일이에요');
   }
 
-  const fileTx = Array.isArray(body.transactions)
-    ? ((body.transactions as unknown[]).map(withScope) as Transaction[])
-    : null;
-  if (fileTx && !fileTx.every(isRow)) throw new Error('잘못된 백업 파일이에요');
+  const listed = rowsOf(body);
+  const readable = listed?.filter(isRow) ?? null;
+  if (listed && listed.length > 0 && readable?.length === 0) {
+    throw new Error('잘못된 백업 파일이에요');
+  }
+  const fileTx = readable ? (readable.map(withScope) as Transaction[]) : null;
   const dev = fromDevice(body, fileTx);
   const gone = fileTx?.filter((t) => dev.cancelled.has(t.id)) ?? [];
 
-  const result: ImportResult = { transactions: 0 };
+  const result: ImportResult = {
+    transactions: 0,
+    unreadable: (listed?.length ?? 0) - (fileTx?.length ?? 0),
+  };
   for (const p of PERSISTED) {
     let value = body[p.field];
     if (p.text) {
@@ -257,10 +286,16 @@ export function applyBackup(parsed: unknown): ImportResult {
     if (!fitsShape(p.shape, value)) continue;
     if (p.key === KEYS.transactions && fileTx) {
       value = [...dev.rows, ...fileTx.filter((t) => !dev.cancelled.has(t.id))];
-    } else if (p.key === KEYS.accounts) {
-      value = withDeltas((value as Account[]).map(withScope), dev.rows, gone);
-    } else if (p.key === KEYS.inboxLog && dev.log) {
-      value = [...dev.log, ...(value as unknown[])];
+    } else if (Array.isArray(value)) {
+      // Every list whose items name a ledger — accounts, 정기결제, 대출, 마이너스
+      // 통장, 보류함 …: an item filed under another spelling would hand it on to
+      // each row its generator posts.
+      value = value.map(withScope);
+      if (p.key === KEYS.accounts) {
+        value = withDeltas(value as Account[], dev.rows, gone);
+      } else if (p.key === KEYS.inboxLog && dev.log) {
+        value = [...dev.log, ...(value as unknown[])];
+      }
     }
     writeStorageValue(p.key, value);
     if (Array.isArray(value)) result[p.field] = value.length;

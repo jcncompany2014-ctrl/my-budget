@@ -2,6 +2,7 @@
 
 import { fallbackCategory } from '@/lib/auto-categorize';
 import { CATEGORIES } from '@/lib/categories';
+import { interestCategory } from '@/lib/loans';
 import type { Account, CustomCategory, Scope, Transaction } from '@/lib/types';
 
 export type CsvContext = {
@@ -38,6 +39,8 @@ const toNumber = (s: string) => {
  *   lists spending as positive numbers still comes in as spending.
  * - A bank statement with separate 출금 and 입금 columns is read by column: a
  *   row with an amount in both, or in neither, is skipped.
+ * - One amount column with no 구분 and no minus anywhere is a card statement's
+ *   이용금액: on a card account, what it lists was spent.
  * - 카테고리 and 계좌 are matched by name — a refund keeps its category, minus
  *   or plus. Unknown ones fall back to 기타 and the main account of the ledger.
  * - A row already present (same minute, amount, merchant and account) is skipped,
@@ -85,11 +88,20 @@ export function parseTransactionsCSV(text: string, ctx: CsvContext): CsvResult {
     `${t.date.slice(0, 16)}|${t.amount}|${t.merchant}|${t.acc}`;
   const seen = new Set(ctx.existing.map(fingerprint));
 
+  const records = lines.map((line, i) => (i === 0 ? [] : parseCSVLine(line)));
+  // Nothing says which way the money went, and nothing is signed.
+  const unsigned =
+    !split &&
+    typeI < 0 &&
+    amountI !== outI &&
+    amountI !== inI &&
+    !records.some((cols) => toNumber(cols[amountI] ?? '') < 0);
+
   const stamp = Date.now().toString(36);
   const rows: Transaction[] = [];
   let skipped = 0;
   for (let i = 1; i < lines.length; i++) {
-    const cols = parseCSVLine(lines[i]);
+    const cols = records[i];
     const cell = (at: number) => (at >= 0 ? (cols[at] ?? '').trim() : '');
     const date = parseFlexibleDate(cell(dateI), cell(timeI));
     let amount: number;
@@ -115,13 +127,16 @@ export function parseTransactionsCSV(text: string, ctx: CsvContext): CsvResult {
       skipped++;
       continue;
     }
+    // A card statement lists what was charged.
+    if (unsigned && account.type === 'card') amount = -amount;
     const scope = account.scope;
     const catName = cell(catI);
-    // Business 대출 이자 is filed under the one 대출 이자 category there is.
+    // Business 대출 이자 is filed where a business loan's interest goes — never
+    // under 기타 경비, which counts toward 부가세 매입.
     const cat =
       catByName.get(`${scope}:${catName}`) ??
       (scope === 'business' && catName === CATEGORIES.loan_payment.name
-        ? 'loan_payment'
+        ? interestCategory('business')
         : undefined) ??
       fallbackCategory(scope, amount > 0 ? 'income' : 'expense');
 
