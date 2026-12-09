@@ -15,7 +15,7 @@ import EmptyState from '@/components/ui/EmptyState';
 import { IconDisplay } from '@/components/ui/IconPicker';
 import Sheet from '@/components/ui/Sheet';
 import { isLocked } from '@/lib/account-kinds';
-import { updateAccount, useAccounts } from '@/lib/accounts';
+import { billingLinkMissing, linkMissing, updateAccount, useAccounts } from '@/lib/accounts';
 import {
   type BalanceCheck,
   balanceCheck,
@@ -38,6 +38,7 @@ import {
   type CashSplit,
   computeNetWorth,
   countsDeposit,
+  depositStartsBlank,
   equipmentValue,
   type NetWorth,
   receivableParts,
@@ -329,6 +330,7 @@ export default function WalletPage() {
               key={a.id}
               card={a}
               rows={ledger.cardRows.get(a.id) ?? NO_TX}
+              waiting={!!a.autoBilling && billingLinkMissing(a, accounts)}
               onCheck={setChecking}
             />
           ))}
@@ -348,10 +350,18 @@ export default function WalletPage() {
           }
         >
           {loanSplit.listed.map((l) => (
-            <LoanRow key={l.id} loan={l} />
+            <LoanRow
+              key={l.id}
+              loan={l}
+              waiting={!!l.autoPayment && !isOwnerLoanDebt(l) && linkMissing(l, accounts)}
+            />
           ))}
           {creditLines.map((l) => (
-            <CreditLineRow key={l.id} line={l} />
+            <CreditLineRow
+              key={l.id}
+              line={l}
+              waiting={!!l.autoInterest && linkMissing(l, accounts)}
+            />
           ))}
         </Section>
       )}
@@ -797,31 +807,45 @@ function targetNote(value: number, target: number): string {
 /**
  * A card: its next bill (the card company's own figure when it announced one
  * for that payment day), what 할부 is left after it, and when its balance was
- * last confirmed.
+ * last confirmed. A bill paid automatically whose 결제 계좌 is gone, or now the
+ * other ledger's, waits for one: the row says so instead.
  */
 function CardRow({
   card,
   rows,
+  waiting,
   onCheck,
 }: {
   card: Account;
   /** This card's rows only — its bill reads nothing else. */
   rows: readonly Transaction[];
+  waiting: boolean;
   onCheck: (a: Account) => void;
 }) {
   const bill = useMemo(() => nextBill(card, rows), [rows, card]);
-  const note = bill
-    ? `${md(bill.payDate)} 결제 ${bill.closed ? '' : '현재 '}${fmt(bill.amount)}원${
-        bill.installmentLeft > 0 ? ` · 할부 남은 ${fmt(bill.installmentLeft)}원` : ''
-      }`
-    : undefined;
+  const note = waiting
+    ? '결제 계좌를 다시 골라 주세요'
+    : bill
+      ? `${md(bill.payDate)} 결제 ${bill.closed ? '' : '현재 '}${fmt(bill.amount)}원${
+          bill.installmentLeft > 0 ? ` · 할부 남은 ${fmt(bill.installmentLeft)}원` : ''
+        }`
+      : undefined;
   return (
-    <AccountCard account={card} onCheck={onCheck} note={note} extra={checkedAgo(card.checkedAt)} />
+    <AccountCard
+      account={card}
+      onCheck={onCheck}
+      note={note}
+      warn={waiting}
+      extra={checkedAgo(card.checkedAt)}
+    />
   );
 }
 
-/** A loan: the next payment, when it ends, the interest left — or what is missing to say so. */
-function LoanRow({ loan }: { loan: Loan }) {
+/**
+ * A loan: the next payment, when it ends, the interest left — or what is
+ * missing to say so, and an auto payment that waits for its 출금 계좌.
+ */
+function LoanRow({ loan, waiting }: { loan: Loan; waiting: boolean }) {
   const owner = isOwnerLoanDebt(loan);
   const o = useMemo(() => (owner ? null : loanOutlook(loan)), [loan, owner]);
   let line1 = `${loan.lender || loan.name}${loan.rate > 0 ? ` · 연 ${loan.rate}%` : ''}`;
@@ -864,10 +888,16 @@ function LoanRow({ loan }: { loan: Loan }) {
         <p className="tnum truncate" style={subStyle}>
           {line1}
         </p>
-        {line2 && (
-          <p className="tnum truncate" style={noteStyle}>
-            {line2}
+        {waiting ? (
+          <p className="truncate" style={warnStyle}>
+            연결 계좌를 다시 골라 주세요
           </p>
+        ) : (
+          line2 && (
+            <p className="tnum truncate" style={noteStyle}>
+              {line2}
+            </p>
+          )
         )}
       </div>
       <Money
@@ -879,7 +909,7 @@ function LoanRow({ loan }: { loan: Loan }) {
   );
 }
 
-function CreditLineRow({ line }: { line: LineOfCredit }) {
+function CreditLineRow({ line, waiting }: { line: LineOfCredit; waiting: boolean }) {
   const missing = !(line.rate > 0);
   const interest = computeMonthlyInterest(line.used, line.rate);
   return (
@@ -903,6 +933,11 @@ function CreditLineRow({ line }: { line: LineOfCredit }) {
           {line.bank ? `${line.bank} · ` : ''}한도 {fmtShort(line.limit)}
           {!missing && interest > 0 ? ` · 월 이자 ${approx(interest)}` : ''}
         </p>
+        {waiting && (
+          <p className="truncate" style={warnStyle}>
+            연결 계좌를 다시 골라 주세요
+          </p>
+        )}
       </div>
       <Money value={-line.used} sign={line.used > 0 ? 'negative' : 'never'} style={debtStyle} />
     </Link>
@@ -985,7 +1020,9 @@ function SpendableNote({ split }: { split: CashSplit }) {
  *
  * For an investment account with holdings (`deposit`) the balance is its
  * 예수금: confirming it, or correcting it, is what makes it count beside the
- * holdings (depositConfirmed); undo takes that back too.
+ * holdings (depositConfirmed); undo takes that back too. Until then the
+ * figure is only what the app has — maybe the account's whole value, typed
+ * before the holdings — so the field starts empty and waits for the 예수금.
  */
 function BalanceSheet({
   account,
@@ -998,17 +1035,21 @@ function BalanceSheet({
 }) {
   const toast = useToast();
   const isCard = account.type === 'card';
-  const shownLabel = isCard ? '앱 사용액' : deposit ? '앱 예수금' : '앱 잔액';
+  const unconfirmed = deposit && !countsDeposit(account);
+  const shownLabel = isCard ? '앱 사용액' : deposit && !unconfirmed ? '앱 예수금' : '앱 잔액';
   const actualLabel = isCard ? '실제 사용액' : deposit ? '실제 예수금' : '실제 잔액';
   // What the bank or card app shows. Until the user types, the field follows the
   // balance: one a notice moves while the sheet is open is not a correction.
   const shown = shownFigure(account);
+  const blank = depositStartsBlank(account, deposit);
   const [typedText, setText] = useState<string | null>(null);
   const [typedNeg, setNeg] = useState<boolean | null>(null);
-  const text = typedText ?? String(shown.won);
-  const neg = typedNeg ?? shown.neg;
+  const text = typedText ?? (blank ? '' : String(shown.won));
+  const neg = typedNeg ?? (blank ? false : shown.neg);
+  // No figure yet: neither 맞아요 nor 보정하기.
+  const waiting = blank && text === '';
   const typed = (neg ? -1 : 1) * (Number(text) || 0);
-  const diff = correctionAmount(account, storedBalance(account, typed));
+  const diff = waiting ? 0 : correctionAmount(account, storedBalance(account, typed));
 
   const write = (check: BalanceCheck) => {
     const row = check.row;
@@ -1078,7 +1119,7 @@ function BalanceSheet({
           </p>
         </div>
         <span style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}>
-          {deposit && !countsDeposit(account) ? '확인 안 함' : checkedAgo(account.checkedAt)}
+          {unconfirmed ? '예수금 확인 전' : checkedAgo(account.checkedAt)}
         </span>
       </div>
 
@@ -1114,7 +1155,7 @@ function BalanceSheet({
             pattern="[0-9]*"
             value={text ? fmt(Number(text)) : ''}
             onChange={(e) => setText(e.target.value.replace(/[^0-9]/g, ''))}
-            placeholder="0"
+            placeholder={blank ? '보유 종목은 빼고' : '0'}
             aria-label={actualLabel}
             className="tnum h-12 w-full min-w-0 rounded-xl px-4 outline-none"
             style={{
@@ -1141,12 +1182,12 @@ function BalanceSheet({
       <div className="mt-4 flex gap-2">
         <button
           type="button"
-          disabled={diff !== 0}
+          disabled={waiting || diff !== 0}
           onClick={() => write(balanceCheck(account))}
           className="tap h-12 flex-1 rounded-xl"
           style={{
             background: 'var(--color-gray-100)',
-            color: diff === 0 ? 'var(--color-text-1)' : 'var(--color-text-4)',
+            color: !waiting && diff === 0 ? 'var(--color-text-1)' : 'var(--color-text-4)',
             fontSize: 'var(--text-sm)',
             fontWeight: 700,
           }}
@@ -1187,6 +1228,8 @@ const noteStyle = {
   fontSize: 'var(--text-xs)',
   fontWeight: 600,
 } as const;
+/** A note that asks for something: a payment that waits for its account. */
+const warnStyle = { ...noteStyle, color: 'var(--color-danger)', fontWeight: 700 } as const;
 const amountStyle = {
   fontSize: 'var(--text-base)',
   fontWeight: 700,
@@ -1273,12 +1316,15 @@ function AccountCard({
   account,
   onCheck,
   note,
+  warn = false,
   extra,
 }: {
   account: Account;
   onCheck?: (a: Account) => void;
   /** Extra line under the name — a card's next payment, a savings account's 납입. */
   note?: string;
+  /** The note asks for something (warnStyle). */
+  warn?: boolean;
   /** Appended to the subtitle — when the balance was last confirmed. */
   extra?: string;
 }) {
@@ -1316,7 +1362,7 @@ function AccountCard({
           {sub}
         </p>
         {note && (
-          <p className="tnum truncate" style={noteStyle}>
+          <p className="tnum truncate" style={warn ? warnStyle : noteStyle}>
             {note}
           </p>
         )}

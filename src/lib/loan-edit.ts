@@ -20,6 +20,27 @@ export function changedFields<T extends object>(before: T, after: T): Partial<T>
 }
 
 /**
+ * A loan as the loans list reads it: what is still owed, what was repaid past
+ * zero (`over` — a 대표 차입금 can be, mirroring a 사업자 대여금 below zero:
+ * no debt, 초과 상환), what was repaid, and how much of the principal that is
+ * (0–100).
+ */
+export function loanProgress(l: Pick<Loan, 'principal' | 'remaining'>): {
+  owed: number;
+  over: number;
+  paid: number;
+  pct: number;
+} {
+  const paid = Math.max(0, l.principal - l.remaining);
+  return {
+    owed: Math.max(0, l.remaining),
+    over: Math.max(0, -l.remaining),
+    paid,
+    pct: l.principal > 0 ? Math.min(100, Math.round((paid / l.principal) * 100)) : 0,
+  };
+}
+
+/**
  * `start` ('YYYY-MM-DD') plus `months`, on the same day — or on the last day
  * of a shorter month (08-31 + 6 → 02-28, not 03-03). Null when `start` does
  * not parse.
