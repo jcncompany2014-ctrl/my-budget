@@ -70,12 +70,19 @@ export function parseServerQueues(
   return out;
 }
 
+/**
+ * The sync status's lastError while the pulls work but the server backup has
+ * stopped taking the ledger: imported notices stay queued on the server until
+ * it does (lib/inbox.ts settle).
+ */
+export const BACKUP_STALLED = 'backup';
+
 export type CaptureInput = {
   now: number;
   /** An auto-record address is set on this device. */
   hasKey: boolean;
   paused: boolean;
-  /** 'not-configured' | 'network' | 'http-<code>' | 'import-failed' from the last pull. */
+  /** 'not-configured' | 'network' | 'http-<code>' | 'import-failed' from the last pull, or BACKUP_STALLED. */
   lastError?: string;
   /** When pulls started failing (ISO). */
   errorSince?: string;
@@ -93,6 +100,7 @@ export type CaptureState =
   | 'off'
   | 'off-waiting'
   | 'paused'
+  | 'backup'
   | 'error'
   | 'other-box'
   | 'held'
@@ -181,6 +189,17 @@ export function captureHealth(input: CaptureInput): CaptureHealth {
       text: '자동 기록 일시정지 중 · 다시 켜기',
       href: '/settings/auto-record',
       tone: 'muted',
+      dismissible: false,
+    };
+  }
+
+  // Already past the backup's own retries (or refused outright): shown at once.
+  if (input.lastError === BACKUP_STALLED) {
+    return {
+      state: 'backup',
+      text: '서버 백업을 올리지 못하고 있어요',
+      href: '/settings',
+      tone: 'danger',
       dismissible: false,
     };
   }
