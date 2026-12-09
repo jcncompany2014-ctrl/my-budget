@@ -75,7 +75,8 @@ export function ledgerIndex(tx: readonly Transaction[]): LedgerIndex {
     business: { months: new Map(), days: new Map() },
   };
   for (const t of tx) {
-    const scope: Scope = t.scope ?? 'personal';
+    // Anything not the business ledger's is mine, as the store reads it (storage normalize).
+    const scope: Scope = t.scope === 'business' ? 'business' : 'personal';
     const s = idx[scope];
     const day = localDayKey(t.date);
     const ym = day.slice(0, 7);

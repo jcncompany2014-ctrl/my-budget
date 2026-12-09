@@ -1,6 +1,5 @@
 'use client';
 
-import { CATEGORIES } from '@/lib/categories';
 import { localDayKey, parseLocalDay } from '@/lib/dates';
 import { isOwnerLoanDebt } from '@/lib/owner-ledger';
 import { KEYS } from '@/lib/storage-keys';
@@ -8,12 +7,13 @@ import { createListStore } from '@/lib/store-factory';
 import type { Loan, Scope } from '@/lib/types';
 
 /**
- * What a loan's interest is filed under: in the business ledger its own 이자비용
- * category ('biz_interest') once categories.ts has one — 대출 이자 until then,
- * and always in the personal ledger.
+ * What a loan's (or a 마이너스 통장's) interest is filed under: the business
+ * ledger's own 대출 이자 ('biz_interest', 이자비용), the personal one's
+ * 'loan_payment'. Business rows filed before biz_interest existed stay
+ * 'loan_payment'.
  */
 export const interestCategory = (scope: Scope): string =>
-  scope === 'business' && CATEGORIES.biz_interest ? 'biz_interest' : 'loan_payment';
+  scope === 'business' ? 'biz_interest' : 'loan_payment';
 
 /** What the principal part is filed under: spending in the personal ledger, never a business cost. */
 export const principalCategory = (scope: Scope): string =>
@@ -193,10 +193,10 @@ export function schedule(
 
 /**
  * Terms the schedule can't be worked out without: an interest rate and a
- * payment day. (A rate of 0 is read as not entered.)
+ * payment day. A rate of 0 is entered — an interest-free loan.
  */
 export const termsMissing = (loan: Pick<Loan, 'rate' | 'paymentDay'>) =>
-  !(loan.rate > 0) || !loan.paymentDay;
+  !(Number.isFinite(loan.rate) && loan.rate >= 0) || !loan.paymentDay;
 
 export type LoanOutlook = {
   /** Rate or payment day not entered — nothing below is worked out. */

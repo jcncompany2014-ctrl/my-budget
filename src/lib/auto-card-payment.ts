@@ -8,6 +8,16 @@ import type { Account, Transaction } from '@/lib/types';
 
 const isOn = (a: Account) => hasBilling(a) && !!a.autoBilling && !!a.billingAccountId;
 
+/**
+ * The account a card's bill leaves: its 결제 계좌, in the card's own ledger
+ * (accounts.billingLinkMissing reads it the same way). One deleted, or moved
+ * to the other ledger, pays nothing until another is picked.
+ */
+const payerOf = (card: Account, accounts: readonly Account[]) =>
+  accounts.find(
+    (a) => a.id === card.billingAccountId && a.id !== card.id && a.scope === card.scope,
+  );
+
 type Due = { card: Account; payDate: Date; at: Date; id: string };
 
 /**
@@ -22,8 +32,9 @@ type Due = { card: Account; payDate: Date; at: Date; id: string };
  * `billingPostedThrough` on the card is the cursor. A card seen for the first
  * time with auto payment on is only stamped; payment days from then on post.
  * Switching it off drops the cursor. After a long absence only the latest
- * payment day is settled, with the bill as it stands now. A card whose paying
- * account is gone keeps its bill due (the cursor waits) until it is linked again.
+ * payment day is settled, with the bill as it stands now. A card whose 결제
+ * 계좌 is gone, or in the other ledger, keeps its bill due (the cursor waits)
+ * until one of its own ledger is picked.
  *
  * What is due is worked out from the cards and their cursors first; on most
  * launches nothing is, and the ledger is not read. Rows go through the parsed
@@ -58,8 +69,8 @@ export function ensureAutoCardPayment() {
       at = payDayOf(card, payDate);
     }
     if (at > now || paySettled(card, payDate)) continue;
-    // The paying account is gone: the bill stays due until the card is linked again.
-    if (!accounts.some((a) => a.id === card.billingAccountId && a.id !== card.id)) continue;
+    // No 결제 계좌 in the card's ledger: the bill stays due until one is picked.
+    if (!payerOf(card, accounts)) continue;
     cursor.set(card.id, stamp);
     due.push({
       card,
@@ -97,14 +108,14 @@ function billRows(due: Due[], accounts: Account[], now: Date): Transaction[] {
 
   const rows: Transaction[] = [];
   for (const { card, payDate, at, id } of due) {
-    const from = accounts.find((a) => a.id === card.billingAccountId && a.id !== card.id);
+    const from = payerOf(card, accounts);
     if (!from || existing.has(id)) continue;
     const amount = billAmount(card, ledger, payDate, now);
     if (amount <= 0) continue;
 
     const date = at.toISOString();
     const memo = '카드대금 (자동)';
-    const crossMode = from.scope !== card.scope;
+    // Paid within the card's own ledger (payerOf): never across ledgers.
     rows.push(
       {
         id,
@@ -118,7 +129,7 @@ function billRows(due: Due[], accounts: Account[], now: Date): Transaction[] {
         recurring: true,
         transferPairId: id,
         transferTo: card.id,
-        transferCrossMode: crossMode,
+        transferCrossMode: false,
       },
       {
         id: `${id}-in`,
@@ -132,7 +143,7 @@ function billRows(due: Due[], accounts: Account[], now: Date): Transaction[] {
         recurring: true,
         transferPairId: id,
         transferTo: from.id,
-        transferCrossMode: crossMode,
+        transferCrossMode: false,
       },
     );
   }

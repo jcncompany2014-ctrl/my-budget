@@ -1,6 +1,7 @@
 'use client';
 
 import { findBrand } from '@/lib/brands';
+import { parseCardNotification } from '@/lib/card-notification';
 import { isTransferCategory } from '@/lib/categories';
 import { isHistoryOnly } from '@/lib/integrity';
 import { fxRateToKRW } from '@/lib/quotes';
@@ -22,7 +23,7 @@ import { KEYS } from '@/lib/storage-keys';
 import { readStorageValue, writeStorageValue } from '@/lib/store-factory';
 import type { Account, RecurringItem, Transaction } from '@/lib/types';
 
-const LAST_RUN_KEY = 'asset/auto-recurring-last/v1';
+const LAST_RUN_KEY = KEYS.autoRecurringLast;
 
 const DAY_MS = 86_400_000;
 /** A charge lands within a few days of its date — after it, or before it. */
@@ -36,6 +37,9 @@ const BILL_TOLERANCE = 0.1;
 /** A dollar price charged in won without the dollar figure: the rate's drift. */
 const USD_TOLERANCE = 0.07;
 
+/** Filed under what an import falls back to (기타 · 기타 경비), or under nothing: no one picked it. */
+const unfiled = (t: Transaction) => !t.cat || t.cat === 'etc' || t.cat === 'biz_etc';
+
 /** A bill whose amount moves month to month: 통신비, 관리비, 전기·가스·수도, a business's 공과금. */
 const movesEachMonth = (r: RecurringItem) =>
   r.cat === 'telecom' || r.cat === 'biz_utility' || /관리비|전기|가스|수도/.test(r.name);
@@ -48,14 +52,33 @@ function namedLike(t: Transaction, r: RecurringItem): boolean {
 }
 
 /**
- * Filed like a bill that moves, and recorded by the bank — its notice or a
- * statement row, not a purchase typed in — under no other shop's brand.
+ * Filed like a bill that moves, and the bank's own record of it (`bankRecord`)
+ * — not a purchase typed in or made with a card — under no other shop's brand.
  */
-function billLike(t: Transaction, r: RecurringItem): boolean {
-  if (!movesEachMonth(r) || t.cat !== r.cat) return false;
-  if (t.source !== 'notification' && !isHistoryOnly(t)) return false;
+function billLike(
+  t: Transaction,
+  r: RecurringItem,
+  bankRecord: (t: Transaction) => boolean,
+): boolean {
+  if (!movesEachMonth(r) || t.cat !== r.cat || !bankRecord(t)) return false;
   const brand = findBrand(t.merchant);
   return !brand || brand.id === findBrand(r.name)?.id;
+}
+
+/**
+ * The rows the bank's own notices recorded — a 출금 out of the account with no
+ * card in it, not a purchase a card's notice recorded — as the import log has them.
+ */
+function bankNoticeRows(): Set<string> {
+  const out = new Set<string>();
+  const log = readStorageValue<unknown>(KEYS.inboxLog, []);
+  if (!Array.isArray(log)) return out;
+  for (const e of log as { raw?: unknown; txId?: unknown; status?: unknown }[]) {
+    if (e?.status !== 'added' || typeof e.txId !== 'string' || typeof e.raw !== 'string') continue;
+    const n = parseCardNotification(e.raw);
+    if (n.ok && n.notice.sender === 'bank' && n.notice.kind === 'approval') out.add(e.txId);
+  }
+  return out;
 }
 
 /**
@@ -199,6 +222,17 @@ export function ensureAutoRecurring() {
       r.acc && accById.has(r.acc)
         ? t.acc === r.acc
         : (accById.get(t.acc)?.scope ?? t.scope ?? 'personal') === r.scope;
+    // The bank's own record of money leaving one of my bank accounts: a statement
+    // row, or a row its 출금/자동이체 notice recorded. Never a card's purchase —
+    // a 체크카드's lands on the bank account too, so the notice decides.
+    let bankNotices: Set<string> | undefined;
+    const bankRecord = (t: Transaction) => {
+      if (accById.get(t.acc)?.type === 'card') return false;
+      if (isHistoryOnly(t)) return true;
+      if (t.source !== 'notification') return false;
+      bankNotices ??= bankNoticeRows();
+      return bankNotices.has(t.id);
+    };
     const near = (paid: number, expected: number) =>
       Math.abs(paid - expected) <= expected * CARD_TOLERANCE;
     const cardCharge = (r: RecurringItem) => {
@@ -240,7 +274,7 @@ export function ensureAutoRecurring() {
       if (!accById.has(p.r.acc ?? '') && (t.acc !== p.from.id || p.from.type === 'card')) {
         return false;
       }
-      if (!namedLike(t, p.r) && !billLike(t, p.r)) return false;
+      if (!namedLike(t, p.r) && !billLike(t, p.r, bankRecord)) return false;
       const gap = Math.abs(-t.amount - p.amount);
       if (!p.r.usd) return gap <= Math.max(1_000, p.amount * BILL_TOLERANCE);
       return !(t.fxCurrency === 'USD' && t.fxAmount) && gap <= p.amount * USD_TOLERANCE;
@@ -282,9 +316,10 @@ export function ensureAutoRecurring() {
     for (const p of open) {
       const { r, at, id, amount, from, to } = p;
       const twin = recorded.get(p);
-      // The row recorded is this day's payment: it takes the id the app would have posted.
+      // The row recorded is this day's payment: it takes the id the app would have
+      // posted — and the item's category, when it was only filed as 기타.
       if (twin && !to) {
-        adopted.push([twin, { id }]);
+        adopted.push([twin, unfiled(twin) ? { id, cat: r.cat } : { id }]);
         continue;
       }
       const memo = r.usd ? `${usdLabel(r.usd)}${rate ? '' : ' (환율 추정)'}` : '정기결제 (자동)';

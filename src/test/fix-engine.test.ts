@@ -471,6 +471,17 @@ describe('C03 · a 정기결제 the ledger already records is not posted again',
 
   it('the bank’s own record of a bill that moves, filed alike, settles it under any name', async () => {
     const item = recurringItem({ id: 'mgmt', name: '관리비', amount: 150_000, cat: 'living' });
+    // The bank's own 출금 notice recorded it (fx2-engine2: the import log says which notice).
+    put(KEYS.inboxLog, [
+      {
+        id: 'm',
+        at: iso(2026, 11, 25, 8),
+        raw: '[KB]12/25 08:00 123***456 출금 152,300 잔액 1,000,000 한빛아파트관리사무소',
+        status: 'added',
+        summary: '',
+        txId: 'ntf-m',
+      },
+    ]);
     await runRecurring(
       [item],
       [bankRow({ id: 'ntf-m', merchant: '한빛아파트관리사무소', cat: 'living', amount: -152_300 })],
@@ -965,7 +976,9 @@ describe('C70 · an auto payment whose account is gone keeps its bill due', () =
 });
 
 describe('F4 · card payment legs say whether they cross ledgers', () => {
-  it('false within one ledger, true across — never left out', async () => {
+  // A bill is paid from the card's own ledger (fx2-engine2): a business card whose
+  // 결제 계좌 is personal waits, as billingLinkMissing shows it.
+  it('false within one ledger — never left out; a card paid from the other ledger waits', async () => {
     const auto = {
       type: 'card' as const,
       billingDay: 14,
@@ -981,8 +994,8 @@ describe('F4 · card payment legs say whether they cross ledgers', () => {
     put(KEYS.transactions, []);
     vi.setSystemTime(new Date(2026, 11, 14, 10));
     (await import('@/lib/auto-card-payment')).ensureAutoCardPayment();
-    expect(txs()).toHaveLength(4);
-    for (const t of txs()) expect(t.transferCrossMode).toBe(t.id.includes('bcard'));
+    expect(txs().map((t) => t.id)).toEqual(['cardpay-2026-11-card', 'cardpay-2026-11-card-in']);
+    for (const t of txs()) expect(t.transferCrossMode).toBe(false);
   });
 });
 

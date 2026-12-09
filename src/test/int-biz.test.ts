@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { hasCategoryIcon } from '@/components/icons/CategoryIcon';
 import { cashflowByMonth, forecastBusiness } from '@/lib/biz-forecast';
-import { computePnl, incomeTaxFor, incomeTaxOn, pnlByMonth } from '@/lib/biz-pnl';
+import { computePnl, FIXED_CATS, incomeTaxFor, incomeTaxOn, pnlByMonth } from '@/lib/biz-pnl';
 import { CATEGORIES, isRevenueCategory, REVENUE_CATS } from '@/lib/categories';
 import {
   isExpense,
@@ -89,13 +89,15 @@ describe('categories', () => {
     .map((c) => c.id);
 
   it('every business cost category has one place in the P&L', () => {
-    expect(COSTS).toHaveLength(21);
+    expect(COSTS).toHaveLength(22);
     const p = computePnl(pnlByMonth(COSTS.map((c) => row(c, -100_000))), ['2026-11']);
+    // 대출 이자 (biz_interest) is 고정비 once the P&L lists it with the others.
+    const interest = FIXED_CATS.has('biz_interest') ? 100_000 : 0;
     expect(p).toMatchObject({
       revenue: 0,
       cogs: 200_000, // 원재료 · 포장재
-      fixed: 500_000, // 임대료 · 인건비 · 관리비 · 통신·클라우드 · 보험
-      variable: 900_000,
+      fixed: 500_000 + interest, // 임대료 · 인건비 · 관리비 · 통신·클라우드 · 보험
+      variable: 1_000_000 - interest,
       capex: 100_000,
       deposit: 100_000,
       ownerDraw: 100_000,
@@ -114,6 +116,8 @@ describe('categories', () => {
       'biz_transfer',
       'biz_owner_draw',
       'biz_loan_principal',
+      // Interest carries no VAT.
+      'biz_interest',
     ];
     for (const id of COSTS)
       expect([id, VAT_INPUT_CATS.has(id)]).toEqual([id, !NO_CREDIT.includes(id)]);

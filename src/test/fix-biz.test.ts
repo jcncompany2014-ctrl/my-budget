@@ -160,10 +160,14 @@ describe('business loans without terms', () => {
     ownerLoan: true,
   };
 
-  it('a rate of 0 is not entered: listed as left out, never booked as a 0원 payment', () => {
-    const f = forecast({ loans: [bankLoan, owner] });
+  // A rate of 0 is entered — an interest-free loan (fx2-engine2, loans.termsMissing).
+  it('a rate not entered is listed as left out; a 0% loan in grace books no 0원 payment', () => {
+    const f = forecast({ loans: [{ ...bankLoan, rate: Number.NaN }, owner] });
     expect(f.events).toEqual([]);
     expect(f.unknown.map((l) => l.id)).toEqual(['loan-bank']);
+    const free = forecast({ loans: [bankLoan, owner] });
+    expect(free.events).toEqual([]);
+    expect(free.unknown).toEqual([]);
     // With the rate the same loan is booked: a quarter's interest.
     const g = forecast({ loans: [{ ...bankLoan, rate: 4 }, owner] });
     expect(g.unknown).toEqual([]);

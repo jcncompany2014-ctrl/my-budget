@@ -167,7 +167,8 @@ describe('ensureAutoLoanPayment', () => {
     vi.setSystemTime(new Date(2026, 10, 14, 12, 0, 0));
     ensureAutoLoanPayment();
     const [interest, principal] = readTxs();
-    expect(interest.cat).toBe('loan_payment');
+    // The business ledger's own 대출 이자 (fx2-engine2 F2).
+    expect(interest.cat).toBe('biz_interest');
     expect(principal.cat).toBe('biz_loan_principal');
     expect(isExpense(interest)).toBe(true);
     expect(isExpense(principal)).toBe(false);
@@ -199,7 +200,7 @@ describe('ensureAutoLoanPayment', () => {
     ensureAutoLoanPayment();
     ensureAutoLoanPayment();
     expect(readTxs()).toHaveLength(1);
-    expect(readTxs()[0]).toMatchObject({ amount: -390_000, cat: 'loan_payment' });
+    expect(readTxs()[0]).toMatchObject({ amount: -390_000, cat: 'biz_interest' });
     expect(readLoans()[0].remaining).toBe(40_000_000);
 
     vi.setSystemTime(new Date(2027, 1, 25, 12, 0, 0)); // Jan, Feb: nothing
