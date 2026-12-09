@@ -150,6 +150,20 @@ describe('ensureAutoCreditLine', () => {
     ensureAutoCreditLine();
     expect(readKeys(setItem)).toEqual([KEYS.transactions, KEYS.accounts, KEYS.creditLines]);
   });
+
+  it('an interest day past the month’s end charges on its last day, at 09:00', () => {
+    vi.setSystemTime(new Date(2027, 0, 31, 12, 0, 0));
+    put(KEYS.creditLines, [line({ interestDay: 31 })]);
+    put(KEYS.accounts, [account('main', 1_000_000)]);
+    ensureAutoCreditLine(); // stamps
+
+    vi.setSystemTime(new Date(2027, 1, 28, 10, 0, 0));
+    ensureAutoCreditLine();
+    ensureAutoCreditLine();
+    expect(txs().map((t) => [t.id, t.date])).toEqual([
+      ['loc-2027-1-l1', new Date(2027, 1, 28, 9).toISOString()],
+    ]);
+  });
 });
 
 const profile = (extra: Partial<BusinessProfile> = {}): BusinessProfile => ({
@@ -251,6 +265,22 @@ describe('ensureAutoPayroll', () => {
     ensureAutoPayroll();
     expect(txs()).toHaveLength(0);
     expect(balance('biz')).toBe(10_000_000);
+  });
+
+  it('a payday past the month’s end pays on its last day, at 09:00, once', () => {
+    vi.setSystemTime(new Date(2027, 1, 28, 10, 0, 0));
+    put(
+      KEYS.businessProfile,
+      profile({ payrollDay: 31, payrollPostedThrough: new Date(2027, 0, 31, 12).toISOString() }),
+    );
+    put(KEYS.employees, [employee()]);
+    put(KEYS.accounts, [account('biz', 10_000_000, { scope: 'business', main: true })]);
+    ensureAutoPayroll();
+    ensureAutoPayroll();
+    expect(txs().map((t) => [t.id, t.date])).toEqual([
+      ['payroll-2027-1-e1', new Date(2027, 1, 28, 9).toISOString()],
+    ]);
+    expect(balance('biz')).toBe(7_800_000);
   });
 });
 

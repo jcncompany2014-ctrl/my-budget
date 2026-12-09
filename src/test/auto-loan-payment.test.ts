@@ -268,4 +268,82 @@ describe('ensureAutoLoanPayment', () => {
     ]);
     expect(readLoans()[0].postedThrough).toBe(new Date(2026, 10, 14, 12).toISOString());
   });
+
+  const paidElsewhere = (extra: Partial<Transaction> = {}): Transaction[] => {
+    const row = {
+      date: new Date(2026, 10, 14, 9).toISOString(),
+      merchant: '주택담보대출',
+      acc: 'acc-1',
+      scope: 'personal' as const,
+      recurring: true,
+      // Synced from the other phone, already in the balance there and here.
+      opening: true,
+      ...extra,
+    };
+    return [
+      { ...row, id: 'loan-2026-10-loan-1', amount: -73_818, cat: 'loan_payment' },
+      { ...row, id: 'loan-2026-10-loan-1-p', amount: -385_467, cat: 'loan_principal' },
+    ];
+  };
+
+  it('a payment already in the ledger is not posted again, and its cursor still moves', () => {
+    carLoan();
+    seedAccount({ balance: 2_654_596 });
+    window.localStorage.setItem(KEYS.transactions, JSON.stringify(paidElsewhere()));
+    vi.setSystemTime(new Date(2026, 10, 14, 12, 0, 0));
+    ensureAutoLoanPayment();
+    expect(readTxs()).toHaveLength(2);
+    const acc = JSON.parse(window.localStorage.getItem(KEYS.accounts) ?? '[]') as Account[];
+    expect(acc[0].balance).toBe(2_654_596);
+    // The rows were not posted here, so this run takes no principal off either.
+    expect(readLoans()[0].remaining).toBe(22_713_278);
+    expect(readLoans()[0].postedThrough).toBe(new Date(2026, 10, 14, 12).toISOString());
+
+    // Settled: the next launch does not look through the ledger for it again.
+    const getItem = vi.spyOn(window.localStorage, 'getItem');
+    ensureAutoLoanPayment();
+    expect(getItem.mock.calls.map(([k]) => k)).not.toContain(KEYS.transactions);
+  });
+
+  it('the principal row alone still counts as that payment', () => {
+    carLoan();
+    seedAccount({ balance: 3_000_000 });
+    window.localStorage.setItem(KEYS.transactions, JSON.stringify(paidElsewhere().slice(1)));
+    vi.setSystemTime(new Date(2026, 10, 14, 12, 0, 0));
+    ensureAutoLoanPayment();
+    expect(readTxs().map((t) => t.id)).toEqual(['loan-2026-10-loan-1-p']);
+    expect(readLoans()[0].remaining).toBe(22_713_278);
+  });
+
+  it('a loan whose account is gone waits without reading the ledger', () => {
+    carLoan({ linkedAccountId: 'ghost-account' });
+    seedAccount();
+    vi.setSystemTime(new Date(2026, 10, 14, 12, 0, 0));
+    const getItem = vi.spyOn(window.localStorage, 'getItem');
+    const setItem = vi.spyOn(window.localStorage, 'setItem');
+    ensureAutoLoanPayment();
+    expect(getItem.mock.calls.map(([k]) => k)).not.toContain(KEYS.transactions);
+    expect(setItem).not.toHaveBeenCalled();
+    // Linked again, the payment is still there to post.
+    getItem.mockRestore();
+    setItem.mockRestore();
+    seedLoan({ ...readLoans()[0], linkedAccountId: 'acc-1' });
+    ensureAutoLoanPayment();
+    expect(readTxs().map((t) => t.id)).toEqual(['loan-2026-10-loan-1', 'loan-2026-10-loan-1-p']);
+  });
+
+  it('a payment day past the month’s end posts on its last day, at 09:00', () => {
+    carLoan({ paymentDay: 31, postedThrough: new Date(2027, 0, 31, 12).toISOString() });
+    seedAccount({ balance: 3_113_881 });
+    vi.setSystemTime(new Date(2027, 1, 28, 8, 0, 0));
+    ensureAutoLoanPayment();
+    expect(readTxs()).toHaveLength(0);
+
+    vi.setSystemTime(new Date(2027, 1, 28, 12, 0, 0));
+    ensureAutoLoanPayment();
+    expect(readTxs().map((t) => [t.id, t.date])).toEqual([
+      ['loan-2027-1-loan-1', new Date(2027, 1, 28, 9).toISOString()],
+      ['loan-2027-1-loan-1-p', new Date(2027, 1, 28, 9).toISOString()],
+    ]);
+  });
 });

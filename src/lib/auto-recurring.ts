@@ -1,9 +1,16 @@
 'use client';
 
 import { isTransferCategory } from '@/lib/categories';
-import { applyBalanceDeltas, balanceDeltas } from '@/lib/integrity';
 import { fxRateToKRW } from '@/lib/quotes';
-import { chargeKRW, dueOccurrences, modeOf, usdLabel } from '@/lib/recurring';
+import {
+  chargeKRW,
+  dueOccurrences,
+  isActiveAt,
+  modeOf,
+  occurrenceIn,
+  runsInMonth,
+  usdLabel,
+} from '@/lib/recurring';
 import { sameCharge } from '@/lib/same-charge';
 import { allTransactions, commitGenerated } from '@/lib/storage';
 import { KEYS } from '@/lib/storage-keys';
@@ -13,7 +20,7 @@ import type { Account, RecurringItem, Transaction } from '@/lib/types';
 const LAST_RUN_KEY = 'asset/auto-recurring-last/v1';
 
 const DAY_MS = 86_400_000;
-/** A charge lands within a few days of its date, not always on it. */
+/** A charge lands within a few days of its date — after it, or before it. */
 const SAME_CHARGE_MS = 3 * DAY_MS;
 /** A card charge that hasn't shown up this long after its day is no longer waited for. */
 const CARD_WAIT_MS = 3 * DAY_MS;
@@ -23,28 +30,10 @@ const CARD_TOLERANCE = 0.1;
 type Due = { item: RecurringItem; at: Date };
 type Candidate = { t: Transaction; at: number };
 
-/**
- * Generated rows go through the parsed ledger the screens share (lib/storage.ts):
- * no second parse to read it, and one write that keeps their copy current.
- * That copy is kept in step with storage by a bridge it registers when it
- * loads in a page. Loaded without one — unit tests stub `window` per test and
- * write storage directly — it can't be trusted, so the generator reads and
- * writes storage itself there.
- */
-const SHARED_LEDGER = typeof window !== 'undefined';
-
-function readLedger(): readonly Transaction[] {
-  return SHARED_LEDGER ? allTransactions() : readStorageValue<Transaction[]>(KEYS.transactions, []);
-}
-
-/** New rows first, then every balance they move in one write. */
-function writeRows(rows: Transaction[], ledger: readonly Transaction[]) {
-  if (SHARED_LEDGER) {
-    commitGenerated(rows);
-    return;
-  }
-  writeStorageValue(KEYS.transactions, [...rows, ...ledger]);
-  applyBalanceDeltas(balanceDeltas(rows));
+/** Occurrences at or before this are settled. Items saved before postedThrough existed share the last-run stamp. */
+function cursorOf(r: RecurringItem, lastRun: number): number {
+  const at = r.postedThrough ? Date.parse(r.postedThrough) : lastRun;
+  return Number.isFinite(at) ? at : lastRun;
 }
 
 /**
@@ -55,13 +44,19 @@ function writeRows(rows: Transaction[], ledger: readonly Transaction[]) {
  *   transfer pair when the money goes into another of my accounts — unless a
  *   card notice or a hand entry already recorded the charge.
  * - '카드 결제' items (mode 'card') are never posted — the card notice records
- *   them. Their cursor moves once the day has passed and the charge is in the
- *   ledger, or three days after the day without one, so nothing waits forever.
+ *   them. Their cursor moves to a day once its charge is in the ledger (up to
+ *   three days either side of it, so a charge that comes early settles its day
+ *   early), or three days after the day without one, so nothing waits forever.
+ *   It never passes a day whose charge is still awaited.
  * - '기록 안 함' items (mode 'none') are left alone.
  *
- * What is due is worked out from the items and cursors alone; the ledger is
- * read only when something is. Idempotent: each (item, year, month) posts at
- * most once, and a row already in the ledger under its id is never posted again.
+ * A ledger row is one charge: it settles at most one day, and a row that settled
+ * a card item's day on an earlier run stays that item's.
+ *
+ * What is due is worked out from the items and cursors alone; the ledger (the
+ * parsed copy the screens share) is read only when something is. Idempotent:
+ * each (item, year, month) posts at most once, and a row already in the ledger
+ * under its id is never posted again.
  */
 export function ensureAutoRecurring() {
   if (typeof window === 'undefined') return;
@@ -75,16 +70,18 @@ export function ensureAutoRecurring() {
 
   const posts: Due[] = [];
   const checks: Due[] = [];
-  // Card items settled this run → the latest occurrence settled.
+  // Card items settled this run → the latest day settled.
   const cardSettled = new Map<string, number>();
   for (const r of items) {
     const mode = modeOf(r);
     if (mode === 'none') continue;
-    // Items saved before postedThrough existed share the global last-run stamp.
-    const cursor = r.postedThrough ? Date.parse(r.postedThrough) : lastRun;
-    for (const at of dueOccurrences(r, now, Number.isFinite(cursor) ? cursor : lastRun)) {
-      if (mode === 'post') posts.push({ item: r, at });
-      else if (now.getTime() - at.getTime() >= CARD_WAIT_MS) cardSettled.set(r.id, at.getTime());
+    const cursor = cursorOf(r, lastRun);
+    if (mode === 'post') {
+      for (const at of dueOccurrences(r, now, cursor)) posts.push({ item: r, at });
+      continue;
+    }
+    for (const at of dueOccurrences(r, now, cursor, 2, SAME_CHARGE_MS)) {
+      if (now.getTime() - at.getTime() >= CARD_WAIT_MS) cardSettled.set(r.id, at.getTime());
       else checks.push({ item: r, at });
     }
   }
@@ -94,10 +91,8 @@ export function ensureAutoRecurring() {
   const rows: Transaction[] = [];
   const accounts =
     posts.length > 0 || checks.length > 0 ? readStorageValue<Account[]>(KEYS.accounts, []) : [];
-  let ledger: readonly Transaction[] = [];
 
   if (accounts.length > 0) {
-    ledger = readLedger();
     const accById = new Map(accounts.map((a) => [a.id, a]));
     const rate = fxRateToKRW('USD');
 
@@ -108,7 +103,7 @@ export function ensureAutoRecurring() {
     const hi = Math.max(...times) + SAME_CHARGE_MS;
     const postedIds = new Set<string>();
     const candidates: Candidate[] = [];
-    for (const t of ledger) {
+    for (const t of allTransactions()) {
       if (t.recurring) {
         if (t.id.startsWith('recur-')) postedIds.add(t.id);
         continue;
@@ -123,17 +118,34 @@ export function ensureAutoRecurring() {
       r.acc && accById.has(r.acc)
         ? t.acc === r.acc
         : (accById.get(t.acc)?.scope ?? t.scope ?? 'personal') === r.scope;
-    const charged = (r: RecurringItem, at: Date, fits: (t: Transaction) => boolean) =>
-      candidates.some(
-        (c) =>
-          Math.abs(c.at - at.getTime()) <= SAME_CHARGE_MS &&
-          fits(c.t) &&
-          onAccount(c.t, r) &&
-          // …and the row has to be this charge, not something else of the same size.
-          sameCharge(c.t, { merchant: r.name, cat: r.cat }),
-      );
     const near = (paid: number, expected: number) =>
       Math.abs(paid - expected) <= expected * CARD_TOLERANCE;
+    const cardCharge = (r: RecurringItem) => {
+      const expected = chargeKRW(r, rate);
+      return (t: Transaction) => near(-t.amount, expected) || (!!r.usd && fxMatches(t, r.usd));
+    };
+
+    const claimed = new Set<Candidate>();
+    /** Claims the row nearest `at` that is this item's charge and not already another's. */
+    const take = (r: RecurringItem, at: Date, fits: (t: Transaction) => boolean): boolean => {
+      let best: Candidate | undefined;
+      for (const c of candidates) {
+        const gap = Math.abs(c.at - at.getTime());
+        if (gap > SAME_CHARGE_MS || claimed.has(c)) continue;
+        if (best && gap >= Math.abs(best.at - at.getTime())) continue;
+        // …and the row has to be this charge, not something else of the same size.
+        if (fits(c.t) && onAccount(c.t, r) && sameCharge(c.t, { merchant: r.name, cat: r.cat })) {
+          best = c;
+        }
+      }
+      if (best) claimed.add(best);
+      return best !== undefined;
+    };
+
+    // A row that settled a card item's day on an earlier run is still that charge.
+    for (const { item: r, at } of settledCardDays(items, lo, hi, lastRun)) {
+      take(r, at, cardCharge(r));
+    }
 
     for (const { item: r, at } of posts) {
       postedItems.add(r.id);
@@ -145,7 +157,7 @@ export function ensureAutoRecurring() {
       // this occurrence is settled without being posted a second time.
       if (
         !r.toAcc &&
-        charged(r, at, (t) =>
+        take(r, at, (t) =>
           r.usd ? near(-t.amount, amount) || fxMatches(t, r.usd) : t.amount === -amount,
         )
       ) {
@@ -193,11 +205,12 @@ export function ensureAutoRecurring() {
       }
     }
 
-    for (const { item: r, at } of checks) {
-      const expected = chargeKRW(r, rate);
-      if (charged(r, at, (t) => near(-t.amount, expected) || (!!r.usd && fxMatches(t, r.usd)))) {
-        cardSettled.set(r.id, Math.max(cardSettled.get(r.id) ?? 0, at.getTime()));
-      }
+    // Oldest day first; an item stops at its first day whose charge is still awaited.
+    const awaited = new Set<string>();
+    for (const { item: r, at } of checks.sort((a, b) => a.at.getTime() - b.at.getTime())) {
+      if (awaited.has(r.id)) continue;
+      if (take(r, at, cardCharge(r))) cardSettled.set(r.id, at.getTime());
+      else awaited.add(r.id);
     }
   }
 
@@ -205,7 +218,7 @@ export function ensureAutoRecurring() {
 
   // Rows first, balances in one write — then the cursors, so a run cut short
   // in between finds its rows by id and never posts them twice.
-  if (rows.length > 0) writeRows(rows, ledger);
+  commitGenerated(rows);
   const stamp = now.toISOString();
   writeStorageValue(
     KEYS.recurring,
@@ -216,6 +229,34 @@ export function ensureAutoRecurring() {
     }),
   );
   window.localStorage.setItem(LAST_RUN_KEY, stamp);
+}
+
+/**
+ * Card items' days near [lo, hi] that their cursor already covers — settled on
+ * an earlier run — oldest first.
+ */
+function settledCardDays(
+  items: readonly RecurringItem[],
+  lo: number,
+  hi: number,
+  lastRun: number,
+): Due[] {
+  const from = lo - SAME_CHARGE_MS;
+  const to = hi + SAME_CHARGE_MS;
+  const start = new Date(from);
+  const out: Due[] = [];
+  for (const r of items) {
+    if (modeOf(r) !== 'card') continue;
+    const cursor = cursorOf(r, lastRun);
+    for (let k = 0; ; k++) {
+      const at = occurrenceIn(r.day, start.getFullYear(), start.getMonth() + k);
+      const t = at.getTime();
+      if (t > to || t > cursor) break;
+      if (t >= from && runsInMonth(r, at.getMonth()) && isActiveAt(r, at))
+        out.push({ item: r, at });
+    }
+  }
+  return out.sort((a, b) => a.at.getTime() - b.at.getTime());
 }
 
 /** A notice that carried the dollar price itself. */

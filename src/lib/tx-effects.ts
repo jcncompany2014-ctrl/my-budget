@@ -1,5 +1,6 @@
 'use client';
 
+import { isHistoryOnly } from '@/lib/integrity';
 import { KEYS } from '@/lib/storage-keys';
 import { readStorageValue, writeStorageValue } from '@/lib/store-factory';
 import type { Loan, Transaction } from '@/lib/types';
@@ -36,8 +37,13 @@ export const settle = (ledger: Transaction[], added: Transaction[]) =>
 
 const PRINCIPAL_CATS = new Set(['loan_principal', 'biz_loan_principal']);
 
-/** The generator's own principal rows: `loan-{year}-{month}-{loanId}` or `…-p`. */
-const isAutoPrincipal = (t: Transaction) => t.id.startsWith('loan-') && PRINCIPAL_CATS.has(t.cat);
+/**
+ * The generator's own principal rows: `loan-{year}-{month}-{loanId}` or `…-p`.
+ * A history-only copy (an opening row, a statement import, a row a synced
+ * device kept as history) never moved its loan, so it never moves it back.
+ */
+const isAutoPrincipal = (t: Transaction) =>
+  t.id.startsWith('loan-') && PRINCIPAL_CATS.has(t.cat) && !isHistoryOnly(t);
 
 /**
  * Give back (`+1`, the rows were removed) or take again (`-1`, they were
