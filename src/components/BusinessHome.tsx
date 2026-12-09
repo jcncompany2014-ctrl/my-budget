@@ -1,139 +1,340 @@
 'use client';
 
 import {
+  AlertTriangle,
+  ArrowLeftRight,
   BarChart3,
-  CalendarDays,
-  CircleDollarSign,
+  ChevronRight,
   Coins,
-  Handshake,
-  LineChart,
   type LucideIcon,
   Receipt,
-  Store,
-  Users,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo } from 'react';
-import HeroCard from '@/components/home/HeroCard';
 import RecentTransactions from '@/components/home/RecentTransactions';
 import NetWorthCard from '@/components/NetWorthCard';
 import UpcomingRecurring from '@/components/UpcomingRecurring';
+import { useAllAccounts } from '@/lib/accounts';
+import { type BusinessForecast, dipLine, forecastBusiness, mmdd } from '@/lib/biz-forecast';
+import { computePnl, pnlByMonth } from '@/lib/biz-pnl';
+import { useBusinessProfile, vatPrepaidFor } from '@/lib/business-profile';
 import { localDayKey, todayKey } from '@/lib/dates';
-import { fmt, fmtShort, isExpense, isIncome } from '@/lib/format';
+import { fmtShort } from '@/lib/format';
+import { nextLoanDue, useLoans } from '@/lib/loans';
+import { isOwnerLoanDebt, ownerOwed } from '@/lib/owner-ledger';
+import { usePrinciples } from '@/lib/principles';
+import { fxRateToKRW } from '@/lib/quotes';
+import { useAllRecurring } from '@/lib/recurring';
+import { useAllTransactions } from '@/lib/storage';
+import { useTaxpayerType } from '@/lib/taxpayer';
 import type { Transaction } from '@/lib/types';
+import {
+  estimateVat,
+  upcomingVatPeriod,
+  type VatEstimate,
+  type VatPeriod,
+  vatByMonth,
+} from '@/lib/vat';
 
-const isIncomeTx = isIncome;
-const isExpenseTx = isExpense;
+/**
+ * Business cash for the next 60 days, from the stores — shared by the home
+ * card and the 현금흐름 screen. Recomputed when the ledger, the accounts or
+ * the day change.
+ */
+export function useBusinessForecast(horizonDays = 60): {
+  forecast: BusinessForecast;
+  buffer: number;
+} {
+  const { tx } = useAllTransactions();
+  const { accounts } = useAllAccounts();
+  const { items: recurring } = useAllRecurring();
+  const { items: loans } = useLoans();
+  const { value: principles } = usePrinciples();
+  const { value: taxpayer } = useTaxpayerType();
+  const { value: profile } = useBusinessProfile();
+  const day = todayKey();
+  const buffer = principles.bizBuffer;
+  const prepaid = profile.vatPrepaid;
+  const forecast = useMemo(
+    () =>
+      forecastBusiness({
+        accounts,
+        recurring,
+        loans,
+        tx,
+        today: new Date(),
+        horizonDays,
+        buffer,
+        taxpayer,
+        vatPrepaid: prepaid,
+        usdKrw: fxRateToKRW('USD'),
+      }),
+    [accounts, recurring, loans, tx, buffer, taxpayer, prepaid, horizonDays, day],
+  );
+  return { forecast, buffer };
+}
+
+/** 사업 통장 against the 여유비, and where it is heading. */
+export function BufferSummary({
+  forecast,
+  buffer,
+  title = '사업 여유비',
+}: {
+  forecast: BusinessForecast;
+  buffer: number;
+  title?: string;
+}) {
+  const none = forecast.accounts.length === 0;
+  const pct = buffer > 0 ? Math.round((forecast.start / buffer) * 100) : null;
+  const short = buffer > 0 && forecast.start < buffer;
+  const line = none ? null : dipLine(forecast, buffer);
+  return (
+    <div>
+      <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 700 }}>
+        {title}
+      </p>
+      <p
+        className="tnum mt-0.5 flex flex-wrap items-baseline gap-x-1.5 tracking-tight"
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+      >
+        <span>사업 통장</span>
+        <span
+          style={{
+            color: short ? 'var(--color-danger)' : 'var(--color-text-1)',
+            fontSize: 'var(--text-xl)',
+            fontWeight: 800,
+          }}
+        >
+          {none ? '—' : `${forecast.start < 0 ? '−' : ''}${fmtShort(Math.abs(forecast.start))}`}
+        </span>
+        <span style={{ color: 'var(--color-text-3)' }}>
+          / {fmtShort(buffer)}
+          {pct !== null && !none ? ` · ${pct}%` : ''}
+        </span>
+      </p>
+      {pct !== null && !none && (
+        <div
+          className="mt-2 h-1.5 overflow-hidden rounded-full"
+          style={{ background: 'var(--color-gray-150)' }}
+        >
+          <div
+            className="h-full rounded-full"
+            style={{
+              width: `${Math.max(0, Math.min(100, pct))}%`,
+              background: short ? 'var(--color-danger)' : 'var(--color-primary)',
+            }}
+          />
+        </div>
+      )}
+      {line && (
+        <p
+          className="tnum mt-2 flex items-center gap-1.5"
+          style={{
+            color: line.danger ? 'var(--color-danger)' : 'var(--color-text-3)',
+            fontSize: 'var(--text-xs)',
+            fontWeight: 700,
+          }}
+        >
+          {line.danger && <AlertTriangle size={13} strokeWidth={2.4} className="shrink-0" />}
+          <span className="truncate">{line.text}</span>
+        </p>
+      )}
+      {none && (
+        <p
+          className="mt-1"
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+        >
+          사업 계좌 없음
+        </p>
+      )}
+    </div>
+  );
+}
+
+const vatText = (period: VatPeriod, est: VatEstimate) => {
+  const due = `${period.due.getMonth() + 1}/${period.due.getDate()}`;
+  if (est.exempt) return { text: '납부 면제 (간이)', tone: 'var(--color-text-2)' };
+  if (est.payable < 0)
+    return { text: `환급 예상 ${fmtShort(-est.payable)}`, tone: 'var(--color-primary)' };
+  if (est.payable > 0)
+    return { text: `납부 예상 ${fmtShort(est.payable)} · ${due}`, tone: 'var(--color-text-1)' };
+  return { text: `0 · ${due}`, tone: 'var(--color-text-2)' };
+};
+
+/** The top card of the business home: 여유비, what the business owes me, this month, what is next. */
+function BusinessMoneyCard() {
+  const { tx } = useAllTransactions();
+  const { accounts } = useAllAccounts();
+  const { items: loans } = useLoans();
+  const { value: taxpayer } = useTaxpayerType();
+  const { value: profile } = useBusinessProfile();
+  const { forecast, buffer } = useBusinessForecast();
+  const day = todayKey();
+
+  const owed = useMemo(() => ownerOwed(tx, accounts), [tx, accounts]);
+  const month = useMemo(() => computePnl(pnlByMonth(tx), [day.slice(0, 7)]), [tx, day]);
+  const vat = useMemo(() => {
+    const period = upcomingVatPeriod(new Date(), taxpayer);
+    const est = estimateVat(vatByMonth(tx), period, {
+      taxpayer,
+      prepaid: vatPrepaidFor(profile, period.key),
+    });
+    return { period, ...vatText(period, est) };
+  }, [tx, taxpayer, profile, day]);
+  const bankLoans = useMemo(
+    () =>
+      loans
+        .filter((l) => l.scope === 'business' && !isOwnerLoanDebt(l) && l.remaining > 0)
+        .map((l) => {
+          const due = l.paymentDay ? nextLoanDue(l) : null;
+          if (!due) return { id: l.id, name: l.name, text: '조건 미입력', known: false };
+          const pay = due.interest + due.principal;
+          const what = due.principal > 0 ? '상환' : '이자';
+          return {
+            id: l.id,
+            name: l.name,
+            text: `다음 ${what} ${mmdd(localDayKey(due.date))} 약 ${fmtShort(pay)}`,
+            known: true,
+          };
+        }),
+    [loans, day],
+  );
+  const next = forecast.events.find((e) => e.amount < 0);
+  const cost = month.cogs + month.fixed + month.variable;
+
+  return (
+    <section className="px-5 pb-3">
+      <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
+        <Link href="/business/cashflow" className="tap block px-5 pb-4 pt-5">
+          <BufferSummary forecast={forecast} buffer={buffer} title="사업 돈" />
+        </Link>
+
+        <Row
+          href="/reimburse"
+          label="대표에게 갚을 돈"
+          value={owed.total > 0 ? `${fmtShort(owed.total)}원` : '0원'}
+          tone={owed.total > 0 ? 'var(--color-text-1)' : 'var(--color-text-3)'}
+        />
+
+        <Link
+          href="/business/pnl"
+          className="tap block px-5 py-3"
+          style={{ borderTop: '1px solid var(--color-divider)' }}
+        >
+          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}>
+            이번 달
+          </p>
+          <div className="mt-1 grid grid-cols-3 gap-2">
+            <Mini label="매출" value={month.revenue} />
+            <Mini label="비용 (설비 제외)" value={cost} />
+            <Mini label="대표 인출" value={month.ownerDraw} />
+          </div>
+        </Link>
+
+        <Row
+          href="/business/cashflow"
+          label="다음 고정비"
+          value={next ? `${mmdd(next.date)} ${next.name} ${fmtShort(-next.amount)}` : '없음'}
+          tone={next ? 'var(--color-text-1)' : 'var(--color-text-3)'}
+        />
+
+        {bankLoans.map((l) => (
+          <Row
+            key={l.id}
+            href="/settings/loans"
+            label={l.name}
+            value={l.text}
+            tone={l.known ? 'var(--color-text-1)' : 'var(--color-text-3)'}
+          />
+        ))}
+
+        <Row
+          href="/business/tax"
+          label={`${vat.period.short} 부가세`}
+          value={vat.text}
+          tone={vat.tone}
+          last
+        />
+      </div>
+    </section>
+  );
+}
+
+function Row({
+  href,
+  label,
+  value,
+  tone,
+  last,
+}: {
+  href: string;
+  label: string;
+  value: string;
+  tone: string;
+  last?: boolean;
+}) {
+  return (
+    <Link
+      href={href}
+      className="tap flex items-center gap-3 px-5 py-3"
+      style={{ borderTop: '1px solid var(--color-divider)', paddingBottom: last ? 14 : undefined }}
+    >
+      <span
+        className="shrink-0"
+        style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+      >
+        {label}
+      </span>
+      <span
+        className="tnum min-w-0 flex-1 truncate text-right"
+        style={{ color: tone, fontSize: 'var(--text-sm)', fontWeight: 700 }}
+      >
+        {value}
+      </span>
+      <ChevronRight size={16} color="var(--color-text-4)" className="shrink-0" />
+    </Link>
+  );
+}
+
+function Mini({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="min-w-0">
+      <p
+        className="truncate"
+        style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}
+      >
+        {label}
+      </p>
+      <p
+        className="tnum mt-0.5 truncate"
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 800 }}
+      >
+        {value < 0 ? '−' : ''}
+        {fmtShort(Math.abs(value))}
+      </p>
+    </div>
+  );
+}
 
 /** The business ledger's home screen (사업 모드). */
 export default function BusinessHome({ tx }: { tx: Transaction[] }) {
-  const monthKey = todayKey().slice(0, 7);
-  const today = todayKey();
-  const { revenue, expense, todayRevenue, todayCount } = useMemo(() => {
-    let revenue = 0;
-    let expense = 0;
-    let todayRevenue = 0;
-    let todayCount = 0;
-    for (const t of tx) {
-      const day = localDayKey(t.date);
-      if (!day.startsWith(monthKey)) continue;
-      // Same definition as the monthly report: transfers and owner draws are not costs.
-      if (isIncomeTx(t)) revenue += t.amount;
-      else if (isExpenseTx(t)) expense -= t.amount;
-      if (day === today) {
-        todayCount += 1;
-        if (isIncomeTx(t)) todayRevenue += t.amount;
-      }
-    }
-    return { revenue, expense, todayRevenue, todayCount };
-  }, [tx, monthKey, today]);
-  const profit = revenue - expense;
-  const vatEstimate = Math.round(revenue / 11);
-  const margin = revenue > 0 ? Math.round((profit / revenue) * 100) : 0;
-
   return (
     <>
-      <HeroCard
-        label="이번 달 영업이익"
-        value={profit}
-        income={revenue}
-        expense={expense}
-        third={{ label: '마진', value: margin, suffix: '%', isPercent: true }}
-      />
-
-      <section className="grid grid-cols-2 gap-2.5 px-5 pb-3">
-        <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}>
-            오늘 매출
-          </p>
-          <p
-            className="tnum mt-1.5 tracking-tight"
-            style={{ color: 'var(--color-primary)', fontSize: 'var(--text-lg)', fontWeight: 800 }}
-          >
-            +{fmt(todayRevenue)}원
-          </p>
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 4 }}>
-            {todayCount}건 거래
-          </p>
-        </div>
-        <NetWorthCard />
-      </section>
-
-      {/* VAT */}
-      <section className="px-5 pb-3">
-        <Link
-          href="/business/vat"
-          className="tap flex items-center justify-between rounded-2xl px-5 py-4"
-          style={{ background: 'var(--color-primary-soft)' }}
-        >
-          <p
-            style={{
-              color: 'var(--color-primary)',
-              fontSize: 'var(--text-xxs)',
-              fontWeight: 700,
-            }}
-          >
-            부가세 예상액
-          </p>
-          <p
-            className="tnum tracking-tight"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 800 }}
-          >
-            {fmtShort(vatEstimate)}원
-          </p>
-        </Link>
-      </section>
-
-      {/* Quick links */}
-      <section className="grid grid-cols-3 gap-2 px-5 pb-3">
-        <BizTile href="/business/channels" icon={LineChart} color="#3182F6" label="매출 채널" />
-        <BizTile href="/business/pnl" icon={BarChart3} color="#8B5CF6" label="손익계산서" />
-        <BizTile href="/business/ar-ap" icon={Receipt} color="#F59E0B" label="외상" />
-      </section>
-
-      <section className="grid grid-cols-3 gap-2 px-5 pb-3">
-        <BizTile href="/business/vendors" icon={Handshake} color="#0EA5E9" label="거래처" />
-        <BizTile href="/settings/employees" icon={Users} color="#3182F6" label="인건비" />
-        <BizTile href="/settings/locations" icon={Store} color="#FF8A1F" label="사업장" />
-      </section>
-
-      <section className="grid grid-cols-3 gap-2 px-5 pb-3">
-        <BizTile href="/business/cashflow" icon={Coins} color="#10B981" label="현금흐름" />
-        <BizTile
-          href="/business/income-tax"
-          icon={CircleDollarSign}
-          color="#00B956"
-          label="소득세"
-        />
-        <BizTile
-          href="/business/tax-calendar"
-          icon={CalendarDays}
-          color="#EF4444"
-          label="세무 일정"
-        />
-      </section>
+      <BusinessMoneyCard />
 
       <UpcomingRecurring />
+
+      <section className="grid grid-cols-4 gap-2 px-5 pb-3">
+        <BizTile href="/business/pnl" icon={BarChart3} color="#8B5CF6" label="손익" />
+        <BizTile href="/business/cashflow" icon={Coins} color="#10B981" label="현금흐름" />
+        <BizTile href="/business/tax" icon={Receipt} color="#EF4444" label="세금" />
+        <BizTile href="/reimburse" icon={ArrowLeftRight} color="#3182F6" label="대표 정산" />
+      </section>
+
+      {/* Also where the business net worth is recorded each day. */}
+      <section className="grid px-5 pb-3">
+        <NetWorthCard />
+      </section>
 
       <RecentTransactions tx={tx} businessLabel />
     </>
@@ -154,17 +355,20 @@ function BizTile({
   return (
     <Link
       href={href}
-      className="tap flex flex-col items-center gap-2 rounded-2xl px-3 py-4"
+      className="tap flex flex-col items-center gap-1.5 rounded-2xl px-1 py-3"
       style={{ background: 'var(--color-card)' }}
     >
       <span
         aria-hidden
-        className="flex h-10 w-10 items-center justify-center rounded-full"
+        className="flex h-9 w-9 items-center justify-center rounded-full"
         style={{ background: `${color}1f`, color }}
       >
-        <Icon size={20} strokeWidth={2.2} />
+        <Icon size={18} strokeWidth={2.2} />
       </span>
-      <span style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xs)', fontWeight: 700 }}>
+      <span
+        className="truncate"
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+      >
         {label}
       </span>
     </Link>

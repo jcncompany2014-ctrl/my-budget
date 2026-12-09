@@ -1,5 +1,6 @@
 import { autoCategorize } from '@/lib/auto-categorize';
 import { CATEGORIES, isIncomeCategory, isTransferCategory } from '@/lib/categories';
+import { isHistoryOnly } from '@/lib/integrity';
 import type { Account, Scope, Transaction } from '@/lib/types';
 
 /**
@@ -97,12 +98,13 @@ export function buildSettlement(args: {
   date: string;
   /** Unique suffix for the ids (callers pass a timestamp). */
   seq: string;
+  memo?: string;
 }): Transaction[] {
   const { rows, from, to, date, seq } = args;
   const amount = dueTotal(rows);
   if (amount <= 0) return [];
   const pairId = `settle-${seq}`;
-  const memo = `대납 ${rows.filter(isDue).length}건 정산`;
+  const memo = args.memo ?? `대납 ${rows.filter(isDue).length}건 정산`;
   const leg = (out: boolean): Transaction => ({
     id: `${pairId}-${out ? 'a' : 'b'}`,
     date,
@@ -120,4 +122,61 @@ export function buildSettlement(args: {
     ...(out ? { settles: rows.filter(isDue).map((t) => t.id) } : {}),
   });
   return [leg(true), leg(false)];
+}
+
+// ─── 일부 돌려받기 ───
+
+/** Oldest first — the order a part payment settles rows in (ties by id, so it is stable). */
+export function oldestFirst(rows: readonly Transaction[]): Transaction[] {
+  return [...rows].sort((a, b) =>
+    a.date === b.date ? (a.id < b.id ? -1 : 1) : a.date < b.date ? -1 : 1,
+  );
+}
+
+/** storage.splitTransaction can cut this row in two (not a transfer leg, no category splits). */
+export const canSplit = (t: Transaction) => !t.transferPairId && !(t.splits && t.splits.length > 0);
+
+export type PartialSettlement = {
+  /** Rows paid back whole, oldest first. */
+  whole: Transaction[];
+  /** The row paid back in part, and the part. */
+  split: { row: Transaction; part: number } | null;
+  /** What the plan settles — the amount, unless no row can take the rest. */
+  settled: number;
+};
+
+/**
+ * The business paid back `amount` of what it owes: the oldest rows are settled
+ * whole, and the row where the money runs out is cut so only the paid part is
+ * marked done (a row that can't be cut is passed over for the next one).
+ */
+export function planPartialSettlement(
+  rows: readonly Transaction[],
+  amount: number,
+): PartialSettlement {
+  const whole: Transaction[] = [];
+  let split: PartialSettlement['split'] = null;
+  let left = Math.round(amount);
+  for (const t of oldestFirst(rows.filter(isDue))) {
+    if (left <= 0) break;
+    const owed = -t.amount;
+    if (owed <= left) {
+      whole.push(t);
+      left -= owed;
+    } else if (canSplit(t)) {
+      split = { row: t, part: left };
+      left = 0;
+      break;
+    }
+  }
+  return { whole, split, settled: Math.round(amount) - Math.max(0, left) };
+}
+
+/**
+ * Fields of the paid-back piece cut from `row`: a row whose amount was already
+ * in the balances when it was recorded (an opening row) stays that way, so
+ * deleting the piece later never moves a balance.
+ */
+export function splitPiecePatch(row: Transaction): Partial<Transaction> {
+  return isHistoryOnly(row) ? { opening: true } : {};
 }

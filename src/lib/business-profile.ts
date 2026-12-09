@@ -1,8 +1,9 @@
 'use client';
 
-import { createValueStore } from '@/lib/store-factory';
+import { KEYS } from '@/lib/storage-keys';
+import { createValueStore, readStorageValue } from '@/lib/store-factory';
 
-const KEY = 'asset/business-profile/v1';
+const KEY = KEYS.businessProfile;
 
 export type BusinessProfile = {
   /** 상호명 */
@@ -13,7 +14,10 @@ export type BusinessProfile = {
   ownerName: string;
   /** 업종 */
   industry: string;
-  /** 일반/간이/면세 */
+  /**
+   * @deprecated Kept so stored profiles stay valid. 과세 유형 lives in
+   * lib/taxpayer.ts and nothing reads this field.
+   */
   taxClass: 'general' | 'simplified' | 'taxFree';
   /** 카드 매출 수수료율 (%) */
   cardFeeRate: number;
@@ -30,6 +34,11 @@ export type BusinessProfile = {
    * the generator runs with auto payroll on; dropped when it is switched off.
    */
   payrollPostedThrough?: string;
+  /**
+   * 부가세 예정고지로 이미 낸 돈, per 과세기간 key ('2026-2' — see lib/vat.ts).
+   * Subtracted from that period's return.
+   */
+  vatPrepaid?: Record<string, number>;
 };
 
 const DEFAULT: BusinessProfile = {
@@ -46,3 +55,14 @@ const DEFAULT: BusinessProfile = {
 };
 
 export const useBusinessProfile = createValueStore<BusinessProfile>(KEY, DEFAULT);
+
+/** Current profile for non-React callers. */
+export function readBusinessProfile(): BusinessProfile {
+  return { ...DEFAULT, ...readStorageValue<Partial<BusinessProfile>>(KEY, {}) };
+}
+
+/** 예정고지 납부액 recorded for a 과세기간 (0 when none). */
+export function vatPrepaidFor(profile: Pick<BusinessProfile, 'vatPrepaid'>, key: string): number {
+  const v = profile.vatPrepaid?.[key];
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0;
+}

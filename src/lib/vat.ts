@@ -1,0 +1,419 @@
+import { localDayKey } from '@/lib/dates';
+import { expandByCategory } from '@/lib/format';
+import type { TaxpayerType } from '@/lib/taxpayer';
+import type { Transaction } from '@/lib/types';
+
+/**
+ * 부가세 — one set of rules for the 세금 screen, the business home and the
+ * cash forecast.
+ *
+ * Amounts in the ledger are what was paid (공급대가, VAT included), so the tax
+ * in them is 1/11. The result is SIGNED: negative means the office pays back
+ * (환급 — a quarter with 설비 purchases and little revenue). 간이과세자 never get
+ * a refund and file once a year.
+ */
+
+/** 매출: what customers paid. Legacy 현금/배달앱 rows still count. */
+export const VAT_OUTPUT_CATS = new Set([
+  'biz_sales_sub',
+  'biz_sales_card',
+  'biz_sales_xfer',
+  'biz_sales_market',
+  'biz_other',
+  'biz_sales_cash',
+  'biz_sales_app',
+]);
+
+/**
+ * 매입세액 공제 대상: purchases that carry VAT on a 세금계산서/카드 영수증.
+ * 설비 counts here although it is outside 영업이익. Left out on purpose:
+ * 접대비(식대), 보험·4대보험, 인건비, 세금, 대출 이자, 보증금, 출장·교통,
+ * 대표 인출 and transfers.
+ */
+export const VAT_INPUT_CATS = new Set([
+  'biz_purchase',
+  'biz_packaging',
+  'biz_shipping',
+  'biz_rent',
+  'biz_utility',
+  'biz_cloud',
+  'biz_marketing',
+  'biz_fee',
+  'biz_lab',
+  'biz_capex',
+  'biz_supplies',
+  'biz_etc',
+]);
+
+/** 간이과세자: 업종별 부가가치율 — the 소매·음식점 rate as the default assumption. */
+export const SIMPLIFIED_VALUE_ADDED = 0.15;
+/** 간이과세자 매입 공제율 (공급대가 × 0.5%). */
+export const SIMPLIFIED_INPUT_RATE = 0.005;
+/** 간이과세자: a year's 공급대가 under this pays nothing (납부의무 면제). */
+export const SIMPLIFIED_EXEMPT_UNDER = 48_000_000;
+
+/** The VAT inside an amount that includes it. */
+export const vatOf = (gross: number) => Math.round(gross / 11);
+
+/** A due date that falls on a weekend moves to the Monday after. Public holidays are not known. */
+export function nextBusinessDay(d: Date): Date {
+  const out = new Date(d.getTime());
+  const dow = out.getDay();
+  if (dow === 6) out.setDate(out.getDate() + 2);
+  else if (dow === 0) out.setDate(out.getDate() + 1);
+  return out;
+}
+
+export type VatPeriod = {
+  /** '2026-2' (2기), '2026-1' (1기), '2026' (간이 — the whole year). */
+  key: string;
+  year: number;
+  /** 1기 · 2기; null for a 간이과세자's yearly period. */
+  half: 1 | 2 | null;
+  /** First instant (local). */
+  from: Date;
+  /** Last instant (local). */
+  to: Date;
+  /** 'YYYY-MM' of every month in it. */
+  months: string[];
+  /** When the return is filed and paid — weekends rolled to Monday. */
+  due: Date;
+  /** '2026년 2기' */
+  label: string;
+  /** '2기' (간이: '2026년') */
+  short: string;
+};
+
+const ym = (y: number, m: number) => `${y}-${String(m + 1).padStart(2, '0')}`;
+
+/** A 과세기간: 1기 Jan–Jun (due 7/25), 2기 Jul–Dec (due 1/25 the year after); half null = the year. */
+export function vatPeriod(year: number, half: 1 | 2 | null): VatPeriod {
+  const first = half === 2 ? 6 : 0;
+  const last = half === 1 ? 5 : 11;
+  const months: string[] = [];
+  for (let m = first; m <= last; m++) months.push(ym(year, m));
+  const dueRaw = half === 1 ? new Date(year, 6, 25, 9) : new Date(year + 1, 0, 25, 9);
+  return {
+    key: half ? `${year}-${half}` : String(year),
+    year,
+    half,
+    from: new Date(year, first, 1),
+    to: new Date(year, last + 1, 0, 23, 59, 59, 999),
+    months,
+    due: nextBusinessDay(dueRaw),
+    label: half ? `${year}년 ${half}기` : `${year}년`,
+    short: half ? `${half}기` : `${year}년`,
+  };
+}
+
+/** The period a day belongs to. 간이과세자 have one period a year. */
+export function vatPeriodOf(d: Date, taxpayer: TaxpayerType = 'general'): VatPeriod {
+  if (taxpayer === 'simplified') return vatPeriod(d.getFullYear(), null);
+  return vatPeriod(d.getFullYear(), d.getMonth() < 6 ? 1 : 2);
+}
+
+/** The period `delta` periods before/after `p`. */
+export function shiftVatPeriod(p: VatPeriod, delta: number): VatPeriod {
+  if (p.half === null) return vatPeriod(p.year + delta, null);
+  const i = p.year * 2 + (p.half - 1) + delta;
+  return vatPeriod(Math.floor(i / 2), ((((i % 2) + 2) % 2) + 1) as 1 | 2);
+}
+
+/**
+ * The return that is due next: on 1/10 that is last year's 2기 (due 1/25), not
+ * the 1기 that has just begun.
+ */
+export function upcomingVatPeriod(today: Date, taxpayer: TaxpayerType = 'general'): VatPeriod {
+  const day0 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const cur = vatPeriodOf(today, taxpayer);
+  const prev = shiftVatPeriod(cur, -1);
+  return prev.due.getTime() >= day0.getTime() ? prev : cur;
+}
+
+export type VatMonth = {
+  /** 매출 (공급대가), signed — a refunded sale lowers it. */
+  sales: number;
+  /** 공제 대상 매입 (공급대가), signed — a refund lowers it. */
+  purchases: number;
+  /** 설비 purchases inside `purchases`. */
+  capex: number;
+  capexRows: number;
+};
+
+const cache = new WeakMap<readonly Transaction[], Map<string, VatMonth>>();
+
+/**
+ * Per-month VAT bases of the business ledger, one pass, cached per
+ * transactions array (pass the store's full array). 대납 rows — business
+ * costs paid with a personal card — are business rows and count.
+ */
+export function vatByMonth(tx: readonly Transaction[]): Map<string, VatMonth> {
+  const hit = cache.get(tx);
+  if (hit) return hit;
+  const out = new Map<string, VatMonth>();
+  for (const t of tx) {
+    if ((t.scope ?? 'personal') !== 'business' || t.transferPairId) continue;
+    let m: VatMonth | undefined;
+    for (const part of expandByCategory(t)) {
+      const output = VAT_OUTPUT_CATS.has(part.cat);
+      if (!output && !VAT_INPUT_CATS.has(part.cat)) continue;
+      if (!m) {
+        const key = localDayKey(t.date).slice(0, 7);
+        m = out.get(key);
+        if (!m) {
+          m = { sales: 0, purchases: 0, capex: 0, capexRows: 0 };
+          out.set(key, m);
+        }
+      }
+      if (output) {
+        m.sales += part.amount;
+        continue;
+      }
+      m.purchases -= part.amount;
+      if (part.cat === 'biz_capex') {
+        m.capex -= part.amount;
+        if (part.amount < 0) m.capexRows += 1;
+      }
+    }
+  }
+  cache.set(tx, out);
+  return out;
+}
+
+export type VatEstimate = {
+  simplified: boolean;
+  sales: number;
+  purchases: number;
+  /** 매출세액 (간이: 매출 × 부가가치율 × 10%). */
+  output: number;
+  /** 매입세액 (간이: 매입 × 0.5%). */
+  input: number;
+  /** output − input, signed (간이: never below 0). */
+  net: number;
+  /** 예정고지로 이미 낸 돈. */
+  prepaid: number;
+  /** What the return settles: positive = 납부, negative = 환급. */
+  payable: number;
+  capex: number;
+  /** 설비 rows in the period — the return can be filed early (조기환급). */
+  capexRows: number;
+  /** 간이과세자 under the yearly threshold: nothing to pay. */
+  exempt: boolean;
+};
+
+/** The return for `period` from the month bases. */
+export function estimateVat(
+  months: ReadonlyMap<string, VatMonth>,
+  period: VatPeriod,
+  opts: { taxpayer?: TaxpayerType; prepaid?: number } = {},
+): VatEstimate {
+  let sales = 0;
+  let purchases = 0;
+  let capex = 0;
+  let capexRows = 0;
+  for (const key of period.months) {
+    const m = months.get(key);
+    if (!m) continue;
+    sales += m.sales;
+    purchases += m.purchases;
+    capex += m.capex;
+    capexRows += m.capexRows;
+  }
+  const simplified = opts.taxpayer === 'simplified';
+  const raw = Number(opts.prepaid ?? 0);
+  const prepaid = Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
+  let output: number;
+  let input: number;
+  let net: number;
+  let exempt = false;
+  if (simplified) {
+    output = Math.round(sales * SIMPLIFIED_VALUE_ADDED * 0.1);
+    input = Math.round(Math.max(0, purchases) * SIMPLIFIED_INPUT_RATE);
+    net = Math.max(0, output - input);
+    exempt = period.half === null && sales < SIMPLIFIED_EXEMPT_UNDER;
+    if (exempt) net = 0;
+  } else {
+    output = vatOf(sales);
+    input = vatOf(purchases);
+    net = output - input;
+  }
+  return {
+    simplified,
+    sales,
+    purchases,
+    output,
+    input,
+    net,
+    prepaid,
+    payable: net - prepaid,
+    capex,
+    capexRows,
+    exempt,
+  };
+}
+
+/** One-off: the return for `period` straight from rows (tests, small lists). */
+export function vatFromRows(
+  rows: readonly Transaction[],
+  period: VatPeriod,
+  opts: { taxpayer?: TaxpayerType; prepaid?: number } = {},
+): VatEstimate {
+  return estimateVat(vatByMonth(rows), period, opts);
+}
+
+// ─── 세무 일정 ───
+
+export type TaxDue = {
+  id: string;
+  title: string;
+  detail: string;
+  date: Date;
+  /** Whole days from today (0 = today). */
+  daysUntil: number;
+  kind: 'vat' | 'income' | 'payroll';
+};
+
+type Rule = {
+  id: string;
+  title: string;
+  detail: string;
+  kind: TaxDue['kind'];
+  /** [month 1–12, day] — the next of them is shown; month 0 = every month. */
+  dates: [number, number][];
+  /** Only for a business with employees. */
+  employees?: boolean;
+  taxpayer?: TaxpayerType;
+};
+
+const RULES: Rule[] = [
+  {
+    id: 'vat-2',
+    title: '부가세 2기 확정',
+    detail: '7~12월 신고·납부',
+    kind: 'vat',
+    dates: [[1, 25]],
+    taxpayer: 'general',
+  },
+  {
+    id: 'vat-1',
+    title: '부가세 1기 확정',
+    detail: '1~6월 신고·납부',
+    kind: 'vat',
+    dates: [[7, 25]],
+    taxpayer: 'general',
+  },
+  {
+    id: 'vat-pre',
+    title: '부가세 예정고지',
+    detail: '고지서 받은 경우 납부',
+    kind: 'vat',
+    dates: [
+      [4, 25],
+      [10, 25],
+    ],
+    taxpayer: 'general',
+  },
+  {
+    id: 'vat-simple',
+    title: '부가세 신고 (간이)',
+    detail: '1~12월 신고·납부',
+    kind: 'vat',
+    dates: [[1, 25]],
+    taxpayer: 'simplified',
+  },
+  {
+    id: 'vat-simple-pre',
+    title: '부가세 예정부과 (간이)',
+    detail: '고지서 받은 경우 납부',
+    kind: 'vat',
+    dates: [[7, 25]],
+    taxpayer: 'simplified',
+  },
+  {
+    id: 'income',
+    title: '종합소득세',
+    detail: '지난해 사업소득 신고·납부',
+    kind: 'income',
+    dates: [[5, 31]],
+  },
+  {
+    id: 'income-mid',
+    title: '종소세 중간예납',
+    detail: '고지서 받은 경우 납부',
+    kind: 'income',
+    dates: [[11, 30]],
+  },
+  {
+    id: 'withholding',
+    title: '원천세',
+    detail: '지난달 급여분 신고·납부',
+    kind: 'payroll',
+    dates: [[0, 10]],
+    employees: true,
+  },
+  {
+    id: 'simple-statement',
+    title: '간이지급명세서',
+    detail: '반기 근로소득분 제출',
+    kind: 'payroll',
+    dates: [
+      [1, 31],
+      [7, 31],
+    ],
+    employees: true,
+  },
+  {
+    id: 'insurance',
+    title: '4대보험 보수총액 신고',
+    detail: '지난해 보수 신고',
+    kind: 'payroll',
+    dates: [[3, 10]],
+    employees: true,
+  },
+];
+
+function nextOf(rule: Rule, day0: Date): Date {
+  const candidates: Date[] = [];
+  for (const [m, d] of rule.dates) {
+    if (m === 0) {
+      for (let k = 0; k <= 2; k++) {
+        candidates.push(nextBusinessDay(new Date(day0.getFullYear(), day0.getMonth() + k, d, 9)));
+      }
+    } else {
+      for (const y of [day0.getFullYear() - 1, day0.getFullYear(), day0.getFullYear() + 1]) {
+        candidates.push(nextBusinessDay(new Date(y, m - 1, d, 9)));
+      }
+    }
+  }
+  const ahead = candidates.filter((c) => c.getTime() >= day0.getTime());
+  ahead.sort((a, b) => a.getTime() - b.getTime());
+  return ahead[0];
+}
+
+/** What is due next, soonest first. Payroll filings only show for a business with employees. */
+export function taxCalendar(
+  today: Date,
+  opts: { taxpayer?: TaxpayerType; employees?: boolean } = {},
+): TaxDue[] {
+  const taxpayer = opts.taxpayer ?? 'general';
+  const day0 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  return RULES.filter(
+    (r) => (!r.employees || opts.employees) && (!r.taxpayer || r.taxpayer === taxpayer),
+  )
+    .map((r) => {
+      const date = nextOf(r, day0);
+      const dueDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+      return {
+        id: r.id,
+        title: r.title,
+        detail: r.detail,
+        kind: r.kind,
+        date,
+        daysUntil: Math.round((dueDay.getTime() - day0.getTime()) / 86_400_000),
+      };
+    })
+    .sort((a, b) => a.daysUntil - b.daysUntil);
+}
+
+/** 'D-day' on the day itself, 'D-3' before it. */
+export const dDay = (days: number) => (days <= 0 ? 'D-day' : `D-${days}`);
