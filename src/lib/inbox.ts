@@ -314,8 +314,9 @@ function buildContext(): ImportContext {
     customCategories: readStorageValue<CustomCategory[]>(KEYS.customCategories, []),
     // A rate fetched for these notices is there only because the cached one was missing or stale.
     fxRate: (c) => fetchedFx[c] ?? fxRateToKRW(c) ?? null,
-    // Recent entries only: a repeat cancellation notice arrives within minutes.
-    log: log.slice(0, 30),
+    // The whole log (at most LOG_MAX entries): late echoes, repeat cancels and
+    // notices already dealt with are judged against everything it still holds.
+    log,
     claimed: log.flatMap((e) => (e.status === 'duplicate' && e.txId ? [e.txId] : [])),
     ignore: readStorageValue<IgnoredCard[]>(KEYS.cardIgnore, []),
   };
@@ -924,7 +925,9 @@ export async function recordLogEntry(entry: InboxLogEntry, amount?: number): Pro
     text: line ? `${entry.raw.slice(0, RAW_MAX - line.length)}${line}` : entry.raw,
   };
   await prefetchFx(currenciesNeeded([item]));
-  const ctx = buildContext();
+  const base = buildContext();
+  // This entry is in the log as left for review: it must not read as settled.
+  const ctx: ImportContext = { ...base, log: (base.log ?? []).filter((e) => e.id !== entry.id) };
   // Recorded meanwhile (a sync, an earlier tap): only the entry was behind.
   const row = ctx.history.find((t) => t.id === `ntf-${entry.id}`);
   if (row) {
