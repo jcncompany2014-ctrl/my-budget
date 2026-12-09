@@ -18,8 +18,11 @@ type Props = {
   total: number;
   size?: number;
   thickness?: number;
-  /** Center caption when no slice is picked. */
-  label?: string;
+  /**
+   * Center caption when no slice is picked: what the total is ('이번 달 지출',
+   * '이번 달 매출' …). Required — a default once captioned revenue as spending.
+   */
+  label: string;
   /**
    * The picked slice, when the parent keeps it (to light up its list row too).
    * Left out, the donut keeps its own.
@@ -33,7 +36,7 @@ export default function CategoryDonut({
   total,
   size = 220,
   thickness = 28,
-  label = '이번 달 지출',
+  label,
   active: activeProp,
   onActiveChange,
 }: Props) {
@@ -72,13 +75,6 @@ export default function CategoryDonut({
   return (
     <div className="relative" style={{ width: size, height: size }}>
       <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }}>
-        <defs>
-          {/* Subtle inner glow that brightens when a slice is active */}
-          <filter id="donut-glow" x="-20%" y="-20%" width="140%" height="140%">
-            <feGaussianBlur stdDeviation="2" />
-          </filter>
-        </defs>
-
         {/* Track */}
         <circle
           cx={center}

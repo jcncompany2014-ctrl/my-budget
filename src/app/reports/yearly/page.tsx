@@ -1,5 +1,7 @@
 'use client';
 
+import { ArrowLeft } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import CategoryIcon from '@/components/icons/CategoryIcon';
 import { useMode } from '@/components/ModeProvider';
@@ -27,6 +29,7 @@ const schedule = (r: RecurringItem) =>
   (r.everyMonths ?? 1) === 12 && r.month ? `매년 ${r.month}월 ${r.day}일` : `매월 ${r.day}일`;
 
 export default function YearlyReportPage() {
+  const router = useRouter();
   const { tx, ready } = useAllTransactions();
   const { mode } = useMode();
   const { items: recurring } = useRecurring();
@@ -81,7 +84,19 @@ export default function YearlyReportPage() {
 
   return (
     <>
-      <TopBar title={`${year}년 연간 리포트`} />
+      <TopBar
+        title={`${year}년 연간 리포트`}
+        left={
+          <button
+            type="button"
+            onClick={() => router.back()}
+            className="tap flex h-10 w-10 items-center justify-center rounded-full print:hidden"
+            aria-label="뒤로"
+          >
+            <ArrowLeft size={20} strokeWidth={2.4} color="var(--color-text-1)" />
+          </button>
+        }
+      />
 
       <section className="flex items-center justify-between px-5 pb-3 pt-1 print:hidden">
         <button
@@ -313,7 +328,7 @@ export default function YearlyReportPage() {
       {data.topMerchants.length > 0 && (
         <section className="px-5 pb-3 pt-2">
           <p className="mb-2 px-1" style={sectionLabel}>
-            올해의 소비처 TOP 5
+            올해의 {mode === 'business' ? '거래처' : '소비처'} TOP 5
           </p>
           <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
             {data.topMerchants.map(([m, val], i, arr) => (

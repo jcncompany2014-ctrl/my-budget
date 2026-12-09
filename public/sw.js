@@ -16,6 +16,7 @@ const MAX_STATIC = 400;
 const NAV_TIMEOUT_MS = 2500;
 
 // Screens worth having offline even if they were never opened while online.
+// Real screens only — a redirect-only route is never saved (see savePage).
 const CORE = [
   '/',
   '/list',
@@ -39,34 +40,49 @@ const CORE = [
   '/subscriptions',
   '/receivables',
   '/settings/principles',
+  '/reports/closing',
+  // 사업: the screens the business home opens.
+  '/business/tax',
+  '/business/pnl',
+  '/business/cashflow',
 ];
 
-self.addEventListener('install', () => {
+// The copy is made while installing: the open page keeps using the network
+// (and any older worker) meanwhile, and the worker that takes over has it.
+self.addEventListener('install', (event) => {
   self.skipWaiting();
+  event.waitUntil(precache());
 });
 
+// Fetches wait while a worker activates, so activation only clears old caches
+// and takes over the open pages — nothing slow.
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       const names = await caches.keys();
       await Promise.all(names.filter((n) => n !== PAGES && n !== STATIC).map((n) => caches.delete(n)));
       await self.clients.claim();
-      // In the background, one at a time — never competes with the page for bandwidth.
-      for (const path of CORE) await savePage(path).catch(() => {});
-      await trim();
     })(),
   );
 });
 
+async function precache() {
+  // One at a time — never competes with the page for bandwidth.
+  for (const path of CORE) await savePage(path).catch(() => {});
+  await trim().catch(() => {});
+}
+
 /** One saved shell per route: /tx?id=a and /tx?id=b are the same page. */
 const pageKey = (url) => url.origin + url.pathname;
 
+/** The hashed files a page's HTML refers to. */
+const assetPaths = (html) =>
+  new Set(html.match(/\/_next\/static\/[^"'\\\s<>)]+\.(?:js|css|woff2)/g) ?? []);
+
 /** Save every hashed asset a page's HTML refers to, so the page runs offline. */
 async function saveAssets(html) {
-  const found = html.match(/\/_next\/static\/[^"'\\\s<>)]+\.(?:js|css|woff2)/g);
-  if (!found) return;
   const cache = await caches.open(STATIC);
-  for (const path of new Set(found)) {
+  for (const path of assetPaths(html)) {
     if (await cache.match(path)) continue;
     await cache.add(path).catch(() => {});
   }
@@ -82,11 +98,28 @@ async function savePage(path) {
   await saveAssets(await res.text());
 }
 
-/** Old builds leave their files behind; keep the newest ones. */
+/**
+ * Old builds leave their files behind: past MAX_STATIC the oldest go — but never
+ * one a saved page still loads. Age alone would drop exactly those: a file that
+ * does not change keeps its name from build to build, so it is the oldest entry.
+ */
 async function trim() {
-  const cache = await caches.open(STATIC);
-  const keys = await cache.keys();
-  for (const req of keys.slice(0, Math.max(0, keys.length - MAX_STATIC))) await cache.delete(req);
+  const statics = await caches.open(STATIC);
+  const keys = await statics.keys();
+  let extra = keys.length - MAX_STATIC;
+  if (extra <= 0) return;
+  const pages = await caches.open(PAGES);
+  const needed = new Set();
+  for (const req of await pages.keys()) {
+    const res = await pages.match(req);
+    if (res) for (const path of assetPaths(await res.text())) needed.add(path);
+  }
+  for (const req of keys) {
+    if (extra <= 0) break;
+    if (needed.has(new URL(req.url).pathname)) continue;
+    await statics.delete(req);
+    extra -= 1;
+  }
 }
 
 function offlinePage() {
@@ -99,25 +132,29 @@ function offlinePage() {
   );
 }
 
+/** Keeps the saved copy of a page the network answered, with the files it needs. */
+function keepFresh(fresh, url) {
+  return fresh
+    .then(async (res) => {
+      if (!res.ok || res.redirected || res.type !== 'basic') return;
+      // Cloned at once, before the page starts reading the body.
+      const copy = res.clone();
+      const cache = await caches.open(PAGES);
+      await cache.put(pageKey(url), copy.clone());
+      await saveAssets(await copy.text());
+    })
+    .catch(() => {});
+}
+
 async function navigate(event) {
   const url = new URL(event.request.url);
-  const cache = await caches.open(PAGES);
-  const saved = await cache.match(pageKey(url));
+  // The request goes out before the cache is even opened.
+  const fresh = fetch(event.request);
+  // Registered now, while the answer is still pending: once the saved copy has
+  // answered, a later waitUntil throws and the update would be lost.
+  event.waitUntil(keepFresh(fresh, url));
 
-  const fresh = fetch(event.request).then((res) => {
-    if (res.ok && !res.redirected && res.type === 'basic') {
-      const copy = res.clone();
-      event.waitUntil(
-        cache
-          .put(pageKey(url), copy.clone())
-          .then(() => copy.text())
-          .then(saveAssets)
-          .catch(() => {}),
-      );
-    }
-    return res;
-  });
-
+  const saved = await (await caches.open(PAGES)).match(pageKey(url));
   if (!saved) return fresh.catch(() => offlinePage());
   // Online, the network answers long before the timer. On a dead or crawling
   // connection the saved copy opens instead of a blank screen.

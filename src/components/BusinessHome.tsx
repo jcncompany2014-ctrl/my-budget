@@ -6,6 +6,7 @@ import {
   BarChart3,
   ChevronRight,
   Coins,
+  Gauge,
   type LucideIcon,
   Receipt,
 } from 'lucide-react';
@@ -324,11 +325,13 @@ export default function BusinessHome({ tx }: { tx: Transaction[] }) {
 
       <UpcomingRecurring />
 
-      <section className="grid grid-cols-4 gap-2 px-5 pb-3">
+      {/* The business screens, one tile each. */}
+      <section className="grid grid-cols-5 gap-2 px-5 pb-3">
         <BizTile href="/business/pnl" icon={BarChart3} color="#8B5CF6" label="손익" />
         <BizTile href="/business/cashflow" icon={Coins} color="#10B981" label="현금흐름" />
         <BizTile href="/business/tax" icon={Receipt} color="#EF4444" label="세금" />
         <BizTile href="/reimburse" icon={ArrowLeftRight} color="#3182F6" label="대표 정산" />
+        <BizTile href="/budget" icon={Gauge} color="#FF8A1F" label="예산" />
       </section>
 
       {/* Also where the business net worth is recorded each day. */}
@@ -366,7 +369,7 @@ function BizTile({
         <Icon size={18} strokeWidth={2.2} />
       </span>
       <span
-        className="truncate"
+        className="max-w-full truncate"
         style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
       >
         {label}

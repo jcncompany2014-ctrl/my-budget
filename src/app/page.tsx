@@ -94,14 +94,15 @@ export default function HomePage() {
         </div>
       </header>
 
-      {/* Capture health and new cards come first: everything below depends on them. */}
+      {/* Capture health (when broken) and new cards first: everything below depends on them. */}
       <InboxPrompt />
 
+      {/* Personal: money skeleton, budget, next actions, what is coming, what came. */}
       {mode === 'personal' ? (
         <>
           <SkeletonCard />
-          <NextActionRow />
           <BudgetCard />
+          <NextActionRow />
           <UpcomingRecurring />
           <RecentTransactions tx={tx} />
         </>
