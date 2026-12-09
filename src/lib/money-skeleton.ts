@@ -1,0 +1,492 @@
+import { isLocked, isSpendable } from '@/lib/account-kinds';
+import { personalBudgets } from '@/lib/daily-allowance';
+import { localDayKey, parseLocalDay } from '@/lib/dates';
+import { expandByCategory, fmtShort, isExpense } from '@/lib/format';
+import {
+  averageMonthlySpend,
+  type LedgerIndex,
+  ledgerIndex,
+  monthAgg,
+  monthKeyOffset,
+} from '@/lib/ledger-index';
+import { computeMonthlyPayment } from '@/lib/loans';
+import type { NetWorthHistory } from '@/lib/net-worth-history';
+import {
+  isFriendReceivable,
+  isOwnerLoanDebt,
+  isOwnerLoanReceivable,
+  ownerOwed,
+} from '@/lib/owner-ledger';
+import type { Principles } from '@/lib/principles';
+import { chargeKRW, isActiveAt, monthlyKRW, occurrenceIn, runsInMonth } from '@/lib/recurring';
+import { isDue } from '@/lib/reimburse';
+import { monthRange, type SearchView } from '@/lib/search-view';
+import type { Account, Budget, Loan, RecurringItem, Scope, Transaction } from '@/lib/types';
+
+/**
+ * 돈의 골격 — the user's own money rules, each measured against the ledger:
+ * 비상금 · 자동 저축 · 투자 계좌 · 사업이 갚을 돈 · 빚 · 받을 돈 · 다짐, and the
+ * month's money in and out. A figure that rests on a guess says so ('추정');
+ * one that can't be computed shows '—' and why.
+ *
+ * Everything over rows comes from the cached ledger index plus one cached pass
+ * (scanLedger), so a quote tick or a re-render costs no ledger scan.
+ */
+
+export type SkeletonTone = 'ok' | 'warn' | 'muted';
+
+export type SkeletonRow = {
+  id: 'emergency' | 'autosave' | 'invest' | 'owner' | 'debt' | 'receivable' | 'vow';
+  label: string;
+  value: string;
+  sub?: string;
+  /** ok: the rule holds · warn: it doesn't, or a number is off · muted: plain information. */
+  tone: SkeletonTone;
+  href: string;
+  /** The figure rests on an estimate, not on recorded months. */
+  estimate?: boolean;
+  /** Open the search screen on these rows (presetSearch) before following `href`. */
+  search?: Pick<SearchView, 'query' | 'datePreset' | 'dateFrom' | 'dateTo'>;
+};
+
+export type SkeletonFooter = {
+  /** 'YYYY-MM' */
+  ym: string;
+  /** Money in, 대표 보수 included (isPersonalInflow). */
+  inflow: number;
+  expense: number;
+  saving: number;
+  /** Net worth now against the last value recorded last month; null when either is missing. */
+  netChange: number | null;
+};
+
+export type Skeleton = { rows: SkeletonRow[]; footer: SkeletonFooter };
+
+export type SkeletonInput = {
+  /** Every row, both ledgers — the store's own array (the caches key on it). */
+  tx: readonly Transaction[];
+  /** Every account, both ledgers. */
+  accounts: readonly Account[];
+  recurring: readonly RecurringItem[];
+  loans: readonly Loan[];
+  /** What an investment account is worth now (computeNetWorth's accountValue). */
+  investmentValueOf: (a: Account) => number;
+  principles: Principles;
+  today: Date;
+  /** Budgets record — the spending estimate when no month was recorded well enough. */
+  budgets?: Readonly<Record<string, Budget>>;
+  netWorthHistory?: NetWorthHistory;
+  /** Live USD→KRW for dollar-priced 정기결제. */
+  usdKrw?: number | null;
+};
+
+/** Monthly spending assumed when neither the ledger nor a budget or cap says otherwise. */
+export const FALLBACK_MONTHLY_SPEND = 1_300_000;
+
+/** 베팅 · 코인 거래소. '토토' also covers 스포츠토토. */
+const VOW = /토토|베트맨|betman|업비트|upbit|빗썸|bithumb|코인원|코빗|바이낸스|binance/i;
+const NORANUSAN = /노란\s*우산/;
+
+const nf = new Intl.NumberFormat('ko-KR');
+
+/** Won in 만, without the unit: 770,000 → '77', 10,000,000 → '1,000', 75,000 → '7.5'. */
+export function inMan(won: number): string {
+  const v = won / 10_000;
+  if (Math.abs(v) >= 100) return nf.format(Math.round(v));
+  return String(Math.round(v * 10) / 10 || 0);
+}
+
+const manPair = (a: number, b: number) => `${inMan(a)}/${inMan(b)}만`;
+
+/** Months to one decimal, rounded down — a runway is never overstated. */
+const monthsLabel = (m: number) => (m > 0 ? (Math.floor(m * 10) / 10).toFixed(1) : '0');
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+const toDay = (s: string | undefined): Date | null => {
+  if (!s) return null;
+  const d = /^\d{4}-\d{2}-\d{2}/.test(s) ? parseLocalDay(s.slice(0, 10)) : new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+/* ─── The one pass over rows ─────────────────────────────────────────── */
+
+export type LedgerScan = {
+  /** 사업 대납 the business has not paid back (reimburse.isDue rows). */
+  reimburseDue: number;
+  /** This month's personal payments at betting or crypto merchants. */
+  vow: { count: number; amount: number; keyword: string | null };
+  /** Today's personal spending per category, splits expanded. */
+  todayByCat: Map<string, number>;
+};
+
+const scans = new WeakMap<readonly Transaction[], { day: string; scan: LedgerScan }>();
+
+/**
+ * What home needs from individual rows that the ledger index does not keep,
+ * in a single pass. Cached per transactions array and day, like ledgerIndex.
+ */
+export function scanLedger(tx: readonly Transaction[], today: Date): LedgerScan {
+  const day = localDayKey(today);
+  const hit = scans.get(tx);
+  if (hit && hit.day === day) return hit.scan;
+  const ym = day.slice(0, 7);
+  let reimburseDue = 0;
+  let count = 0;
+  let amount = 0;
+  const keywords = new Map<string, number>();
+  const todayByCat = new Map<string, number>();
+  for (const t of tx) {
+    if (isDue(t)) reimburseDue -= t.amount;
+    if ((t.scope ?? 'personal') !== 'personal') continue;
+    const key = localDayKey(t.date);
+    if (key.slice(0, 7) !== ym) continue;
+    if (key === day && isExpense(t)) {
+      for (const p of expandByCategory(t)) {
+        todayByCat.set(p.cat, (todayByCat.get(p.cat) ?? 0) + Math.abs(p.amount));
+      }
+    }
+    if (t.amount < 0) {
+      const m = VOW.exec(t.merchant ?? '');
+      if (m) {
+        count += 1;
+        amount -= t.amount;
+        const kw = m[0].toLowerCase();
+        keywords.set(kw, (keywords.get(kw) ?? 0) + 1);
+      }
+    }
+  }
+  let keyword: string | null = null;
+  let best = 0;
+  for (const [kw, n] of keywords) {
+    if (n > best) {
+      best = n;
+      keyword = kw;
+    }
+  }
+  const scan: LedgerScan = { reimburseDue, vow: { count, amount, keyword }, todayByCat };
+  scans.set(tx, { day, scan });
+  return scan;
+}
+
+/* ─── Rows ───────────────────────────────────────────────────────────── */
+
+type Ctx = {
+  input: SkeletonInput;
+  idx: LedgerIndex;
+  scan: LedgerScan;
+  personal: Account[];
+  byId: Map<string, Account>;
+  /** The account a 정기결제 leaves: its own, else its ledger's main one (as the generator posts). */
+  sourceOf: (r: RecurringItem) => Account | undefined;
+  startOfToday: Date;
+};
+
+/** A 정기결제 that moves money into savings: 적금 · 청약 · 공제 (locked), a personal investment account, 노란우산. */
+function isAutoSaving(r: RecurringItem, ctx: Ctx): boolean {
+  if (!r.toAcc) return false;
+  const to = ctx.byId.get(r.toAcc);
+  if (NORANUSAN.test(`${r.name} ${to?.name ?? ''} ${to?.bank ?? ''}`)) return true;
+  if (!to) return false;
+  if (isLocked(to, ctx.input.recurring)) return true;
+  return r.scope === 'personal' && to.type === 'investment';
+}
+
+/** Months of spending the money I can spend today would last. */
+function emergencyRow(ctx: Ctx): SkeletonRow {
+  const { principles, recurring, loans, budgets, today, usdKrw } = ctx.input;
+  const base = { id: 'emergency', label: '비상금', href: '/wallet' } as const;
+  const spendables = ctx.personal.filter((a) => isSpendable(a, recurring));
+  if (spendables.length === 0) {
+    return { ...base, value: '—', sub: '바로 쓸 계좌가 없어요', tone: 'muted' };
+  }
+  const cash = spendables.reduce((s, a) => s + a.balance, 0);
+  // A card bill will be paid from that cash.
+  const cardOwed = ctx.personal.reduce(
+    (s, a) => (a.type === 'card' && a.balance < 0 ? s - a.balance : s),
+    0,
+  );
+  const spendable = cash - cardOwed;
+
+  const measured = averageMonthlySpend(ctx.idx, 'personal', { today });
+  const estimate = !measured || !(measured.avg > 0);
+  let monthly = measured && !estimate ? measured.avg : 0;
+  if (estimate) {
+    const budgetTotal = Object.values(personalBudgets(budgets ?? {})).reduce(
+      (s, b) => s + b.limit,
+      0,
+    );
+    monthly =
+      budgetTotal > 0
+        ? budgetTotal
+        : principles.spendCap > 0
+          ? principles.spendCap
+          : FALLBACK_MONTHLY_SPEND;
+  }
+  const months = spendable / monthly;
+
+  // Fixed commitments on top: savings transfers out of this cash, and loan
+  // instalments unless the recorded months already carry them as spending.
+  let fixed = 0;
+  for (const r of recurring) {
+    if ((r.mode ?? 'post') === 'none' || !isActiveAt(r, today) || !isAutoSaving(r, ctx)) continue;
+    const from = ctx.sourceOf(r);
+    if (from && from.scope === 'personal' && isSpendable(from, recurring)) {
+      fixed += monthlyKRW(r, usdKrw);
+    }
+  }
+  const loansRecorded =
+    !estimate &&
+    !!measured?.months.some((ym) => {
+      const byCat = monthAgg(ctx.idx, 'personal', ym).byCat;
+      return (byCat.get('loan_payment') ?? 0) + (byCat.get('loan_principal') ?? 0) > 0;
+    });
+  if (!loansRecorded) {
+    for (const l of loans) {
+      if (l.scope !== 'personal' || !(l.remaining > 0) || isOwnerLoanDebt(l)) continue;
+      fixed += l.monthlyPayment ?? computeMonthlyPayment(l.principal, l.rate, l.termMonths);
+    }
+  }
+
+  const { floor, target } = principles.emergency;
+  const shown = monthsLabel(months);
+  const parts = [`목표 ${floor} → ${target}개월`, `바로 쓸 돈 ${fmtShort(spendable)}`];
+  if (fixed > 0) {
+    const withFixed = monthsLabel(spendable / (monthly + fixed));
+    if (withFixed !== shown) parts.push(`고정 지출까지 ${withFixed}개월`);
+  }
+  if (estimate) parts.push(`월 ${fmtShort(monthly)} 추정`);
+  return {
+    ...base,
+    value: `${shown}개월치`,
+    sub: parts.join(' · '),
+    tone: months < floor ? 'warn' : months >= target ? 'ok' : 'muted',
+    ...(estimate ? { estimate: true } : {}),
+  };
+}
+
+/** This month's automatic savings: expected against what has been posted. */
+function autoSavingRow(ctx: Ctx): SkeletonRow {
+  const { recurring, today, usdKrw } = ctx.input;
+  const base = { id: 'autosave', label: '자동 저축', href: '/settings/recurring' } as const;
+  const y = today.getFullYear();
+  const m = today.getMonth();
+  let expected = 0;
+  let posted = 0;
+  let pending: Date | null = null;
+  for (const r of recurring) {
+    if ((r.mode ?? 'post') === 'none' || !runsInMonth(r, m) || !isAutoSaving(r, ctx)) continue;
+    const occ = occurrenceIn(r.day, y, m);
+    if (!isActiveAt(r, occ)) continue;
+    const amt = chargeKRW(r, usdKrw);
+    expected += amt;
+    if (r.postedThrough && Date.parse(r.postedThrough) >= occ.getTime()) posted += amt;
+    else if (!pending || occ < pending) pending = occ;
+  }
+  if (expected <= 0) return { ...base, value: '—', sub: '정기 저축이 없어요', tone: 'muted' };
+  const head = `${m + 1}월 ${manPair(posted, expected)}`;
+  if (!pending) return { ...base, value: `${head} ✓`, tone: 'ok' };
+  const late = pending < ctx.startOfToday;
+  return {
+    ...base,
+    value: `${head} · ${pending.getDate()}일 ${late ? '미반영' : '예정'}`,
+    tone: late ? 'warn' : 'muted',
+  };
+}
+
+/** Personal investment accounts against the 투자 계좌 target. */
+function investRow(ctx: Ctx): SkeletonRow {
+  const { investmentValueOf, principles } = ctx.input;
+  const base = { id: 'invest', label: '투자 계좌', href: '/wallet' } as const;
+  const accounts = ctx.personal.filter((a) => a.type === 'investment');
+  if (accounts.length === 0) {
+    return { ...base, value: '—', sub: '투자 계좌가 없어요', tone: 'muted' };
+  }
+  const value = accounts.reduce((s, a) => s + investmentValueOf(a), 0);
+  const target = principles.investTarget;
+  if (!(target > 0)) return { ...base, value: fmtShort(value), tone: 'muted' };
+  const pct = Math.floor((Math.max(0, value) / target) * 100);
+  return {
+    ...base,
+    value: `${manPair(value, target)} · ${pct}%`,
+    tone: value >= target ? 'ok' : 'muted',
+  };
+}
+
+/** What the business owes me: 대납 not paid back, and money lent to it. */
+function ownerRow(ctx: Ctx): SkeletonRow | null {
+  const { accounts, today } = ctx.input;
+  // ownerOwed's own definition of the loans; the 대납 part comes from the shared pass.
+  const lent = ownerOwed([], accounts).loans;
+  const due = ctx.scan.reimburseDue;
+  const total = lent + due;
+  if (!(total > 0)) return null;
+  const parts: string[] = [];
+  if (due > 0) parts.push(`대납 ${fmtShort(due)}`);
+  if (lent > 0) {
+    // The earliest repayment date promised, if any: still ahead, or gone by.
+    const promised = accounts
+      .filter((a) => isOwnerLoanReceivable(a) && a.balance > 0 && a.promisedAt)
+      .map((a) => (a.promisedAt as string).slice(0, 10))
+      .sort()[0];
+    const when = !promised
+      ? ''
+      : promised < localDayKey(today)
+        ? ' · 약속일 지남'
+        : ` · ${Number(promised.slice(5, 7))}/${Number(promised.slice(8, 10))} 약속`;
+    parts.push(`대여금 ${fmtShort(lent)}${when}`);
+  }
+  return {
+    id: 'owner',
+    label: '사업이 갚을 돈',
+    value: fmtShort(total),
+    sub: parts.join(' · '),
+    tone: 'muted',
+    href: '/reimburse',
+  };
+}
+
+const payoffMonth = (l: Loan): string | null => {
+  let d = toDay(l.dueDate);
+  if (!d) {
+    const start = toDay(l.startDate);
+    if (start && l.termMonths > 0)
+      d = new Date(start.getFullYear(), start.getMonth() + l.termMonths, 1);
+  }
+  return d ? `${d.getFullYear()}.${pad2(d.getMonth() + 1)}` : null;
+};
+
+/** Personal loans: what is left and when it is paid off. */
+function debtRow(ctx: Ctx): SkeletonRow | null {
+  const loans = ctx.input.loans
+    .filter((l) => l.scope === 'personal' && l.remaining > 0 && !isOwnerLoanDebt(l))
+    .sort((a, b) => b.remaining - a.remaining);
+  if (loans.length === 0) return null;
+  const total = loans.reduce((s, l) => s + l.remaining, 0);
+  const first = loans[0];
+  const payoff = payoffMonth(first);
+  const sub =
+    `${first.name}${payoff ? ` · ${payoff} 완납` : ''}` +
+    (loans.length > 1 ? ` · 외 ${loans.length - 1}건` : '');
+  return {
+    id: 'debt',
+    label: '빚',
+    value: fmtShort(total),
+    sub,
+    tone: 'muted',
+    href: '/settings/loans',
+  };
+}
+
+/** How long ago `from` was, in the largest sensible unit. */
+function ageLabel(from: Date, today: Date): string {
+  let months = (today.getFullYear() - from.getFullYear()) * 12 + today.getMonth() - from.getMonth();
+  if (today.getDate() < from.getDate()) months -= 1;
+  if (months < 1) {
+    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+    return `${Math.max(0, Math.round((start - from.getTime()) / 86_400_000))}일`;
+  }
+  return months < 24 ? `${months}개월` : `${Math.floor(months / 12)}년`;
+}
+
+/** Money lent to friends: how much, to how many, and how long the oldest has been out. */
+function receivableRow(ctx: Ctx): SkeletonRow | null {
+  const { today } = ctx.input;
+  const lent = ctx.personal.filter((a) => isFriendReceivable(a) && a.balance > 0);
+  if (lent.length === 0) return null;
+  const total = lent.reduce((s, a) => s + a.balance, 0);
+  const parts: string[] = [];
+  const oldest = lent
+    .map((a) => toDay(a.lentAt))
+    .filter((d): d is Date => !!d)
+    .sort((a, b) => a.getTime() - b.getTime())[0];
+  if (oldest) parts.push(`가장 오래된 돈 ${ageLabel(oldest, today)}째`);
+  const todayKey = localDayKey(today);
+  const overdue = lent.filter((a) => a.promisedAt && a.promisedAt.slice(0, 10) < todayKey).length;
+  if (overdue > 0) parts.push(`약속일 지남 ${overdue}명`);
+  return {
+    id: 'receivable',
+    label: '받을 돈',
+    value: `${fmtShort(total)} · ${lent.length}명`,
+    ...(parts.length > 0 ? { sub: parts.join(' · ') } : {}),
+    tone: 'muted',
+    href: '/receivables',
+  };
+}
+
+/** 토토 · 코인 this month — shown only when there was any. */
+function vowRow(ctx: Ctx): SkeletonRow | null {
+  const { count, amount, keyword } = ctx.scan.vow;
+  if (count < 1 || !keyword) return null;
+  return {
+    id: 'vow',
+    label: '다짐',
+    value: `${count}건 · ${fmtShort(amount)}`,
+    sub: '이번 달 토토 · 코인',
+    tone: 'muted',
+    href: '/search',
+    search: { query: keyword, ...monthRange(0, ctx.input.today) },
+  };
+}
+
+/** Net worth now (the latest value recorded this month) against the last one recorded last month. */
+function netChange(history: NetWorthHistory | undefined, today: Date): number | null {
+  const series = history?.personal;
+  if (!series) return null;
+  const ym = monthKeyOffset(0, today);
+  const prevFirst = `${monthKeyOffset(-1, today)}-01`;
+  const first = `${ym}-01`;
+  let prevDay = '';
+  let prev = 0;
+  let curDay = '';
+  let cur = 0;
+  for (const [day, v] of Object.entries(series)) {
+    if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+    if (day >= prevFirst && day < first) {
+      if (day > prevDay) {
+        prevDay = day;
+        prev = v;
+      }
+    } else if (day.startsWith(ym) && day > curDay) {
+      curDay = day;
+      cur = v;
+    }
+  }
+  return prevDay && curDay ? cur - prev : null;
+}
+
+export function computeSkeleton(input: SkeletonInput): Skeleton {
+  const { tx, accounts, today } = input;
+  const idx = ledgerIndex(tx);
+  const scan = scanLedger(tx, today);
+  const byId = new Map(accounts.map((a) => [a.id, a]));
+  const main = (scope: Scope) =>
+    accounts.find((a) => a.scope === scope && a.main) ?? accounts.find((a) => a.scope === scope);
+  const ctx: Ctx = {
+    input,
+    idx,
+    scan,
+    personal: accounts.filter((a) => (a.scope ?? 'personal') === 'personal'),
+    byId,
+    sourceOf: (r) => (r.acc ? byId.get(r.acc) : undefined) ?? main(r.scope),
+    startOfToday: new Date(today.getFullYear(), today.getMonth(), today.getDate()),
+  };
+
+  const rows: SkeletonRow[] = [emergencyRow(ctx), autoSavingRow(ctx), investRow(ctx)];
+  for (const row of [ownerRow(ctx), debtRow(ctx), receivableRow(ctx), vowRow(ctx)]) {
+    if (row) rows.push(row);
+  }
+
+  const ym = monthKeyOffset(0, today);
+  const m = monthAgg(idx, 'personal', ym);
+  return {
+    rows,
+    footer: {
+      ym,
+      inflow: m.inflow,
+      expense: m.expense,
+      saving: m.saving,
+      netChange: netChange(input.netWorthHistory, today),
+    },
+  };
+}
