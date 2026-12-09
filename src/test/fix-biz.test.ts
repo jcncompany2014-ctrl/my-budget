@@ -133,14 +133,14 @@ describe('business card 할부 in the cash forecast', () => {
 // ─── C37: a business loan without a rate ───
 
 describe('business loans without terms', () => {
-  const nh: Loan = {
-    id: 'loan-nh',
-    name: 'NH 사업자대출',
+  const bankLoan: Loan = {
+    id: 'loan-bank',
+    name: '사업자대출',
     emoji: '',
     scope: 'business',
-    lender: 'NH',
-    principal: 40_000_000,
-    remaining: 40_000_000,
+    lender: '은행',
+    principal: 30_000_000,
+    remaining: 30_000_000,
     rate: 0,
     termMonths: 60,
     startDate: '2026-10-20',
@@ -152,7 +152,7 @@ describe('business loans without terms', () => {
     graceUntil: '2028-10-20',
   };
   const owner: Loan = {
-    ...nh,
+    ...bankLoan,
     id: 'loan-owner',
     name: '대표 차입금',
     lender: '대표',
@@ -161,25 +161,25 @@ describe('business loans without terms', () => {
   };
 
   it('a rate of 0 is not entered: listed as left out, never booked as a 0원 payment', () => {
-    const f = forecast({ loans: [nh, owner] });
+    const f = forecast({ loans: [bankLoan, owner] });
     expect(f.events).toEqual([]);
-    expect(f.unknown.map((l) => l.id)).toEqual(['loan-nh']);
-    // With the rate the same loan is booked.
-    const g = forecast({ loans: [{ ...nh, rate: 3.9 }, owner] });
+    expect(f.unknown.map((l) => l.id)).toEqual(['loan-bank']);
+    // With the rate the same loan is booked: a quarter's interest.
+    const g = forecast({ loans: [{ ...bankLoan, rate: 4 }, owner] });
     expect(g.unknown).toEqual([]);
-    expect(kind(g, 'loan')).toEqual([['2027-01-20', -390_000]]);
+    expect(kind(g, 'loan')).toEqual([['2027-01-20', -300_000]]);
   });
 
   it('a manual payment recorded on the due day is not taken out a second time', () => {
-    const loan = { ...nh, rate: 3.9, paymentAnchor: '2026-12-20' };
+    const loan = { ...bankLoan, rate: 4, paymentAnchor: '2026-12-20' };
     const dueDay = new Date(2026, 11, 20, 14);
     expect(kind(forecast({ today: dueDay, loans: [loan] }), 'loan')).toEqual([
-      ['2026-12-20', -390_000],
+      ['2026-12-20', -300_000],
     ]);
     const paid = forecast({
       today: dueDay,
       loans: [loan],
-      tx: [row('loan_payment', -390_000, { date: at(2026, 11, 20, 10), merchant: 'NH농협' })],
+      tx: [row('loan_payment', -300_000, { date: at(2026, 11, 20, 10), merchant: '은행' })],
     });
     expect(kind(paid, 'loan')).toEqual([]);
   });
@@ -353,7 +353,7 @@ describe('부가세 with 면세 원재료 (일반과세자)', () => {
         row('biz_sales_sub', 1_100_000),
         row('biz_deposit', -10_000_000),
         row('biz_loan_principal', -1_000_000),
-        row('loan_payment', -390_000),
+        row('loan_payment', -300_000),
         row('biz_owner_draw', -500_000, { transferPairId: 'o1' }),
         row('biz_transfer', -300_000, { transferPairId: 'settle-1' }),
         row('biz_tax', -1_000_000, { merchant: '부가세' }),
@@ -375,7 +375,7 @@ describe('종합소득세 for an 일반과세자', () => {
     row('biz_purchase', -10_000_000),
     row('biz_packaging', -2_200_000),
     row('biz_payroll', -3_000_000),
-    row('loan_payment', -390_000),
+    row('loan_payment', -300_000),
     row('biz_tax', -500_000, { merchant: '종합소득세' }),
     row('biz_tax', -50_000, { merchant: 'x', memo: '지방소득세' }),
     row('biz_tax', -1_000_000, { merchant: '홈택스 부가세' }),
@@ -385,14 +385,14 @@ describe('종합소득세 for an 일반과세자', () => {
   it('counts sales and taxed costs without their VAT, exempt costs in full, never 소득세', () => {
     const t = incomeTaxFor(2026, pnlByMonth(rows), 'general');
     expect(t.revenue).toBe(44_000_000 - vatOf(44_000_000));
-    // 원재료 10,000,000 + 포장재 2,000,000 + 인건비 3,000,000 + 이자 390,000 + 면허세 30,000.
-    expect(t.costs).toBe(15_420_000);
+    // 원재료 10,000,000 + 포장재 2,000,000 + 인건비 3,000,000 + 이자 300,000 + 면허세 30,000.
+    expect(t.costs).toBe(15_330_000);
   });
 
   it('간이과세자 keep gross figures, still without 소득세', () => {
     const t = incomeTaxFor(2026, pnlByMonth(rows), 'simplified');
     expect(t.revenue).toBe(44_000_000);
-    expect(t.costs).toBe(10_000_000 + 2_200_000 + 3_000_000 + 390_000 + 1_000_000 + 30_000);
+    expect(t.costs).toBe(10_000_000 + 2_200_000 + 3_000_000 + 300_000 + 1_000_000 + 30_000);
   });
 
   it('설비 is depreciated on its supply value', () => {
