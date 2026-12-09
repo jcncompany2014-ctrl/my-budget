@@ -38,7 +38,12 @@ export default function NetWorthCard() {
     owedToMe: mode === 'personal' ? reimburseDue : 0,
     owedToOwner: mode === 'business' ? reimburseDue : 0,
   });
-  const debt = nw.loanDebt + nw.creditLineUsed - nw.cardDebt + nw.ownerPayable;
+  // What is owed on cards — a card in credit after a refund does not shrink the debt.
+  const cardOwed = useMemo(
+    () => accounts.reduce((s, a) => (a.type === 'card' && a.balance < 0 ? s - a.balance : s), 0),
+    [accounts],
+  );
+  const debt = nw.loanDebt + nw.creditLineUsed + cardOwed + nw.ownerPayable;
   const empty = accounts.length === 0 && mine.length === 0 && debt === 0;
   // The home screen is where the app opens, so this is where the daily value is
   // kept — never one worked out while a holding's exchange rate is missing.

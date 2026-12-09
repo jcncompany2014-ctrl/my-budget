@@ -15,13 +15,14 @@ import { updateAccount, useAllAccounts } from '@/lib/accounts';
 import { fmt, fmtShort } from '@/lib/format';
 import { isOwnerLoanReceivable } from '@/lib/owner-ledger';
 import {
+  ageLabel,
   checkedLine,
   friendReceivables,
-  monthsLabel,
   promiseLine,
   type Receivable,
   receivableLine,
   receivableSummary,
+  repayProblem,
 } from '@/lib/receivables';
 import { presetSearch } from '@/lib/search-view';
 import { addTransactions, removeTransaction, useAllTransactions } from '@/lib/storage';
@@ -54,6 +55,7 @@ export default function ReceivablesPage() {
   const owed = list.filter((r) => r.account.balance !== 0);
   const settled = list.filter((r) => r.account.balance === 0);
   const selected = list.find((r) => r.account.id === openId);
+  const oldest = summary.oldest ? ageLabel(summary.oldest) : null;
 
   if (!ready) return <SkeletonHome />;
 
@@ -81,12 +83,12 @@ export default function ReceivablesPage() {
           >
             친구 {summary.count}명 · {fmtShort(summary.total)}원
           </p>
-          {summary.oldestMonths !== null && (
+          {oldest && (
             <p
               className="tnum mt-0.5"
               style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
             >
-              가장 오래된 {monthsLabel(summary.oldestMonths)}
+              가장 오래된 {oldest}
             </p>
           )}
         </div>
@@ -150,8 +152,11 @@ export default function ReceivablesPage() {
 
 function Row({ r, last, onOpen }: { r: Receivable; last: boolean; onOpen: (id: string) => void }) {
   const a = r.account;
-  const facts = [checkedLine(a.checkedAt), promiseLine(a)].filter(Boolean).join(' · ');
-  const late = !!promiseLine(a)?.endsWith('지남');
+  const promise = promiseLine(a);
+  const facts = [checkedLine(a.checkedAt), promise].filter(Boolean).join(' · ');
+  const late = !!promise?.endsWith('지남');
+  // How long it has been out — only while something is still owed.
+  const age = r.since && a.balance > 0 ? ageLabel(r.since) : null;
   return (
     <button
       type="button"
@@ -172,7 +177,7 @@ function Row({ r, last, onOpen }: { r: Receivable; last: boolean; onOpen: (id: s
           style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
         >
           {receivableLine(r)}
-          {r.months !== null && a.balance > 0 ? ` · ${monthsLabel(r.months)}` : ''}
+          {age ? ` · ${age}` : ''}
         </span>
         {facts && (
           <span
@@ -371,7 +376,9 @@ function MoveSheet({
   const [date, setDate] = useState(() => new Date());
   const amount = Number(text) || 0;
   const bank = banks.find((b) => b.id === bankId);
-  const valid = amount > 0 && !!bank;
+  // Paid back more than is owed: the friend would owe less than nothing.
+  const problem = repay ? repayProblem(account, amount) : null;
+  const valid = amount > 0 && !!bank && !problem;
 
   const submit = () => {
     if (!valid || !bank) return;
@@ -430,20 +437,30 @@ function MoveSheet({
           원
         </span>
       </div>
-      {repay && account.balance > 0 && (
-        <button
-          type="button"
-          onClick={() => setText(String(Math.round(account.balance)))}
-          className="tap tnum mt-2 rounded-full px-3 py-1.5"
-          style={{
-            background: 'var(--color-primary-soft)',
-            color: 'var(--color-primary)',
-            fontSize: 12,
-            fontWeight: 800,
-          }}
+      {problem ? (
+        <p
+          className="tnum mt-2"
+          style={{ color: 'var(--color-danger)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
         >
-          전액 {fmt(account.balance)}원
-        </button>
+          {problem}
+        </p>
+      ) : (
+        repay &&
+        account.balance > 0 && (
+          <button
+            type="button"
+            onClick={() => setText(String(Math.round(account.balance)))}
+            className="tap tnum mt-2 rounded-full px-3 py-1.5"
+            style={{
+              background: 'var(--color-primary-soft)',
+              color: 'var(--color-primary)',
+              fontSize: 12,
+              fontWeight: 800,
+            }}
+          >
+            전액 {fmt(account.balance)}원
+          </button>
+        )
       )}
 
       <p
