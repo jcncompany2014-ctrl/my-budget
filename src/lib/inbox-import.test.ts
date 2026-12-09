@@ -161,13 +161,14 @@ describe('planImport', () => {
     expect(sameBatch.log.map((l) => l.status)).toEqual(['added', 'cancelled']);
   });
 
-  it('a cancellation with nothing to match becomes a refund', () => {
+  it('a cancellation with nothing to match is left for review, not booked as income', () => {
     const plan = planImport(
       [item('[Web발신]\n신한카드(1234)승인취소 홍*동 30,000원 11/08 14:30 무신사')],
       ctx(),
     );
-    expect(plan.add[0]).toMatchObject({ amount: 30_000, cat: 'refund', memo: '승인취소' });
-    expect(plan.log[0].status).toBe('refund');
+    expect(plan.add).toEqual([]);
+    expect(plan.remove).toEqual([]);
+    expect(plan.log[0]).toMatchObject({ status: 'unparsed', reason: 'no-charge' });
   });
 
   it('converts foreign charges with live FX, or marks the estimate', () => {
@@ -440,7 +441,10 @@ describe('planImport — cards link themselves', () => {
     );
     expect(debit.add[0].acc).toBe('main');
     expect(debit.log[0].card).toBeUndefined();
-    expect(debit.learn).toEqual([{ id: 'main', patch: { last4: '9012' } }]);
+    // Among the account's cards: its own last4 is the number the bank's notices print.
+    expect(debit.learn).toEqual([
+      { id: 'main', patch: { cards: [{ issuer: 'KB국민카드', last4: '9012' }] } },
+    ]);
   });
 
   it('never books a card payment on a brokerage account that shares the bank name', () => {
@@ -695,7 +699,9 @@ describe('planImport — whose card it is, when it could be more than one', () =
       ctx({ accounts: [main, sc, sb], history: [] }),
     );
     expect(plan.add[0].acc).toBe('sb');
-    expect(plan.learn).toEqual([{ id: 'sb', patch: { last4: '3333' } }]);
+    expect(plan.learn).toEqual([
+      { id: 'sb', patch: { cards: [{ issuer: '신한카드', last4: '3333' }] } },
+    ]);
     expect(plan.log[0].card).toBeUndefined();
   });
 
