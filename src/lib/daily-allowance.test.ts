@@ -1,14 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { RecurringItem } from '@/lib/types';
-import {
-  budgetLines,
-  budgetUse,
-  dailyAllowance,
-  fixedCosts,
-  isBudgeted,
-  personalBudgets,
-  REST,
-} from './daily-allowance';
+import type { RecurringItem, Transaction } from '@/lib/types';
+import { dailyAllowance, fixedCosts } from './daily-allowance';
 
 // Nov 2026 has 30 days. On Nov 21 there are 10 days left including today.
 const NOV21 = new Date(2026, 10, 21, 15, 0, 0);
@@ -65,83 +57,10 @@ describe('dailyAllowance with fixed charges set aside', () => {
   });
 });
 
-describe('budget lines', () => {
-  const budgets = {
-    food: { limit: 500_000 },
-    date: { limit: 500_000 },
-    telecom: { limit: 100_000 },
-    [REST]: { limit: 200_000 },
-  };
-
-  it('keeps personal budgets and 그 외 전부; drops business, transfer and empty ones', () => {
-    expect(
-      Object.keys(
-        personalBudgets({
-          ...budgets,
-          biz_purchase: { limit: 1_000_000 },
-          saving: { limit: 700_000 },
-          cafe: { limit: 0 },
-        }),
-      ),
-    ).toEqual(['food', 'date', 'telecom', REST]);
-  });
-
-  it('그 외 전부 takes every category without its own budget, loan instalments aside', () => {
-    const byCat = new Map([
-      ['food', 320_000],
-      ['date', 410_000],
-      ['telecom', 90_000],
-      ['cafe', 50_000],
-      ['transit', 70_000],
-      ['loan_principal', 400_000],
-      ['loan_payment', 59_285],
-    ]);
-    expect(budgetUse(budgets, byCat).get(REST)).toBe(120_000);
-    const { lines, used, limit } = budgetLines(budgets, byCat);
-    expect(lines.map((l) => [l.key, l.used])).toEqual([
-      ['food', 320_000],
-      ['date', 410_000],
-      ['telecom', 90_000],
-      [REST, 120_000],
-    ]);
-    expect(used).toBe(940_000);
-    expect(limit).toBe(1_300_000);
-    expect(isBudgeted('cafe', budgets)).toBe(true);
-    expect(isBudgeted('loan_principal', budgets)).toBe(false);
-    expect(isBudgeted('cafe', { food: { limit: 1 } })).toBe(false);
-  });
-
-  it('shows at most five, keeping the ones closest to or past their limit, 그 외 last', () => {
-    const many = {
-      food: { limit: 500_000 },
-      cafe: { limit: 100_000 },
-      transit: { limit: 100_000 },
-      shopping: { limit: 300_000 },
-      living: { limit: 200_000 },
-      health: { limit: 100_000 },
-      [REST]: { limit: 100_000 },
-    };
-    const byCat = new Map([
-      ['food', 100_000], // 20%
-      ['cafe', 120_000], // 120% — over
-      ['transit', 90_000], // 90%
-      ['shopping', 30_000], // 10%
-      ['living', 150_000], // 75%
-      ['health', 10_000], // 10%
-      ['beauty', 40_000], // → 그 외
-    ]);
-    const { lines, used, limit } = budgetLines(many, byCat);
-    expect(lines.map((l) => l.key)).toEqual(['food', 'living', 'cafe', 'transit', REST]);
-    expect(lines.find((l) => l.key === 'cafe')?.over).toBe(true);
-    // Totals still cover the budgets that did not fit.
-    expect(used).toBe(540_000);
-    expect(limit).toBe(1_400_000);
-  });
-});
-
 describe('fixed costs for the allowance', () => {
+  let n = 0;
   const item = (over: Partial<RecurringItem>): RecurringItem => ({
-    id: `r${Math.random()}`,
+    id: `r${(n += 1)}`,
     name: 'x',
     emoji: '',
     amount: 10_000,
@@ -150,11 +69,22 @@ describe('fixed costs for the allowance', () => {
     scope: 'personal',
     ...over,
   });
+  const row = (id: string, date: Date, amount: number): Transaction => ({
+    id,
+    date: date.toISOString(),
+    amount,
+    cat: 'subs',
+    merchant: 'x',
+    acc: 'card',
+    scope: 'personal',
+  });
   // Wednesday Dec 9 2026, 10:00.
   const today = new Date(2026, 11, 9, 10, 0, 0);
-  const budgets = { food: { limit: 500_000 }, [REST]: { limit: 300_000 } };
+  // 구독 has a line of its own; everything else goes to 그 외 전부.
+  const own = new Set(['subs']);
+  const none = new Map<string, Transaction>();
 
-  it('sets aside this month’s charges still to come, in budgeted categories', () => {
+  it('sets aside only charges still to come in categories with a line of their own', () => {
     const items = [
       item({ amount: 17_000, day: 15, mode: 'card' }), // to come, card-paid: expected
       item({ amount: 33_000, day: 5, postedThrough: new Date(2026, 11, 5, 9, 1).toISOString() }), // done
@@ -165,27 +95,48 @@ describe('fixed costs for the allowance', () => {
       item({ amount: 9_000, day: 28, cancelledAt: '2026-12-01T00:00:00Z' }),
       item({ amount: 0, usd: 10, day: 31 }), // $10 at the given rate, on Dec 31
       item({ amount: 12_000, day: 9 }), // due today, not posted yet
+      item({ amount: 60_000, day: 20, cat: 'telecom' }), // 그 외 전부 plans it as 고정
     ];
-    expect(fixedCosts(items, budgets, today, 1400)).toEqual({
+    expect(fixedCosts({ items, own, paid: none, today, usdKrw: 1400 })).toEqual({
       reserved: 17_000 + 14_000 + 12_000,
       chargedToday: 0,
     });
   });
 
-  it('counts a charge posted earlier today as charged today, not as still to come', () => {
-    const posted = item({
-      amount: 12_000,
-      day: 9,
-      postedThrough: new Date(2026, 11, 9, 9, 0, 5).toISOString(),
+  it('counts a charge paid by a row dated today as charged today, not as still to come', () => {
+    const due = item({ amount: 12_000, day: 9 });
+    const paid = new Map([[due.id, row('recur-2026-11-x', new Date(2026, 11, 9, 9), -12_000)]]);
+    expect(fixedCosts({ items: [due], own, paid, today })).toEqual({
+      reserved: 0,
+      chargedToday: 12_000,
     });
-    expect(fixedCosts([posted], budgets, today)).toEqual({ reserved: 0, chargedToday: 12_000 });
-  });
-
-  it('leaves out categories no budget covers', () => {
-    expect(fixedCosts([item({ amount: 17_000 })], { food: { limit: 500_000 } }, today)).toEqual({
+    // Paid on an earlier day: part of the month's spending, neither to come nor today's.
+    const early = new Map([[due.id, row('card-1', new Date(2026, 11, 8, 20), -12_000)]]);
+    expect(fixedCosts({ items: [due], own, paid: early, today })).toEqual({
       reserved: 0,
       chargedToday: 0,
     });
+  });
+
+  it('keeps a card charge set aside after its day until its row arrives', () => {
+    const lastMonth = new Date(2026, 10, 7, 9).toISOString();
+    const waiting = item({ amount: 20_000, day: 7, mode: 'card', postedThrough: lastMonth });
+    expect(fixedCosts({ items: [waiting], own, paid: none, today }).reserved).toBe(20_000);
+    // The cursor moved past the day (found, or three days on without it): settled.
+    const settled = { ...waiting, postedThrough: new Date(2026, 11, 7, 9).toISOString() };
+    expect(fixedCosts({ items: [settled], own, paid: none, today }).reserved).toBe(0);
+    // One the app posts itself is not waited for once its day has gone by.
+    const posted = item({ amount: 20_000, day: 7, postedThrough: lastMonth });
+    expect(fixedCosts({ items: [posted], own, paid: none, today }).reserved).toBe(0);
+    // Without any cursor nothing says it is still to come.
+    const unknown = item({ amount: 20_000, day: 7, mode: 'card' });
+    expect(fixedCosts({ items: [unknown], own, paid: none, today }).reserved).toBe(0);
+  });
+
+  it('leaves out categories without a line of their own', () => {
+    expect(
+      fixedCosts({ items: [item({ amount: 17_000 })], own: new Set(), paid: none, today }),
+    ).toEqual({ reserved: 0, chargedToday: 0 });
   });
 });
 

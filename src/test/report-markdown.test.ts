@@ -121,12 +121,13 @@ describe('moneyCheckMarkdown', () => {
     expect(lines).toContain('### 자산 숫자');
     expect(lines).toContain('- 순자산 1억 2,346만원 (한 달 +346만원)');
     expect(lines).toContain('- 바로 쓸 돈 420만원');
-    // Capture was thin: the plan (food 50만 + 나머지 20만) stands in for the average.
+    // Capture was thin: the plan (food 50만 + 그 외 전부 20만) stands in for the average.
     expect(lines).toContain('- 비상금 6.0개월 (추정)');
     expect(lines).toContain('- 들어온 돈 300만원 (보수 포함)');
     expect(lines).toContain('- 쓴 돈 5만원 (기록 3/30일, 실제보다 적을 수 있음)');
+    // The lines and their names as home and 예산 show them.
     expect(lines).toContain('- 식비 5만원 / 50만원');
-    expect(lines).toContain('- 나머지 0만원 / 20만원');
+    expect(lines).toContain('- 그 외 전부 0만원 / 20만원');
     expect(lines).toContain('### 빌려준 돈');
     expect(lines).toContain('- 1건 · 500만원');
     expect(lines).toContain('- 사업이 갚을 돈 315만원 (대납 0만원 · 대여금 315만원)');

@@ -3,61 +3,35 @@
 import { ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo } from 'react';
-import { useBudgets } from '@/lib/budgets';
-import { CATEGORIES } from '@/lib/categories';
-import {
-  type BudgetLine,
-  budgetLines,
-  budgetUse,
-  dailyAllowance,
-  fixedCosts,
-  personalBudgets,
-  REST,
-} from '@/lib/daily-allowance';
+import { type BudgetLine, topLines, useLedgerBudgets } from '@/lib/budgets';
 import { todayKey } from '@/lib/dates';
 import { fmt, fmtShort } from '@/lib/format';
-import { dayAgg, ledgerIndex, monthAgg } from '@/lib/ledger-index';
-import { inMan, scanLedger } from '@/lib/money-skeleton';
+import { homeBudget, inMan } from '@/lib/money-skeleton';
 import { fxRateToKRW } from '@/lib/quotes';
 import { useAllRecurring } from '@/lib/recurring';
 import { useAllTransactions } from '@/lib/storage';
 
 const won = (n: number) => (Math.abs(n) >= 10_000 ? fmtShort(Math.abs(n)) : `${fmt(n)}원`);
 
+/** Lines on the card; the header's totals cover them all. */
+const MAX_LINES = 5;
+
 /**
- * 이번 달 예산: up to five budget lines (an overrun shows here), what can still
- * be spent today after the month's remaining 정기결제, and what was spent today.
- * Every figure comes from the ledger index and the shared row pass.
+ * 이번 달 예산: the month's budget lines — the same ones 예산 and the 돈 점검
+ * show — what can still be spent today after the month's remaining 정기결제,
+ * and what was spent today (lib/money-skeleton.ts homeBudget).
  */
 export default function BudgetCard() {
   const { tx } = useAllTransactions();
-  const { budgets } = useBudgets();
+  const { budgets } = useLedgerBudgets('personal');
   const { items: recurring } = useAllRecurring();
   const day = todayKey();
 
-  const view = useMemo(() => {
-    const today = new Date();
-    const idx = ledgerIndex(tx);
-    const spentToday = dayAgg(idx, 'personal', day).expense;
-    const mine = personalBudgets(budgets);
-    if (Object.keys(mine).length === 0) return { spentToday, budget: null };
-    const { lines, used, limit } = budgetLines(
-      mine,
-      monthAgg(idx, 'personal', day.slice(0, 7)).byCat,
-    );
-    let budgetedToday = 0;
-    for (const v of budgetUse(mine, scanLedger(tx, today).todayByCat).values()) budgetedToday += v;
-    const fixed = fixedCosts(recurring, mine, today, fxRateToKRW('USD'));
-    const allowance = dailyAllowance({
-      budgetTotal: limit,
-      spentBeforeToday: used - budgetedToday,
-      spentToday: budgetedToday,
-      reserved: fixed.reserved,
-      chargedToday: fixed.chargedToday,
-      now: today,
-    });
-    return { spentToday, budget: { lines, used, limit, allowance } };
-  }, [tx, budgets, recurring, day]);
+  // `day`: worked out again when the date turns, not on every render.
+  const view = useMemo(
+    () => homeBudget({ tx, budgets, recurring, today: new Date(), usdKrw: fxRateToKRW('USD') }),
+    [tx, budgets, recurring, day],
+  );
 
   if (!view.budget) {
     return (
@@ -83,7 +57,8 @@ export default function BudgetCard() {
     );
   }
 
-  const { lines, used, limit, allowance: a } = view.budget;
+  const { used, limit, allowance: a, thin } = view.budget;
+  const lines = topLines(view.budget.lines, MAX_LINES);
   const overall = used > limit;
   const short = a.exhausted || a.todayLeft < 0;
 
@@ -96,12 +71,23 @@ export default function BudgetCard() {
       >
         <div className="mb-3 flex items-center justify-between gap-2">
           <p
+            className="min-w-0 truncate"
             style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 800 }}
           >
             이번 달 예산
+            {thin && (
+              // Card capture was off: the month reads low, and so does what it has used.
+              <span
+                className="tnum"
+                style={{ color: '#B45309', fontSize: 'var(--text-xxs)', fontWeight: 700 }}
+              >
+                {' '}
+                · {thin.recorded}/{thin.elapsed}일 기록
+              </span>
+            )}
           </p>
           <span
-            className="tnum flex items-center gap-0.5"
+            className="tnum flex shrink-0 items-center gap-0.5"
             style={{
               color: overall ? 'var(--color-danger)' : 'var(--color-text-2)',
               fontSize: 'var(--text-sm)',
@@ -184,9 +170,9 @@ export default function BudgetCard() {
 }
 
 function Bar({ line }: { line: BudgetLine }) {
-  const name = line.key === REST ? '그 외' : (CATEGORIES[line.key]?.name ?? line.key);
+  const over = line.used > line.limit;
   const pct = line.limit > 0 ? Math.min(100, (line.used / line.limit) * 100) : 0;
-  const color = line.over
+  const color = over
     ? 'var(--color-danger)'
     : pct >= 80
       ? 'var(--color-orange-500)'
@@ -197,7 +183,7 @@ function Bar({ line }: { line: BudgetLine }) {
         className="w-16 shrink-0 truncate"
         style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
       >
-        {name}
+        {line.name}
       </span>
       <span
         className="h-1.5 flex-1 overflow-hidden rounded-full"
@@ -211,7 +197,7 @@ function Bar({ line }: { line: BudgetLine }) {
       <span
         className="tnum w-[76px] shrink-0 text-right"
         style={{
-          color: line.over ? 'var(--color-danger)' : 'var(--color-text-1)',
+          color: over ? 'var(--color-danger)' : 'var(--color-text-1)',
           fontSize: 'var(--text-xs)',
           fontWeight: 700,
         }}

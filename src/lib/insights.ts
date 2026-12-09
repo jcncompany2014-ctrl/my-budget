@@ -2,8 +2,8 @@
 
 import { nextBill } from '@/lib/card-billing';
 import { isIncomeCategory } from '@/lib/categories';
-import { localDayKey, todayKey } from '@/lib/dates';
-import { expandByCategory, isExpense, spendByCategory } from '@/lib/format';
+import { localDayKey } from '@/lib/dates';
+import { expandByCategory, isExpense } from '@/lib/format';
 import { dayAgg, type LedgerIndex, monthAgg, monthKeyOffset } from '@/lib/ledger-index';
 import { nextLoanDue } from '@/lib/loans';
 import { chargeKRW, isActiveAt, occurrenceIn, runsInMonth } from '@/lib/recurring';
@@ -36,24 +36,11 @@ function anomaliesFrom(months: readonly ReadonlyMap<string, number>[]): Anomaly[
   return out.sort((a, b) => b.deltaPct - a.deltaPct).slice(0, 3);
 }
 
-/** Categories whose spending this month is well above the trailing average — splits under their own categories. */
-export function detectAnomalies(tx: readonly Transaction[], now: Date = new Date()): Anomaly[] {
-  const thisMonth = now.getFullYear() * 12 + now.getMonth();
-  const months = [0, 1, 2, 3].map(() => new Map<string, number>());
-  for (const t of tx) {
-    if (!isExpense(t)) continue;
-    const day = localDayKey(t.date);
-    const i = thisMonth - (Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7)) - 1);
-    if (i < 0 || i > 3) continue;
-    const m = months[3 - i];
-    for (const part of expandByCategory(t)) {
-      m.set(part.cat, (m.get(part.cat) ?? 0) + Math.abs(part.amount));
-    }
-  }
-  return anomaliesFrom(months);
-}
-
-/** The same, read from the ledger index — no pass over the rows. */
+/**
+ * Categories whose spending this month is well above the trailing average —
+ * splits under their own categories — read from the ledger index, no pass
+ * over the rows.
+ */
 export function anomaliesFromIndex(
   idx: LedgerIndex,
   scope: Scope,
@@ -62,110 +49,6 @@ export function anomaliesFromIndex(
   return anomaliesFrom(
     [-3, -2, -1, 0].map((k) => monthAgg(idx, scope, monthKeyOffset(k, now)).byCat),
   );
-}
-
-/**
- * Single-transaction outlier detection.
- *
- * Per-category mean + stddev over the trailing 60 days; flags any tx where
- * |amount| is more than `threshold` standard deviations above the mean.
- * Only categories with at least `minSamples` recent transactions qualify so
- * a brand-new category doesn't read as outlier-by-default.
- *
- * Returns the most extreme outlier (highest z-score) only — UI surfaces it
- * one-at-a-time so the alert stays meaningful.
- */
-export function detectOutlierTransaction(
-  tx: Transaction[],
-  opts: { threshold?: number; minSamples?: number; windowDays?: number } = {},
-): { tx: Transaction; zScore: number; catAvg: number } | null {
-  const threshold = opts.threshold ?? 3;
-  const minSamples = opts.minSamples ?? 5;
-  const windowDays = opts.windowDays ?? 60;
-
-  const cutoff = Date.now() - windowDays * 86400000;
-  const recent = tx.filter(
-    (t) => new Date(t.date).getTime() >= cutoff && isExpense(t) && Math.abs(t.amount) > 0,
-  );
-
-  const byCat = new Map<string, Transaction[]>();
-  for (const t of recent) {
-    if (!byCat.has(t.cat)) byCat.set(t.cat, []);
-    byCat.get(t.cat)?.push(t);
-  }
-
-  let best: { tx: Transaction; zScore: number; catAvg: number } | null = null;
-  byCat.forEach((txs) => {
-    if (txs.length < minSamples) return;
-    const amounts = txs.map((t) => Math.abs(t.amount));
-    const mean = amounts.reduce((s, a) => s + a, 0) / amounts.length;
-    const variance = amounts.reduce((s, a) => s + (a - mean) ** 2, 0) / amounts.length;
-    const std = Math.sqrt(variance);
-    if (std < 1) return; // tiny variance — every tx looks the same; not informative
-    for (const t of txs) {
-      const z = (Math.abs(t.amount) - mean) / std;
-      if (z >= threshold && (!best || z > best.zScore)) {
-        best = { tx: t, zScore: z, catAvg: mean };
-      }
-    }
-  });
-  return best;
-}
-
-/**
- * Returns category buckets that crossed thresholds against budget map.
- * Threshold pct triggers (80, 100). Splits count under their own categories.
- */
-export function budgetAlerts(tx: Transaction[], budgets: Record<string, { limit: number }>) {
-  const monthKey = todayKey().slice(0, 7);
-  const monthExpense = spendByCategory(tx.filter((t) => localDayKey(t.date).startsWith(monthKey)));
-  const alerts: {
-    cat: string;
-    pct: number;
-    used: number;
-    limit: number;
-    level: 'warn' | 'over';
-  }[] = [];
-  Object.entries(budgets).forEach(([cat, b]) => {
-    if (b.limit <= 0) return;
-    const used = monthExpense.get(cat) ?? 0;
-    const pct = Math.round((used / b.limit) * 100);
-    if (pct >= 100) alerts.push({ cat, pct, used, limit: b.limit, level: 'over' });
-    else if (pct >= 80) alerts.push({ cat, pct, used, limit: b.limit, level: 'warn' });
-  });
-  return alerts;
-}
-
-/**
- * Weekly summary: this week-to-date vs the SAME elapsed span of last week.
- *
- * Monday-start week (Korean convention). Comparing a partial week against a
- * full previous week made every Monday read as "-90% vs 지난주"; now Wednesday
- * 3pm compares against last Monday → last Wednesday 3pm.
- */
-export function weeklyDigest(tx: Transaction[], now: Date = new Date()) {
-  const startOfWeek = new Date(now);
-  startOfWeek.setHours(0, 0, 0, 0);
-  const dow = (startOfWeek.getDay() + 6) % 7; // Mon=0 … Sun=6
-  startOfWeek.setDate(startOfWeek.getDate() - dow);
-  const lastWeekStart = new Date(startOfWeek);
-  lastWeekStart.setDate(startOfWeek.getDate() - 7);
-  const lastWeekSameSpanEnd = new Date(now);
-  lastWeekSameSpanEnd.setDate(now.getDate() - 7);
-  const thisWeek = sumExpense(tx, startOfWeek, new Date(now.getTime() + 1));
-  const lastWeek = sumExpense(tx, lastWeekStart, lastWeekSameSpanEnd);
-  const lastWeekFull = sumExpense(tx, lastWeekStart, startOfWeek);
-  const delta = lastWeek > 0 ? Math.round(((thisWeek - lastWeek) / lastWeek) * 100) : 0;
-  return { thisWeek, lastWeek, lastWeekFull, delta };
-}
-
-function sumExpense(tx: Transaction[], from: Date, to: Date) {
-  return tx
-    .filter((t) => {
-      const d = new Date(t.date);
-      return d >= from && d < to && isExpense(t);
-    })
-    .reduce((s, t) => s + Math.abs(t.amount), 0);
 }
 
 /* ─── Stats aggregates (all from the ledger index) ───────────────────── */

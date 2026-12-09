@@ -1,13 +1,14 @@
 'use client';
 
-import { isSpendable } from '@/lib/account-kinds';
 import { checkableAccounts } from '@/lib/balance-check';
+import { budgetsFor, monthBudgetLines, REST_KEY, REST_NAME } from '@/lib/budgets';
 import { CATEGORIES, isIncomeCategory } from '@/lib/categories';
 import { parseMonthKey } from '@/lib/closing';
 import { localDayKey } from '@/lib/dates';
+import { emergencyFund } from '@/lib/emergency';
 import { moneyBySelf, type SelfId } from '@/lib/five-selves';
-import { fmtShort, isSpendingCategory } from '@/lib/format';
-import { averageMonthlySpend, ledgerIndex, monthAgg, monthKeyOffset } from '@/lib/ledger-index';
+import { fmtShort } from '@/lib/format';
+import { ledgerIndex, monthAgg, monthKeyOffset } from '@/lib/ledger-index';
 import type { NetWorthHistory } from '@/lib/net-worth-history';
 import { isFriendReceivable, ownerOwed } from '@/lib/owner-ledger';
 import { type Principles, readPrinciples } from '@/lib/principles';
@@ -24,7 +25,8 @@ import type { Account, Budget, RecurringItem, Scope, Transaction } from '@/lib/t
  * its figures). The figures are a MoneySnapshot, built by buildMoneySnapshot.
  */
 
-export type BudgetLine = { cat: string; limit: number; used: number };
+/** A budget line as a snapshot keeps it: lib/budgets.ts BudgetLine, `cat` being its key. */
+export type SnapshotBudgetLine = { cat: string; limit: number; used: number };
 
 export type MoneySnapshot = {
   v: 1;
@@ -40,12 +42,15 @@ export type MoneySnapshot = {
   days: { logged: number; of: number };
   /** Personal net worth from the daily history: the close before the month and its last day. */
   netWorth: { start: number | null; end: number | null; change: number | null };
-  /** 바로 쓸 돈: spendable personal bank/cash balances when the figures were taken. */
+  /**
+   * 바로 쓸 돈 when the figures were taken: spendable personal bank/cash
+   * balances less what personal cards owe (lib/emergency.ts).
+   */
   spendable: number;
   /** 비상금 in months of spending; `estimated` when the spending average could not be trusted. */
   emergency: { months: number | null; estimated: boolean };
-  /** Budget results; the line '_rest' is spending in categories without a budget of their own. */
-  budgets: BudgetLine[];
+  /** The month's budget lines (lib/budgets.ts monthBudgetLines); '_rest' is 그 외 전부. */
+  budgets: SnapshotBudgetLine[];
   /** Active subscription-like 정기결제, a month's worth; `cancelled` — names cancelled since the month began. */
   subs: { monthly: number; count: number; cancelled: string[] };
   /** Money lent to friends and others (receivables that are not the owner's loan to the business). */
@@ -82,9 +87,6 @@ export type MoneyCheck = {
 
 /** Three years of months. */
 export const KEEP_CHECKS = 36;
-
-/** Budget key for "everything without a budget of its own". */
-export const REST_KEY = '_rest';
 
 const isCheckRecord = (c: unknown): c is MoneyCheck =>
   !!c &&
@@ -141,70 +143,9 @@ export function monthLabel(ym: string, now: Date = new Date()): string {
 
 /* ─── Pieces of the snapshot ─────────────────────────────────────────── */
 
-const isPersonalBudget = (cat: string) =>
-  cat === REST_KEY || (isSpendingCategory(cat) && CATEGORIES[cat]?.scope !== 'business');
-
-/**
- * Budget results per line. A category's line is its own spending (splits
- * under their own categories); the '_rest' line is everything spent in
- * categories without a budget of their own.
- */
-export function budgetLines(
-  budgets: Readonly<Record<string, Budget>>,
-  byCat: ReadonlyMap<string, number>,
-): BudgetLine[] {
-  const own = Object.entries(budgets).filter(
-    ([cat, b]) => cat !== REST_KEY && isPersonalBudget(cat) && b?.limit > 0,
-  );
-  const lines: BudgetLine[] = own.map(([cat, b]) => ({
-    cat,
-    limit: b.limit,
-    used: Math.round(byCat.get(cat) ?? 0),
-  }));
-  const rest = budgets[REST_KEY];
-  if (rest && rest.limit > 0) {
-    const covered = new Set(own.map(([cat]) => cat));
-    let used = 0;
-    for (const [cat, v] of byCat) if (!covered.has(cat) && cat !== REST_KEY) used += v;
-    lines.push({ cat: REST_KEY, limit: rest.limit, used: Math.round(used) });
-  }
-  return lines;
-}
-
+/** A budget line's name, as every screen shows it. */
 export const budgetLabel = (cat: string) =>
-  cat === REST_KEY ? '나머지' : (CATEGORIES[cat]?.name ?? cat);
-
-/** What the user plans to spend a month: the spending cap, else the personal budgets' total. */
-export function plannedMonthlySpend(
-  principles: Pick<Principles, 'spendCap'>,
-  budgets: Readonly<Record<string, Budget>>,
-): number {
-  if (principles.spendCap > 0) return principles.spendCap;
-  let sum = 0;
-  for (const [cat, b] of Object.entries(budgets)) {
-    if (isPersonalBudget(cat) && b?.limit > 0) sum += b.limit;
-  }
-  return sum;
-}
-
-/**
- * 비상금 in months: spendable personal money ÷ average monthly spending over
- * months whose records look complete. When no month qualifies (card capture
- * was down) the user's own plan stands in and the figure is an estimate
- * (추정); with neither there is no figure ('—').
- */
-export function emergencyMonths(
-  spendable: number,
-  avgSpend: number | null,
-  planned: number,
-): { months: number | null; estimated: boolean } {
-  const round = (x: number) => Math.round(x * 10) / 10;
-  if (avgSpend !== null && avgSpend > 0) {
-    return { months: round(Math.max(0, spendable) / avgSpend), estimated: false };
-  }
-  if (planned > 0) return { months: round(Math.max(0, spendable) / planned), estimated: true };
-  return { months: null, estimated: false };
-}
+  cat === REST_KEY ? REST_NAME : (CATEGORIES[cat]?.name ?? cat);
 
 /**
  * Net worth at the start and end of a month from the daily history: the last
@@ -279,7 +220,9 @@ export type SnapshotInput = {
   /** The store's full array (both ledgers), so the ledger index is shared. */
   tx: readonly Transaction[];
   accounts: readonly Account[];
+  /** Both ledgers' 정기결제. */
   recurring: readonly RecurringItem[];
+  /** The budgets record; only the personal lines count, whichever ledger is on screen. */
   budgets: Readonly<Record<string, Budget>>;
   principles: Principles;
   history: NetWorthHistory;
@@ -298,13 +241,16 @@ export function buildMoneySnapshot(input: SnapshotInput): MoneySnapshot {
   const current = monthKeyOffset(0, now);
   const of = ym < current ? daysInMonth : ym === current ? now.getDate() : 0;
 
-  // Spending average as of the month's end (or now, for the month still running).
+  // Home's 비상금, its spending average as of the month's end (or now, for the month still running).
   const next = p ? new Date(p.year, p.month + 1, 1) : now;
-  const avg = averageMonthlySpend(idx, 'personal', { today: next < now ? next : now });
-  const spendable = accounts.reduce(
-    (s, a) => (a.scope === 'personal' && isSpendable(a, recurring) ? s + a.balance : s),
-    0,
-  );
+  const fund = emergencyFund({
+    idx,
+    accounts,
+    recurring,
+    budgets,
+    principles,
+    today: next < now ? next : now,
+  });
 
   const lentAccounts = accounts.filter(
     (a) => a.scope === 'personal' && isFriendReceivable(a) && a.balance > 0,
@@ -312,12 +258,25 @@ export function buildMoneySnapshot(input: SnapshotInput): MoneySnapshot {
 
   let settled = 0;
   let pledge = 0;
+  // The month's personal money-out rows, for the budget lines: a row that is
+  // not money out never pays a fixed charge, so the lines match rowsOfMonth's.
+  const outRows: Transaction[] = [];
   for (const t of tx) {
     if (t.amount >= 0 || !localDayKey(t.date).startsWith(ym)) continue;
+    if ((t.scope ?? 'personal') === 'personal') outRows.push(t);
     // The outgoing leg of a 대납 settlement (the business paying me back).
     if (t.transferPairId?.startsWith('settle-')) settled += 1;
     if (PLEDGE_MERCHANT.test(t.merchant ?? '')) pledge += 1;
   }
+  const { lines } = monthBudgetLines({
+    budgets,
+    scope: 'personal',
+    ym,
+    byCat: personal.byCat,
+    rows: outRows,
+    items: recurring,
+    usdKrw,
+  });
 
   const owed = ownerOwed(tx, accounts);
   return {
@@ -328,13 +287,9 @@ export function buildMoneySnapshot(input: SnapshotInput): MoneySnapshot {
     saving: Math.round(personal.saving),
     days: { logged: Math.min(personal.days, of), of },
     netWorth: netWorthChange(history, 'personal', ym),
-    spendable: Math.round(spendable),
-    emergency: emergencyMonths(
-      spendable,
-      avg?.avg ?? null,
-      plannedMonthlySpend(principles, budgets),
-    ),
-    budgets: budgetLines(budgets, personal.byCat),
+    spendable: Math.round(fund.spendable),
+    emergency: { months: fund.months, estimated: fund.months !== null && fund.estimated },
+    budgets: lines.map((l) => ({ cat: l.key, limit: l.limit, used: Math.round(l.used) })),
     subs: subscriptionSummary(recurring, ym, now, usdKrw),
     lent: {
       count: lentAccounts.length,
@@ -443,16 +398,12 @@ function withScope<T extends { scope: Scope }>(list: unknown): T[] {
 
 function readSnapshotData(): Omit<SnapshotInput, 'ym' | 'now'> {
   const raw = readStorageValue<Record<string, Budget> | null>(KEYS.budgets, {}) ?? {};
-  // As useBudgets reads them: a cap on a transfer-like category is never used up.
-  const budgets: Record<string, Budget> = {};
-  for (const [cat, b] of Object.entries(raw)) {
-    if (isSpendingCategory(cat) && b && typeof b.limit === 'number') budgets[cat] = b;
-  }
   return {
     tx: allTransactions(),
     accounts: withScope<Account>(readStorageValue<unknown>(KEYS.accounts, [])),
     recurring: withScope<RecurringItem>(readStorageValue<unknown>(KEYS.recurring, [])),
-    budgets,
+    // As the check screen reads them (useLedgerBudgets('personal')).
+    budgets: budgetsFor(raw, 'personal'),
     principles: readPrinciples(),
     history: readStorageValue<NetWorthHistory>(KEYS.netWorthHistory, {}) ?? {},
     usdKrw: fxRateToKRW('USD'),
