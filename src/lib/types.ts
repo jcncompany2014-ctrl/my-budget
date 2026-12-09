@@ -125,8 +125,10 @@ export type Transaction = {
   /**
    * Card 할부: the purchase is billed in `months` equal parts. `paidBefore` parts
    * had already been billed when the row was recorded (an opening balance).
+   * `firstDue` ('YYYY-MM'): the payment month of the first part still owed, fixed
+   * when `paidBefore` was set — without it that part is counted from the row's date.
    */
-  installment?: { months: number; paidBefore?: number };
+  installment?: { months: number; paidBefore?: number; firstDue?: string };
 
   /**
    * Opening row: its amount was already part of the account balance when the

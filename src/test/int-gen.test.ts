@@ -229,15 +229,18 @@ describe('ensureAutoCardPayment', () => {
       card({ billingDay: 31, billingPostedThrough: new Date(2027, 0, 31, 15).toISOString() }),
     ]);
     put(KEYS.transactions, []);
-    vi.setSystemTime(new Date(2027, 1, 28, 8));
+    // Feb 28, 2027 is a Sunday: the card company takes it on Monday, Mar 1.
+    vi.setSystemTime(new Date(2027, 1, 28, 10));
+    ensureAutoCardPayment();
+    vi.setSystemTime(new Date(2027, 2, 1, 8));
     ensureAutoCardPayment();
     expect(txs()).toHaveLength(0);
 
-    vi.setSystemTime(new Date(2027, 1, 28, 10));
+    vi.setSystemTime(new Date(2027, 2, 1, 10));
     ensureAutoCardPayment();
     expect(txs().map((t) => [t.id, t.date])).toEqual([
-      ['cardpay-2027-1-card', new Date(2027, 1, 28, 9).toISOString()],
-      ['cardpay-2027-1-card-in', new Date(2027, 1, 28, 9).toISOString()],
+      ['cardpay-2027-1-card', new Date(2027, 2, 1, 9).toISOString()],
+      ['cardpay-2027-1-card-in', new Date(2027, 2, 1, 9).toISOString()],
     ]);
   });
 

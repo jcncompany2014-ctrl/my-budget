@@ -129,6 +129,33 @@ export function monthlyKRW(
 /** The app posts this item itself (자동이체). Card-paid and bundled items are only expected. */
 export const postsItself = (item: Pick<RecurringItem, 'mode'>) => (item.mode ?? 'post') === 'post';
 
+/** The account an item is paid from: its own, else its ledger's main one, else any of its ledger. */
+export function payingAccount<A extends Pick<Account, 'id' | 'scope' | 'main'>>(
+  item: Pick<RecurringItem, 'acc' | 'scope'>,
+  accounts: readonly A[],
+): A | undefined {
+  return (
+    accounts.find((a) => a.id === item.acc) ??
+    accounts.find((a) => a.scope === item.scope && a.main) ??
+    accounts.find((a) => a.scope === item.scope) ??
+    accounts[0]
+  );
+}
+
+/**
+ * A transfer with nowhere to land — its 입금 계좌 is gone, or is the account it
+ * leaves — is not posted until the 입금 계좌 is set again.
+ */
+export function transferWaits(
+  item: Pick<RecurringItem, 'acc' | 'scope' | 'toAcc'>,
+  accounts: readonly Pick<Account, 'id' | 'scope' | 'main'>[],
+): boolean {
+  if (!item.toAcc) return false;
+  return (
+    !accounts.some((a) => a.id === item.toAcc) || item.toAcc === payingAccount(item, accounts)?.id
+  );
+}
+
 export type RecurringMode = NonNullable<RecurringItem['mode']>;
 
 /** 기록 방식, with the default for items saved before it existed. */
@@ -137,6 +164,51 @@ export const modeOf = (item: Pick<RecurringItem, 'mode'>): RecurringMode => item
 /** A new item's 기록 방식: a card charge is recorded by the card notice, anything else by the app. */
 export const defaultModeFor = (account?: Pick<Account, 'type'>): RecurringMode =>
   account?.type === 'card' ? 'card' : 'post';
+
+/** Named like money put into savings: 적금 · 청약 · 청년도약 · 저축 · 공제. */
+export const isSavingName = (name: string) => /적금|청약|도약|저축|공제/.test(name);
+
+/** Savings by the account itself: flagged 묶인 돈, given a 만기, or named like savings. */
+export const isSavingsAccount = (a: Pick<Account, 'type' | 'locked' | 'maturity' | 'name'>) =>
+  a.locked ?? (a.type === 'bank' && (!!a.maturity || isSavingName(a.name)));
+
+/**
+ * The category a transfer into `to` is saved and posted under: a personal one
+ * into savings left on 구독 — the editor's default, never picked by hand — is
+ * 저축. Anything else keeps its own.
+ */
+export function savingCat(
+  item: Pick<RecurringItem, 'cat' | 'scope' | 'name'>,
+  to: Pick<Account, 'type' | 'locked' | 'maturity' | 'name'> | undefined,
+): string {
+  if (!to || item.scope !== 'personal' || item.cat !== 'subs') return item.cat;
+  return isSavingName(item.name) || isSavingsAccount(to) ? 'saving' : item.cat;
+}
+
+/**
+ * An edited item that starts being recorded again — out of 기록 안 함, or back
+ * from 해지 — starts from now, like a new one: its stale cursor would post the
+ * months in between. A card item's cursor is kept current, so card → 자동이체
+ * keeps it.
+ */
+export function resumeCursor(
+  before: RecurringItem,
+  after: RecurringItem,
+  now: Date = new Date(),
+): RecurringItem {
+  if (modeOf(after) === 'none') return after;
+  const resumes = modeOf(before) === 'none' || (!!before.cancelledAt && !after.cancelledAt);
+  return resumes ? { ...after, postedThrough: now.toISOString() } : after;
+}
+
+/** The hour every auto row falls due and is dated: 정기결제, 대출, 카드대금, 급여, 이자. */
+export const POST_HOUR = 9;
+
+/** Whether today's posting hour came after `lastRun` and by `now` — what was not due then is now. */
+export function postingHourPassed(lastRun: number, now: Date = new Date()): boolean {
+  const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), POST_HOUR).getTime();
+  return lastRun < at && at <= now.getTime();
+}
 
 /**
  * 구독: what 구독 정리 reviews — filed under 구독, or paid by card or bundled

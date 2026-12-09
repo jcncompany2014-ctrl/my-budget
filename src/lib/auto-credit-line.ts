@@ -1,6 +1,7 @@
 'use client';
 
 import { computeMonthlyInterest } from '@/lib/credit-lines';
+import { interestCategory } from '@/lib/loans';
 import { allTransactions, commitGenerated } from '@/lib/storage';
 import { KEYS } from '@/lib/storage-keys';
 import { readStorageValue, writeStorageValue } from '@/lib/store-factory';
@@ -28,9 +29,12 @@ type Charge = { line: LineOfCredit; id: string; date: Date };
  *
  * The cursors are worked out first; when no cursor moves, nothing else is
  * read. Rows go through commitGenerated (rows first, balances in one write).
+ * A line whose account is gone waits (unposted, cursor kept) until it is
+ * linked again.
  *
  * v1 'account mode' only: interest leaves linkedAccount, used is unchanged.
- * Categorised as 'loan_payment' (대출 이자); the memo tells it apart.
+ * Categorised as interest (대출 이자, or the business ledger's own); the memo
+ * tells it apart.
  */
 export function ensureAutoCreditLine() {
   if (typeof window === 'undefined') return;
@@ -78,21 +82,27 @@ export function ensureAutoCreditLine() {
   if (!changed) return;
 
   const rows: Transaction[] = [];
+  // Lines whose account is gone: their cursor stays where it was.
+  const waiting = new Set<string>();
   if (charges.length > 0) {
+    const accounts = readStorageValue<Account[]>(KEYS.accounts, []);
+    for (const { line } of charges) {
+      if (!accounts.some((a) => a.id === line.linkedAccountId)) waiting.add(line.id);
+    }
     const wanted = new Set(charges.map((c) => c.id));
     const existing = new Set<string>();
-    for (const t of allTransactions()) if (wanted.has(t.id)) existing.add(t.id);
-    const accounts = readStorageValue<Account[]>(KEYS.accounts, []);
+    if (charges.some((c) => !waiting.has(c.line.id))) {
+      for (const t of allTransactions()) if (wanted.has(t.id)) existing.add(t.id);
+    }
     for (const { line, id, date } of charges) {
-      if (existing.has(id)) continue;
-      if (!accounts.some((a) => a.id === line.linkedAccountId)) continue;
+      if (existing.has(id) || waiting.has(line.id)) continue;
       const interest = computeMonthlyInterest(line.used, line.rate);
       if (interest <= 0) continue;
       rows.push({
         id,
         date: date.toISOString(),
         amount: -interest,
-        cat: 'loan_payment',
+        cat: interestCategory(line.scope),
         merchant: line.name,
         memo: '마이너스 통장 이자 (자동)',
         acc: line.linkedAccountId as string,
@@ -101,8 +111,10 @@ export function ensureAutoCreditLine() {
       });
     }
   }
+  const kept = waiting.size > 0 ? next.map((l, i) => (waiting.has(l.id) ? lines[i] : l)) : next;
+  if (kept.every((l, i) => l === lines[i])) return;
 
   // Rows (and their balances) first: a failed save must not leave a cursor past a charge that is gone.
   commitGenerated(rows);
-  writeStorageValue(KEYS.creditLines, next);
+  writeStorageValue(KEYS.creditLines, kept);
 }

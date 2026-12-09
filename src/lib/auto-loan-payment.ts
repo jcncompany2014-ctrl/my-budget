@@ -1,22 +1,116 @@
 'use client';
 
-import { isPaymentMonth, loanPayment } from '@/lib/loans';
-import { allTransactions, commitGenerated } from '@/lib/storage';
+import { adoptRecorded } from '@/lib/auto-recurring';
+import { interestCategory, isPaymentMonth, loanPayment, principalCategory } from '@/lib/loans';
+import { isOwnerLoanDebt } from '@/lib/owner-ledger';
+import { sameMerchant } from '@/lib/same-charge';
+import { allTransactions, commitGenerated, splitTransaction } from '@/lib/storage';
 import { KEYS } from '@/lib/storage-keys';
 import { readStorageValue, writeStorageValue } from '@/lib/store-factory';
 import type { Account, Loan, Transaction } from '@/lib/types';
 
 const LAST_RUN_KEY = 'asset/auto-loan-last/v1';
 
+// The 대표 차입금 is repaid through 정산 (/reimburse), which moves both ledgers.
 const isOn = (l: Loan) =>
   !!l.autoPayment &&
   !!l.linkedAccountId &&
   !!l.paymentDay &&
   l.paymentDay >= 1 &&
   l.paymentDay <= 31 &&
-  l.remaining > 0;
+  l.remaining > 0 &&
+  !isOwnerLoanDebt(l);
 
 type Due = { loanId: string; id: string; date: Date };
+/** A payment to settle now: what is due, and how it splits. */
+type Payment = { d: Due; loan: Loan; interest: number; principal: number };
+
+/** A bank debit lands within a few days of its due date. */
+const SAME_PAYMENT_MS = 3 * 86_400_000;
+/** What the bank takes can differ a little from the computed instalment (interest days, rate moves). */
+const TOLERANCE = 0.1;
+const LOAN_CATS = new Set(['loan_payment', 'loan_principal', 'biz_loan_principal', 'biz_interest']);
+/** How a bank names a loan debit that names neither the loan nor its lender. */
+const LOAN_WORDS = /대출|원리금|캐피탈|할부금|상환/;
+
+const PRINCIPAL_CATS = new Set(['loan_principal', 'biz_loan_principal']);
+
+/** The principal parts of a row split by hand. */
+const principalOf = (t: Transaction) =>
+  (t.splits ?? []).reduce(
+    (sum, s) => sum + (PRINCIPAL_CATS.has(s.cat) ? Math.abs(s.amount) : 0),
+    0,
+  );
+
+/** Filed or named like this loan's payment — an equal amount alone is a coincidence. */
+const looksLikeLoan = (t: Transaction, loan: Loan) =>
+  LOAN_CATS.has(t.cat) ||
+  !!t.splits?.some((s) => LOAN_CATS.has(s.cat)) ||
+  sameMerchant(t.merchant, loan.name) ||
+  sameMerchant(t.merchant, loan.lender ?? '') ||
+  LOAN_WORDS.test(t.merchant);
+
+/**
+ * The rows that already record these payments — the bank's 출금 notice or a
+ * hand entry: on the loan's account, within 3 days of the due date, at about
+ * the instalment, filed or named like a loan. A row records one payment, and
+ * the closest pairs are matched first (amount, then day), so a loan never
+ * takes the debit of another loan due beside it.
+ */
+function findTwins(
+  payments: readonly Payment[],
+  rows: readonly Transaction[],
+  taken: Set<string>,
+): Map<Payment, Transaction> {
+  const pairs: { p: Payment; t: Transaction; gap: number; dt: number }[] = [];
+  for (const p of payments) {
+    const amount = p.interest + p.principal;
+    for (const t of rows) {
+      if (t.acc !== p.loan.linkedAccountId || taken.has(t.id)) continue;
+      const dt = Math.abs(Date.parse(t.date) - p.d.date.getTime());
+      if (!(dt <= SAME_PAYMENT_MS)) continue;
+      const gap = Math.abs(-t.amount - amount);
+      if (gap > Math.max(1_000, amount * TOLERANCE) || !looksLikeLoan(t, p.loan)) continue;
+      pairs.push({ p, t, gap, dt });
+    }
+  }
+  pairs.sort((a, b) => a.gap - b.gap || a.dt - b.dt);
+  const out = new Map<Payment, Transaction>();
+  for (const { p, t } of pairs) {
+    if (out.has(p) || taken.has(t.id)) continue;
+    out.set(p, t);
+    taken.add(t.id);
+  }
+  return out;
+}
+
+/**
+ * A recorded payment as the rows the app would have posted: the interest under
+ * the payment's id, the principal split off as `…-p`, so every screen finds the
+ * payment and deleting the principal gives it back to the loan. A row with
+ * only one part is filed as that part; one split by hand keeps its parts.
+ */
+function adoption(r: {
+  t: Transaction;
+  p: Payment;
+  interest: number;
+  principal: number;
+}): [Transaction, Partial<Transaction> & { id: string }][] {
+  const { t, interest, principal } = r;
+  const { d, loan } = r.p;
+  if (t.splits?.length) return [[t, { id: d.id }]];
+  if (interest > 0 && principal > 0) {
+    const parts = splitTransaction(t.id, principal, { cat: principalCategory(loan.scope) });
+    if (parts) {
+      return [
+        [t, { id: d.id, cat: interestCategory(loan.scope) }],
+        [parts[1], { id: `${d.id}-p` }],
+      ];
+    }
+  }
+  const cat = interest > 0 ? interestCategory(loan.scope) : principalCategory(loan.scope);
+  return [[t, { id: d.id, cat }]];
+}
 
 /**
  * Payment days that have passed since each auto-paid loan was last settled —
@@ -50,6 +144,12 @@ function duePayments(loans: Loan[], now: Date, lastRun: number): Due[] {
  * as separate rows out of the linked account, and the loan's remaining balance
  * lowered by the principal. `postedThrough` is stamped when auto payment is
  * switched on, so payments the entered `remaining` already reflects are skipped.
+ * The 대표 차입금 never pays itself: it is repaid through 정산.
+ *
+ * A payment the ledger already records — the bank's 출금 notice, or a hand
+ * entry — is not posted again: that row becomes the payment instead (split
+ * into its interest and principal parts under the payment's own ids, the
+ * bank's figure standing) and the loan settles on it.
  *
  * What is due is worked out from the cursors first; on most launches nothing
  * is, and neither the accounts nor the ledger are read. Rows are written with
@@ -83,57 +183,110 @@ export function ensureAutoLoanPayment() {
   const payable = due.filter((d) => accountIds.has(byId.get(d.loanId)?.linkedAccountId ?? ''));
   if (payable.length === 0) return;
 
+  // One pass over the ledger: the payments already posted (or recorded and
+  // adopted under their ids), and the outflows near a due date that may record one.
   const wanted = new Set(payable.flatMap((d) => [d.id, `${d.id}-p`]));
+  const accs = new Set(payable.map((d) => byId.get(d.loanId)?.linkedAccountId));
+  const times = payable.map((d) => d.date.getTime());
+  const lo = Math.min(...times) - SAME_PAYMENT_MS;
+  const hi = Math.max(...times) + SAME_PAYMENT_MS;
   const existing = new Set<string>();
-  for (const t of allTransactions()) if (wanted.has(t.id)) existing.add(t.id);
+  const candidates: Transaction[] = [];
+  for (const t of allTransactions()) {
+    if (wanted.has(t.id)) existing.add(t.id);
+    if (t.recurring || t.amount >= 0 || t.transferPairId || !accs.has(t.acc)) continue;
+    const at = Date.parse(t.date);
+    if (at >= lo && at <= hi) candidates.push(t);
+  }
 
   const rows: Transaction[] = [];
+  // Recorded rows that are a payment: adopted, each for one payment only.
+  const recorded: { t: Transaction; p: Payment; interest: number; principal: number }[] = [];
+  const taken = new Set<string>();
   // Loans whose cursor moves: a payment posted now, or one already in the ledger.
   const settled = new Set<string>();
 
+  // Month by month, oldest first: a month's remaining balance is the one the
+  // month before left. Within a month every payment looks at the rows at once.
+  const months = new Map<number, Due[]>();
   for (const d of payable) {
-    const loan = byId.get(d.loanId);
-    if (!loan) continue;
-    if (existing.has(d.id) || existing.has(`${d.id}-p`)) {
+    const key = d.date.getFullYear() * 12 + d.date.getMonth();
+    months.set(key, [...(months.get(key) ?? []), d]);
+  }
+  for (const month of months.values()) {
+    const payments: Payment[] = [];
+    for (const d of month) {
+      const loan = byId.get(d.loanId);
+      if (!loan) continue;
+      if (existing.has(d.id) || existing.has(`${d.id}-p`)) {
+        settled.add(loan.id);
+        continue;
+      }
+      // Paid off by an earlier month of this run.
+      if (loan.remaining <= 0) continue;
       settled.add(loan.id);
-      continue;
-    }
-    // Paid off by an earlier month of this run.
-    if (loan.remaining <= 0) continue;
-    settled.add(loan.id);
-
-    const { interest, principal } = loanPayment(loan, d.date);
-    if (interest + principal <= 0) continue;
-
-    // Two rows, so the interest stays visible on its own. In the personal ledger
-    // both count as spending; in the business one the principal is not a cost.
-    const row = {
-      date: d.date.toISOString(),
-      merchant: loan.name,
-      acc: loan.linkedAccountId as string,
-      scope: loan.scope,
-      recurring: true,
-    };
-    if (interest > 0) {
-      rows.push({ ...row, id: d.id, amount: -interest, cat: 'loan_payment', memo: '이자 (자동)' });
-    }
-    if (principal > 0) {
-      rows.push({
-        ...row,
-        id: interest > 0 ? `${d.id}-p` : d.id,
-        amount: -principal,
-        cat: loan.scope === 'business' ? 'biz_loan_principal' : 'loan_principal',
-        memo: '원금 상환 (자동)',
-      });
+      const { interest, principal } = loanPayment(loan, d.date);
+      if (interest + principal > 0) payments.push({ d, loan, interest, principal });
     }
 
-    loan.remaining = Math.max(0, loan.remaining - principal);
+    const twins = findTwins(payments, candidates, taken);
+    for (const p of payments) {
+      const { d, loan, interest, principal } = p;
+      const twin = twins.get(p);
+      if (twin) {
+        // The bank's figure stands: interest as scheduled, the rest principal —
+        // all of it interest while no principal is due. A row split by hand
+        // keeps its parts.
+        const paid = -twin.amount;
+        const part = twin.splits?.length
+          ? paid - principalOf(twin)
+          : principal > 0
+            ? Math.min(interest, paid)
+            : paid;
+        const rest = Math.max(0, Math.min(loan.remaining, paid - part));
+        recorded.push({ t: twin, p, interest: part, principal: rest });
+        loan.remaining = Math.max(0, loan.remaining - rest);
+        continue;
+      }
+
+      // Two rows, so the interest stays visible on its own. In the personal ledger
+      // both count as spending; in the business one the principal is not a cost.
+      const row = {
+        date: d.date.toISOString(),
+        merchant: loan.name,
+        acc: loan.linkedAccountId as string,
+        scope: loan.scope,
+        recurring: true,
+      };
+      if (interest > 0) {
+        rows.push({
+          ...row,
+          id: d.id,
+          amount: -interest,
+          cat: interestCategory(loan.scope),
+          memo: '이자 (자동)',
+        });
+      }
+      if (principal > 0) {
+        rows.push({
+          ...row,
+          id: interest > 0 ? `${d.id}-p` : d.id,
+          amount: -principal,
+          cat: principalCategory(loan.scope),
+          memo: '원금 상환 (자동)',
+        });
+      }
+
+      loan.remaining = Math.max(0, loan.remaining - principal);
+    }
   }
 
   if (settled.size === 0) return;
 
-  // Rows (and their balances) first, then the loans' cursor and remaining balance.
+  // Rows (and their balances) first, then the recorded rows, then the loans'
+  // cursor and remaining balance.
   commitGenerated(rows);
+  adoptRecorded(recorded.flatMap(adoption));
   const stamp = now.toISOString();
   writeStorageValue(
     KEYS.loans,

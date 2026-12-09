@@ -12,7 +12,7 @@ import { useAllAccounts } from '@/lib/accounts';
 import { todayKey } from '@/lib/dates';
 import { fmt, fmtShort } from '@/lib/format';
 import { fxRateToKRW } from '@/lib/quotes';
-import { cycleLabel, isActiveAt, usdLabel, useRecurring } from '@/lib/recurring';
+import { cycleLabel, isActiveAt, resumeCursor, usdLabel, useRecurring } from '@/lib/recurring';
 import { useAllTransactions } from '@/lib/storage';
 import {
   type ChargedAfterCancel,
@@ -109,11 +109,16 @@ export default function SubscriptionsPage() {
   };
 
   const uncancel = (item: RecurringItem) => {
-    const before = item.cancelledAt;
-    update(item.id, { cancelledAt: undefined });
+    const { cancelledAt, postedThrough } = item;
+    // Recorded again from now: the months it was off are not posted.
+    const next = resumeCursor(item, { ...item, cancelledAt: undefined });
+    update(item.id, { cancelledAt: undefined, postedThrough: next.postedThrough });
     toast.show('해지를 취소했어요', {
       variant: 'info',
-      action: { label: '되돌리기', onClick: () => update(item.id, { cancelledAt: before }) },
+      action: {
+        label: '되돌리기',
+        onClick: () => update(item.id, { cancelledAt, postedThrough }),
+      },
     });
   };
 
