@@ -89,15 +89,39 @@ function subscribeAccounts(fn: () => void) {
 const serverAccounts = () => EMPTY_ACC;
 
 /**
+ * `list` with one account patched (or appended when the id is new). A ledger
+ * has one 주거래 account: when this edit makes one main, the others of its
+ * ledger stop being it — in the same list, so it is one write. Other edits
+ * leave 주거래 as it is.
+ */
+export function withAccountEdit(
+  list: readonly Account[],
+  id: string,
+  patch: Partial<Account>,
+): Account[] {
+  const cur = list.find((a) => a.id === id);
+  const next = cur ? { ...cur, ...patch } : (patch as Account);
+  const out = cur ? list.map((a) => (a.id === id ? next : a)) : [...list, next];
+  if (!patch.main) return out;
+  return out.map((a) =>
+    a.id !== id && a.main && a.scope === next.scope ? { ...a, main: false } : a,
+  );
+}
+
+/** Patch one account; see withAccountEdit. */
+export function updateAccount(id: string, patch: Partial<Account>) {
+  commitAccounts(withAccountEdit(getCachedAccounts(), id, patch));
+}
+
+/**
  * Returns all accounts, regardless of mode.
  */
 export function useAllAccounts() {
   const accounts = useSyncExternalStore(subscribeAccounts, getCachedAccounts, serverAccounts);
   const ready = useHydrated();
 
-  const add = (a: Account) => commitAccounts([...getCachedAccounts(), a]);
-  const update = (id: string, patch: Partial<Account>) =>
-    commitAccounts(getCachedAccounts().map((a) => (a.id === id ? { ...a, ...patch } : a)));
+  const add = (a: Account) => commitAccounts(withAccountEdit(getCachedAccounts(), a.id, a));
+  const update = updateAccount;
   const remove = (id: string) => commitAccounts(getCachedAccounts().filter((a) => a.id !== id));
 
   return { accounts, ready, add, update, remove };

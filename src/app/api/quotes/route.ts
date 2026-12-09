@@ -157,31 +157,53 @@ async function fetchYahooChart(sym: string): Promise<Response> {
   });
 }
 
+/** One symbol from the chart endpoint, or null when Yahoo has nothing for it. */
+async function yahooQuote(sym: string, now: number): Promise<Quote | null> {
+  try {
+    const r = await fetchYahooChart(sym);
+    if (!r.ok) return null;
+    const meta = ((await r.json()) as YahooChart).chart?.result?.[0]?.meta;
+    if (!meta || typeof meta.regularMarketPrice !== 'number') return null;
+    const prev = meta.chartPreviousClose ?? meta.regularMarketPrice;
+    const change = prev ? ((meta.regularMarketPrice - prev) / prev) * 100 : 0;
+    return {
+      price: meta.regularMarketPrice,
+      change: +change.toFixed(2),
+      currency: (meta.currency || 'USD').toUpperCase(),
+      name: meta.longName || meta.shortName || sym,
+      ts: now,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A 6-digit Korean code is sent as KOSPI (.KS) because the app can't tell the
+ * market from the code; a KOSDAQ stock answers only as .KQ. Which suffix
+ * worked is remembered per isolate so the miss isn't repeated every minute.
+ */
+const kosdaq = new Set<string>();
+const KS = /^(\d{6})\.KS$/i;
+
 // The v7 batch quote endpoint now answers 401 without a session crumb, so every
 // symbol goes through the chart endpoint.
 async function fetchYahoo(symbols: string[], out: Record<string, Quote>, now: number) {
   await Promise.all(
     symbols.map(async (sym) => {
-      try {
-        const r = await fetchYahooChart(sym);
-        if (!r.ok) return;
-        const meta = ((await r.json()) as YahooChart).chart?.result?.[0]?.meta;
-        if (!meta || typeof meta.regularMarketPrice !== 'number') return;
-        const prev = meta.chartPreviousClose ?? meta.regularMarketPrice;
-        const change = prev ? ((meta.regularMarketPrice - prev) / prev) * 100 : 0;
-        const id = `yahoo:${sym}`;
-        const q: Quote = {
-          price: meta.regularMarketPrice,
-          change: +change.toFixed(2),
-          currency: (meta.currency || 'USD').toUpperCase(),
-          name: meta.longName || meta.shortName || sym,
-          ts: now,
-        };
-        out[id] = q;
-        cache.set(id, { value: q, expires: now + TTL_MS.yahoo });
-      } catch {
-        /* the caller serves the last known value */
+      const kq = KS.test(sym) ? sym.replace(KS, '$1.KQ') : null;
+      let q = kq && kosdaq.has(sym) ? await yahooQuote(kq, now) : await yahooQuote(sym, now);
+      if (!q && kq) {
+        // Try the other market once; answer under the id that was asked for.
+        const other = kosdaq.has(sym) ? sym : kq;
+        q = await yahooQuote(other, now);
+        if (q && other === kq) kosdaq.add(sym);
+        else if (q) kosdaq.delete(sym);
       }
+      if (!q) return; // the caller serves the last known value
+      const id = `yahoo:${sym}`;
+      out[id] = q;
+      cache.set(id, { value: q, expires: now + TTL_MS.yahoo });
     }),
   );
 }

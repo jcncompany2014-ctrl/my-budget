@@ -22,14 +22,18 @@ import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import EmptyState from '@/components/ui/EmptyState';
 import Sheet from '@/components/ui/Sheet';
+import { isLocked } from '@/lib/account-kinds';
 import { takeAccountToEdit, useAccounts } from '@/lib/accounts';
 import { defaultCycleStart } from '@/lib/card-billing';
 import { namesIssuer } from '@/lib/card-notification';
+import { todayKey } from '@/lib/dates';
 import { fmt } from '@/lib/format';
 import { cardLabel } from '@/lib/inbox-import';
 import { INSTITUTIONS, type Institution } from '@/lib/institutions';
-import { useAllTransactions } from '@/lib/storage';
-import type { Account, AccountType } from '@/lib/types';
+import { useInvestments } from '@/lib/investments';
+import { useAllRecurring } from '@/lib/recurring';
+import { allTransactions } from '@/lib/storage';
+import type { Account, AccountType, RecurringItem } from '@/lib/types';
 
 const COLORS = [
   '#00B956',
@@ -61,10 +65,13 @@ export default function AccountsSettingsPage() {
   const toast = useToast();
   const { mode } = useMode();
   const { accounts, ready, add, update, remove } = useAccounts();
-  const { tx: allTx } = useAllTransactions();
+  const { items: recurring } = useAllRecurring();
+  const { items: investments } = useInvestments();
   const [editing, setEditing] = useState<Account | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // Counted when 삭제 is tapped — the screen itself doesn't follow the ledger.
+  const [usedBy, setUsedBy] = useState(0);
 
   // Arriving from "처음 보는 카드 → 새 카드": that card's editor is already open.
   useEffect(() => {
@@ -129,17 +136,19 @@ export default function AccountsSettingsPage() {
     setDeleting(false);
     setEditing(null);
   };
-  const usedBy = editing ? allTx.filter((t) => t.acc === editing.id).length : 0;
 
   const startNew = (type: AccountType) => {
+    const receivable = type === 'receivable';
     setEditing({
       id: 'acc-' + Date.now().toString(36),
       name: '',
-      bank: '',
+      // Money lent: the person is the name, the day it was lent is today.
+      bank: receivable ? (mode === 'personal' ? '빌려준 돈' : '받을 돈') : '',
       type,
       balance: 0,
       color: mode === 'business' ? '#3182F6' : '#00B956',
       scope: mode,
+      ...(receivable ? { lentAt: todayKey() } : {}),
     });
     setCreating(true);
   };
@@ -192,6 +201,8 @@ export default function AccountsSettingsPage() {
                     {TYPE_LABELS[a.type]} · {a.bank || '—'}
                     {a.last4 ? ` · ${a.last4}` : ''}
                     {a.type === 'card' && a.billingDay ? ` · 매월 ${a.billingDay}일 결제` : ''}
+                    {a.main ? ' · 주거래' : ''}
+                    {isLocked(a, recurring) ? ' · 묶인 돈' : ''}
                   </p>
                   {a.type === 'card' && !a.billingDay && (
                     <p
@@ -217,11 +228,12 @@ export default function AccountsSettingsPage() {
         )}
       </section>
 
-      <section className="grid grid-cols-2 gap-2 px-5 pb-10 pt-2">
+      <section className="grid grid-cols-3 gap-2 px-5 pb-10 pt-2">
         {(
           [
             ['bank', '계좌'],
             ['card', '카드'],
+            ['receivable', '받을 돈'],
           ] as const
         ).map(([type, label]) => (
           <button
@@ -244,8 +256,18 @@ export default function AccountsSettingsPage() {
           payFrom={accounts.filter(
             (a) => (a.type === 'bank' || a.type === 'cash') && a.id !== editing.id,
           )}
+          recurring={recurring}
+          hasHoldings={investments.some((i) => i.linkedAccountId === editing.id)}
           onSave={handleSave}
-          onDelete={creating ? undefined : () => setDeleting(true)}
+          onDelete={
+            creating
+              ? undefined
+              : () => {
+                  const id = editing.id;
+                  setUsedBy(allTransactions().reduce((n, t) => (t.acc === id ? n + 1 : n), 0));
+                  setDeleting(true);
+                }
+          }
           onCancel={() => {
             setEditing(null);
             setCreating(false);
@@ -270,10 +292,20 @@ export default function AccountsSettingsPage() {
   );
 }
 
+const BANK_LABEL: Record<AccountType, string> = {
+  bank: '은행',
+  card: '카드사',
+  cash: '보관 위치',
+  investment: '증권사',
+  receivable: '구분',
+};
+
 function AccountEditor({
   account,
   isNew,
   payFrom,
+  recurring,
+  hasHoldings,
   onSave,
   onDelete,
   onCancel,
@@ -282,6 +314,10 @@ function AccountEditor({
   isNew: boolean;
   /** Accounts a card bill can be paid from. */
   payFrom: Account[];
+  /** 정기결제 — a savings 정기 납입 makes an account 묶인 돈 unless it says otherwise. */
+  recurring: RecurringItem[];
+  /** Holdings are linked to this (investment) account: its balance is only the cash in it. */
+  hasHoldings: boolean;
   onSave: (a: Account) => void;
   onDelete?: () => void;
   onCancel: () => void;
@@ -289,18 +325,38 @@ function AccountEditor({
   const [draft, setDraft] = useState(account);
   // The name the last pick filled in — replaced by the next pick unless edited since.
   const [picked, setPicked] = useState('');
+  // The sign of a non-card balance, kept apart so clearing the field doesn't lose it.
+  const [neg, setNeg] = useState(account.type !== 'card' && account.balance < 0);
 
   const valid = draft.name.trim().length > 0;
+  const isCard = draft.type === 'card';
+  /** A balance carried over a change of kind: a card owes (negative); leaving card, the owed amount reads positive. */
+  const balanceFor = (type: AccountType, balance: number) =>
+    type === 'card' ? -Math.abs(balance) : draft.type === 'card' ? Math.abs(balance) : balance;
+  const canLock = draft.type === 'bank' || draft.type === 'investment';
+  const canTarget =
+    draft.type === 'investment' || (draft.type === 'bank' && draft.scope === 'business');
+  const locked = canLock && isLocked(draft, recurring);
+  const balanceLabel = isCard
+    ? '사용액 (갚을 돈)'
+    : draft.type === 'receivable'
+      ? '받을 돈'
+      : draft.type === 'investment' && hasHoldings
+        ? '예수금'
+        : '잔액';
+
+  const changeType = (type: AccountType, patch: Partial<Account> = {}) => {
+    const balance = balanceFor(type, draft.balance);
+    setNeg(type !== 'card' && balance < 0);
+    setDraft({ ...draft, ...patch, type, balance });
+  };
 
   const pick = (inst: Institution) => {
-    setDraft((d) => ({
-      ...d,
-      name: !d.name.trim() || d.name === picked ? inst.name : d.name,
+    changeType(inst.type, {
+      name: !draft.name.trim() || draft.name === picked ? inst.name : draft.name,
       bank: inst.name,
-      type: inst.type,
       color: inst.color,
-      balance: inst.type === 'card' ? -Math.abs(d.balance) : Math.abs(d.balance),
-    }));
+    });
     setPicked(inst.name);
   };
 
@@ -314,7 +370,14 @@ function AccountEditor({
         {draft.type === 'card' ? (
           <CardIcon name={draft.bank || draft.name || '카드'} size={36} />
         ) : (
-          <BankIcon name={draft.bank || draft.name || '계좌'} size={44} />
+          <BankIcon
+            name={
+              draft.type === 'receivable'
+                ? draft.name || '받을 돈'
+                : draft.bank || draft.name || '계좌'
+            }
+            size={44}
+          />
         )}
         <div className="min-w-0 flex-1">
           <p
@@ -340,23 +403,31 @@ function AccountEditor({
         </div>
       </div>
 
-      {isNew && <QuickPick type={draft.type} selected={draft.bank} onPick={pick} />}
+      {isNew && draft.type !== 'receivable' && (
+        <QuickPick type={draft.type} selected={draft.bank} onPick={pick} />
+      )}
 
-      <Field label="이름" required>
+      <Field label={draft.type === 'receivable' ? '누구' : '이름'} required>
         <input
           value={draft.name}
           onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-          placeholder="예) 주거래 통장"
+          placeholder={draft.type === 'receivable' ? '예) 이름' : '예) 주거래 통장'}
           className="h-12 w-full rounded-xl px-4 text-[15px] font-medium outline-none"
           style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
         />
       </Field>
 
-      <Field label="은행/카드사">
+      <Field label={BANK_LABEL[draft.type]}>
         <input
           value={draft.bank}
           onChange={(e) => setDraft({ ...draft, bank: e.target.value })}
-          placeholder={draft.type === 'card' ? '예) 신한카드' : '예) 토스뱅크 (선택)'}
+          placeholder={
+            isCard
+              ? '예) 신한카드'
+              : draft.type === 'receivable'
+                ? '빌려준 돈'
+                : '예) 토스뱅크 (선택)'
+          }
           className="h-12 w-full rounded-xl px-4 text-[15px] font-medium outline-none"
           style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
         />
@@ -371,13 +442,7 @@ function AccountEditor({
               <button
                 key={t}
                 type="button"
-                onClick={() =>
-                  setDraft({
-                    ...draft,
-                    type: t,
-                    balance: t === 'card' ? -Math.abs(draft.balance) : Math.abs(draft.balance),
-                  })
-                }
+                onClick={() => changeType(t)}
                 className="tap flex flex-col items-center justify-center gap-1.5 rounded-xl py-3"
                 style={{
                   background: sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
@@ -394,22 +459,103 @@ function AccountEditor({
         </div>
       </Field>
 
-      {/* The phone's number pad has no minus key: a card takes the amount owed and stores it negative. */}
-      <Field label={draft.type === 'card' ? '사용액 (갚을 돈)' : '잔액'}>
-        <input
-          type="text"
-          inputMode="numeric"
-          pattern="[0-9]*"
-          value={draft.balance ? fmt(draft.balance) : ''}
-          onChange={(e) => {
-            const n = Number(e.target.value.replace(/[^0-9]/g, '')) || 0;
-            setDraft({ ...draft, balance: draft.type === 'card' ? -n : n });
-          }}
-          placeholder="0"
-          className="tnum h-12 w-full rounded-xl px-4 text-[15px] font-medium outline-none"
-          style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
-        />
+      {/*
+        The phone's number pad has no minus key: a card takes the amount owed and
+        stores it negative; other accounts keep their sign with the ± button (a
+        마이너스 balance must not come back positive after an edit).
+      */}
+      <Field label={balanceLabel}>
+        <div className="flex gap-2">
+          {!isCard && (
+            <button
+              type="button"
+              onClick={() => {
+                setNeg(!neg);
+                setDraft({ ...draft, balance: -draft.balance });
+              }}
+              aria-label={neg ? '마이너스 잔액' : '플러스 잔액'}
+              className="tap h-12 w-12 shrink-0 rounded-xl"
+              style={{
+                background: neg ? 'var(--color-danger-soft)' : 'var(--color-gray-100)',
+                color: neg ? 'var(--color-danger)' : 'var(--color-text-2)',
+                fontSize: 17,
+                fontWeight: 800,
+              }}
+            >
+              {neg ? '−' : '+'}
+            </button>
+          )}
+          <input
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            value={draft.balance ? fmt(draft.balance) : ''}
+            onChange={(e) => {
+              const n = Number(e.target.value.replace(/[^0-9]/g, '')) || 0;
+              setDraft({ ...draft, balance: isCard || neg ? -n : n });
+            }}
+            placeholder="0"
+            className="tnum h-12 w-full min-w-0 rounded-xl px-4 text-[15px] font-medium outline-none"
+            style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
+          />
+        </div>
       </Field>
+
+      {draft.type === 'receivable' && (
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="빌려준 날">
+            <DateInput value={draft.lentAt} onChange={(v) => setDraft({ ...draft, lentAt: v })} />
+          </Field>
+          <Field label="약속일">
+            <DateInput
+              value={draft.promisedAt}
+              onChange={(v) => setDraft({ ...draft, promisedAt: v })}
+            />
+          </Field>
+        </div>
+      )}
+
+      {canLock && (
+        <>
+          <button
+            type="button"
+            onClick={() => setDraft({ ...draft, locked: !locked })}
+            className="tap mb-2 flex w-full items-center justify-between rounded-xl px-4 py-3"
+            style={{ background: 'var(--color-gray-100)' }}
+          >
+            <span style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}>
+              묶인 돈 (중도해지 손해)
+            </span>
+            <SmallSwitch on={locked} />
+          </button>
+          {locked && (
+            <Field label="만기">
+              <DateInput
+                value={draft.maturity}
+                onChange={(v) => setDraft({ ...draft, maturity: v })}
+              />
+            </Field>
+          )}
+        </>
+      )}
+
+      {canTarget && (
+        <Field label="목표 금액">
+          <input
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            value={draft.target ? fmt(draft.target) : ''}
+            onChange={(e) => {
+              const n = Number(e.target.value.replace(/[^0-9]/g, '')) || 0;
+              setDraft({ ...draft, target: n > 0 ? n : undefined });
+            }}
+            placeholder={draft.type === 'investment' ? '예) 10,000,000' : '예) 3,700,000'}
+            className="tnum h-12 w-full rounded-xl px-4 text-[15px] font-medium outline-none"
+            style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
+          />
+        </Field>
+      )}
 
       <Field label="색상">
         <div className="flex flex-wrap gap-2">
@@ -752,6 +898,25 @@ function Field({
       </label>
       {children}
     </div>
+  );
+}
+
+/** A calendar day ('YYYY-MM-DD'); empty clears it. */
+function DateInput({
+  value,
+  onChange,
+}: {
+  value: string | undefined;
+  onChange: (day: string | undefined) => void;
+}) {
+  return (
+    <input
+      type="date"
+      value={value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : ''}
+      onChange={(e) => onChange(e.target.value || undefined)}
+      className="tnum h-12 w-full min-w-0 rounded-xl px-3 text-[14px] font-medium outline-none"
+      style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
+    />
   );
 }
 

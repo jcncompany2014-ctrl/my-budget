@@ -1,7 +1,7 @@
 'use client';
 
 import { billAmount, hasBilling, payDateOf } from '@/lib/card-billing';
-import { applyTxToAccounts } from '@/lib/integrity';
+import { balanceDeltas } from '@/lib/integrity';
 import { KEYS } from '@/lib/storage-keys';
 import { readStorageValue, writeStorageValue } from '@/lib/store-factory';
 import type { Account, Transaction } from '@/lib/types';
@@ -11,7 +11,9 @@ const isOn = (a: Account) => hasBilling(a) && !!a.autoBilling && !!a.billingAcco
 /**
  * 카드대금 자동 결제. On a card's payment day the bill for the usage period
  * that just closed moves from the paying account to the card — a transfer, not
- * spending: each purchase was already counted on the day it was made.
+ * spending: each purchase was already counted on the day it was made. The bill
+ * takes only the 할부 parts due that day, and the amount the card company
+ * announced when there is one (see lib/card-billing.ts).
  *
  * `billingPostedThrough` on the card is the cursor. A card seen for the first
  * time with auto payment on is only stamped; payment days from then on post.
@@ -89,24 +91,26 @@ export function ensureAutoCardPayment() {
     );
   }
 
-  if (newTxs.length > 0) {
-    // Rows first: a failed save must not leave a balance moved by a row that is gone.
-    writeStorageValue(KEYS.transactions, [...newTxs, ...txs]);
-    newTxs.forEach(applyTxToAccounts);
-  }
-  if (cursor.size > 0) {
-    // Re-read: applying the rows just changed the balances.
-    const latest = readStorageValue<Account[]>(KEYS.accounts, []);
-    writeStorageValue(
-      KEYS.accounts,
-      latest.map((a) => {
-        if (!cursor.has(a.id)) return a;
-        const next = { ...a };
+  // Rows first: a failed save must not leave a balance moved by a row that is gone.
+  if (newTxs.length > 0) writeStorageValue(KEYS.transactions, [...newTxs, ...txs]);
+  if (newTxs.length === 0 && cursor.size === 0) return;
+
+  // Then one accounts write: the balances the rows move, and the cursors.
+  const deltas = balanceDeltas(newTxs);
+  const latest = readStorageValue<Account[]>(KEYS.accounts, []);
+  writeStorageValue(
+    KEYS.accounts,
+    latest.map((a) => {
+      const d = deltas.get(a.id);
+      if (!d && !cursor.has(a.id)) return a;
+      const next = { ...a };
+      if (d) next.balance = Math.round((a.balance + d) * 100) / 100;
+      if (cursor.has(a.id)) {
         const value = cursor.get(a.id);
         if (value) next.billingPostedThrough = value;
         else delete next.billingPostedThrough;
-        return next;
-      }),
-    );
-  }
+      }
+      return next;
+    }),
+  );
 }
