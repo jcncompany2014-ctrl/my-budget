@@ -142,24 +142,47 @@ export function settleRows(args: {
 /**
  * 대여금 돌려받기 — the personal transfer pair and the business 원금 row in one
  * write; the undo removes all three (the loan's remaining comes back with it).
+ *
+ * Without a 사업자 대여금 (`receivable` — the money was lent before the app
+ * kept one), it is made holding what the 대표 차입금 still owes, as the
+ * business screens already count it, so the two sides stay equal; the undo
+ * takes it out again if nothing else has used it.
  */
 export function repayOwnerLoan(args: {
   amount: number;
-  receivable: Account;
+  receivable?: Account;
   personal: Account;
   business: Account;
   loan: Loan;
   date: string;
   seq?: string;
 }): Recorded | null {
-  const rows = buildOwnerLoanRepayment({ ...args, seq: args.seq ?? Date.now().toString(36) });
-  if (rows.length === 0) return null;
+  const seq = args.seq ?? Date.now().toString(36);
+  const amount = Math.round(Math.abs(args.amount));
+  if (!(amount > 0)) return null;
+  let receivable = args.receivable;
+  if (!receivable) {
+    receivable = { ...newOwnerLoanReceivable(`acc-lent-${seq}`), balance: args.loan.remaining };
+    // Before the rows, so its balance moves with them.
+    writeStorageValue(KEYS.accounts, [
+      ...readStorageValue<Account[]>(KEYS.accounts, []),
+      receivable,
+    ]);
+  }
+  const made = args.receivable ? undefined : receivable.id;
+  const rows = buildOwnerLoanRepayment({ ...args, amount, receivable, seq });
   addTransactions(rows);
   return {
     rows,
-    amount: Math.round(Math.abs(args.amount)),
+    amount,
     undo: () => {
       removeTransactions(rows.map((t) => t.id));
+      if (made && !allTransactions().some((t) => t.acc === made)) {
+        writeStorageValue(
+          KEYS.accounts,
+          readStorageValue<Account[]>(KEYS.accounts, []).filter((a) => a.id !== made),
+        );
+      }
     },
   };
 }
@@ -190,7 +213,12 @@ export function lendToBusiness(args: {
   // Before the rows, so the new balances move with them.
   const madeAccount = !receivable;
   if (!receivable) {
-    receivable = newOwnerLoanReceivable(`acc-lent-${seq}`);
+    // A 대표 차입금 already owed (lent before the app kept a 사업자 대여금) is
+    // where the new account starts, so the two sides stay equal (see repayOwnerLoan).
+    receivable = {
+      ...newOwnerLoanReceivable(`acc-lent-${seq}`),
+      balance: Math.max(0, loan?.remaining ?? 0),
+    };
     writeStorageValue(KEYS.accounts, [...accounts, receivable]);
   }
   const madeLoan = !loan;
@@ -234,16 +262,20 @@ export type Reopened = {
   /** The settlement transfer before and after, in won. */
   from: number;
   to: number;
+  /** Other rows owed again with it — the ones a payment taken out had also settled. */
+  others: number;
   undo: () => void;
 };
 
 /**
  * 정산 완료 · 되돌리기: a settled 대납 row is owed again — and the money the
  * business paid for it goes back too, or it would be owed (and paid) twice.
- * The transfer that settled only this row is taken out; one that settled
- * others too shrinks by this row. A row no transfer lists (data from before
- * settlements recorded their rows) only flips back. Null unless the row is
- * settled.
+ * The settlement transfer shrinks by this row only: what it paid for anything
+ * else — other rows, a row since deleted — stays paid. Only when nothing would
+ * be left of it (it settled this row alone, or was re-priced below it) is the
+ * transfer taken out, and every other row it listed is owed again with it
+ * (`others`). A row no transfer lists (data from before settlements recorded
+ * their rows) only flips back. Null unless the row is settled.
  */
 export function reopenSettled(id: string): Reopened | null {
   const cur = allTransactions();
@@ -256,20 +288,24 @@ export function reopenSettled(id: string): Reopened | null {
       transfer: 'none',
       from: 0,
       to: 0,
+      others: 0,
       undo: () => updateTransaction(id, { reimburse: 'done' }),
     };
   }
   const from = -out.amount;
-  const byId = new Map(cur.map((t) => [t.id, t]));
-  const others = out.settles.filter((x) => x !== id && byId.get(x)?.reimburse === 'done');
   const shrunk = out.amount - row.amount;
-  if (others.length === 0 || shrunk >= 0) {
-    // Taking the transfer out makes what it settled owed again.
+  if (shrunk >= 0) {
+    // Nothing would be left of the payment: it goes, and what else it settled is owed again.
+    const listed = new Set(out.settles);
+    const others = cur.filter(
+      (t) => t.id !== id && listed.has(t.id) && t.reimburse === 'done',
+    ).length;
     const removed = removeTransaction(out.id);
     return {
       transfer: 'removed',
       from,
       to: 0,
+      others,
       undo: () => addTransactions(removed),
     };
   }
@@ -283,6 +319,7 @@ export function reopenSettled(id: string): Reopened | null {
     transfer: 'shrunk',
     from,
     to: -shrunk,
+    others: 0,
     undo: () =>
       updateTransactions([
         [out.id, { amount: out.amount, settles: out.settles, memo: out.memo }],

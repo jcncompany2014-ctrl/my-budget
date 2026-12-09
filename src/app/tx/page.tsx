@@ -11,6 +11,7 @@ import { SkeletonHome } from '@/components/Skeleton';
 import { useToast } from '@/components/Toast';
 import Sheet from '@/components/ui/Sheet';
 import { useAccounts } from '@/lib/accounts';
+import { noticeTwinTitle } from '@/lib/auto-categorize';
 import { installmentProgress } from '@/lib/card-billing';
 import {
   CATEGORIES,
@@ -37,7 +38,13 @@ import {
 } from '@/lib/reimburse';
 import { patchTransactions, updateTransactions, useAllTransactions } from '@/lib/storage';
 import { readStorageValue } from '@/lib/store-factory';
-import { accountChoices, copyAsNew, isOwnerMoveRow } from '@/lib/tx-effects';
+import {
+  accountChoices,
+  copyAsNew,
+  copyTwin,
+  installmentToSave,
+  isOwnerMoveRow,
+} from '@/lib/tx-effects';
 import type { Transaction } from '@/lib/types';
 import { reopenSettled } from '@/lib/use-reimburse';
 
@@ -77,10 +84,20 @@ function TxDetailPage() {
   const { items: rules, set: setRules } = useCategoryRules();
   const [picking, setPicking] = useState<null | 'cat' | 'acc' | 'inst'>(null);
 
-  const onCopy = () => {
+  const onCopy = (force = false) => {
     if (!item) return;
     // A new purchase made now: it moves its balance, and a 할부 starts at part 1.
     const copy = copyAsNew(item);
+    // The card notice may have recorded this payment already, as on the add screen.
+    const twin = force ? undefined : copyTwin(tx, item, copy);
+    if (twin) {
+      toast.show(noticeTwinTitle(twin), {
+        variant: 'info',
+        durationMs: 5000,
+        action: { label: '그래도 복사', onClick: () => onCopy(true) },
+      });
+      return;
+    }
     add(copy);
     toast.show('거래 복사됨 (오늘 날짜로)', 'success');
     router.replace(`/tx?id=${copy.id}`);
@@ -244,7 +261,9 @@ function TxDetailPage() {
       updateTransactions(
         family.map((t): [string, Partial<Transaction>] => [t.id, { installment: to(t) }]),
       );
-    plan(() => next);
+    // Parts already paid are counted to the card's next payment (firstDue).
+    const saved = account ? installmentToSave(account, next) : next;
+    plan(() => saved);
     toast.show(next ? `${next.months}개월 할부로 바꿨어요` : '일시불로 바꿨어요', {
       variant: 'success',
       action: { label: '되돌리기', onClick: () => plan((t) => t.installment) },
@@ -289,7 +308,7 @@ function TxDetailPage() {
           {!item.transferPairId && !isOwnerMoveRow(item) && (
             <button
               type="button"
-              onClick={onCopy}
+              onClick={() => onCopy()}
               className="tap h-10 rounded-full px-3 text-sm font-semibold"
               style={{ color: 'var(--color-text-2)' }}
             >
@@ -529,7 +548,9 @@ function TxDetailPage() {
               if (!r) return;
               toast.show(
                 r.transfer === 'removed'
-                  ? `정산 취소 · 이체 ${fmt(r.from)}원도 지웠어요`
+                  ? `정산 취소 · 이체 ${fmt(r.from)}원도 지웠어요${
+                      r.others > 0 ? ` · 외 ${r.others}건도 정산 대기로` : ''
+                    }`
                   : r.transfer === 'shrunk'
                     ? `정산 취소 · 이체 ${fmt(r.from)} → ${fmt(r.to)}원`
                     : '정산 대기로 되돌렸어요',

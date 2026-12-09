@@ -214,9 +214,11 @@ export function planPartialSettlement(
  * deleting the piece later never moves a balance.
  *
  * A 할부 purchase keeps its plan on both pieces, each billed in the same parts
- * of its own amount: what the card bills each month and the 할부 left add up
- * to the purchase's (within a won of rounding while parts remain, exactly at
- * the end) — see splitFamily for keeping the plan one.
+ * of its own amount — see splitFamily for keeping the plan one. Each piece is
+ * rounded on its own, so while parts remain, the 할부 left (and what has been
+ * billed so far) of a purchase cut into n pieces can differ from the whole
+ * purchase's by up to ⌊n/2⌋ won, one month's bill by up to twice that; once
+ * every part is billed it is exact.
  */
 export function splitPiecePatch(row: Transaction): Partial<Transaction> {
   return isHistoryOnly(row) ? { opening: true } : {};

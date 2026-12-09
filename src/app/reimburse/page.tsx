@@ -14,6 +14,7 @@ import { useAllAccounts } from '@/lib/accounts';
 import { fmt, fmtShort } from '@/lib/format';
 import { useLoans } from '@/lib/loans';
 import {
+  isOwnerLoanReceivable,
   overdrawMessage,
   ownerLoanDebt,
   ownerLoanReceivable,
@@ -60,7 +61,7 @@ export default function ReimbursePage() {
   const { items: loans } = useLoans();
   const { items: recurring } = useAllRecurring();
 
-  const owed = useMemo(() => ownerOwed(tx, accounts), [tx, accounts]);
+  const owed = useMemo(() => ownerOwed(tx, accounts, loans), [tx, accounts, loans]);
   const due = useMemo(() => tx.filter(isDue).sort((a, b) => b.date.localeCompare(a.date)), [tx]);
   // Everything is ticked to begin with; rows are unticked to leave them for later.
   const [skipped, setSkipped] = useState<Set<string>>(() => new Set());
@@ -92,6 +93,19 @@ export default function ReimbursePage() {
 
   const receivable = ownerLoanReceivable(accounts);
   const ownerLoan = ownerLoanDebt(loans);
+  // What is lent, by the business screens' rule: the 사업자 대여금 — or, with no
+  // such account at all, the 대표 차입금 itself (its repayment makes the account).
+  const lentOnLoan = !receivable && !!ownerLoan && !accounts.some(isOwnerLoanReceivable);
+  const dueLabel = ownerLoan?.dueDate
+    ? `만기 ${ownerLoan.dueDate.slice(0, 10).replace(/-/g, '/')}`
+    : '';
+  const loanLine = receivable
+    ? ownerLoan
+      ? [`${ownerLoan.name} 남은 ${fmtShort(ownerLoan.remaining)}`, dueLabel]
+          .filter(Boolean)
+          .join(' · ')
+      : '사업 쪽 대표 차입금 미등록'
+    : dueLabel;
   const [sheet, setSheet] = useState<null | 'part' | 'loan'>(null);
 
   const history = useMemo(
@@ -277,7 +291,7 @@ export default function ReimbursePage() {
         </>
       )}
 
-      {receivable && (
+      {(receivable || lentOnLoan) && (
         <section className="px-5 pb-3">
           <h2
             className="mb-2"
@@ -295,7 +309,7 @@ export default function ReimbursePage() {
                   fontWeight: 600,
                 }}
               >
-                {receivable.name}
+                {receivable?.name ?? ownerLoan?.name}
               </span>
               <span
                 className="tnum"
@@ -305,21 +319,21 @@ export default function ReimbursePage() {
                   fontWeight: 800,
                 }}
               >
-                {fmt(receivable.balance)}원
+                {fmt(receivable?.balance ?? ownerLoan?.remaining ?? 0)}원
               </span>
             </div>
-            <p
-              className="tnum mt-1"
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
-            >
-              {ownerLoan
-                ? `${ownerLoan.name} 남은 ${fmtShort(ownerLoan.remaining)}${
-                    ownerLoan.dueDate
-                      ? ` · 만기 ${ownerLoan.dueDate.slice(5).replace('-', '/')}`
-                      : ''
-                  }`
-                : '사업 쪽 대표 차입금 미등록'}
-            </p>
+            {loanLine && (
+              <p
+                className="tnum mt-1"
+                style={{
+                  color: 'var(--color-text-3)',
+                  fontSize: 'var(--text-xs)',
+                  fontWeight: 600,
+                }}
+              >
+                {loanLine}
+              </p>
+            )}
             {ownerLoan ? (
               <button
                 type="button"
@@ -423,7 +437,7 @@ export default function ReimbursePage() {
           }
         />
       )}
-      {sheet === 'loan' && receivable && ownerLoan && (
+      {sheet === 'loan' && ownerLoan && (receivable || lentOnLoan) && (
         <LoanSheet
           receivable={receivable}
           loan={ownerLoan}
@@ -664,7 +678,8 @@ function LoanSheet({
   onClose,
   onRepay,
 }: {
-  receivable: Account;
+  /** Undefined while there is no 사업자 대여금 — the repayment makes it. */
+  receivable?: Account;
   loan: Loan;
   bizAccounts: Account[];
   myAccounts: Account[];
@@ -673,7 +688,7 @@ function LoanSheet({
   onClose: () => void;
   onRepay: (amount: number, from: Account, to: Account, date: Date) => void;
 }) {
-  const start = String(Math.min(receivable.balance, loan.remaining));
+  const start = String(Math.min(receivable?.balance ?? loan.remaining, loan.remaining));
   const [text, setText] = useState(start);
   const [fromId, setFromId] = useState(initialFrom);
   const [toId, setToId] = useState(initialTo);

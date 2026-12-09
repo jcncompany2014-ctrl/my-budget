@@ -1,6 +1,7 @@
 'use client';
 
 import { ArrowLeftRight } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import DatePickerSection from '@/components/DatePickerSection';
@@ -14,7 +15,7 @@ import Sheet from '@/components/ui/Sheet';
 import { useAllAccounts } from '@/lib/accounts';
 import { fmt } from '@/lib/format';
 import { useLoans } from '@/lib/loans';
-import { defaultTransferTarget, isOwnerLoanDebt, isOwnerLoanReceivable } from '@/lib/owner-ledger';
+import { defaultTransferTarget, lendsByDefault, plainTransferAccounts } from '@/lib/owner-ledger';
 import { addTransactions, allTransactions, useAllTransactions } from '@/lib/storage';
 import {
   buildTransferLegs,
@@ -49,8 +50,8 @@ export default function TransferPage() {
   const [date, setDate] = useState<Date>(() => new Date());
   // Untouched, the transfer is stamped when it is saved — not when the screen opened.
   const [dateTouched, setDateTouched] = useState(false);
-  // Personal → business cash: 대여 or 출자 as picked; unpicked, 대여 while the
-  // business already has an owner loan.
+  // Personal → business cash: 대여 or 출자 as picked; unpicked, what the last
+  // such move was (lendsByDefault).
   const [lendPick, setLendPick] = useState<boolean | null>(null);
 
   // Starts filled in: money leaves the main account of the ledger on screen,
@@ -71,21 +72,23 @@ export default function TransferPage() {
   // the 보증금 shortcut points at a stand-in that the transfer creates.
   const deposit = findDepositAccount(accounts);
   const standIn = useMemo(() => newDepositAccount(NEW_DEPOSIT_ID), []);
+  // Never the 사업자 대여금: it moves by 대여 (below) or 대여금 돌려받기 (/reimburse).
+  const open = useMemo(() => plainTransferAccounts(accounts), [accounts]);
+  const lentKept = open.length < accounts.length;
   const pickable = useMemo(
-    () =>
-      toId === NEW_DEPOSIT_ID || fromId === NEW_DEPOSIT_ID ? [...accounts, standIn] : accounts,
-    [accounts, standIn, toId, fromId],
+    () => (toId === NEW_DEPOSIT_ID || fromId === NEW_DEPOSIT_ID ? [...open, standIn] : open),
+    [open, standIn, toId, fromId],
   );
   const fromAcc = pickable.find((a) => a.id === fromId);
   const toAcc = pickable.find((a) => a.id === toId);
   const byAccounts: TransferKind = fromAcc && toAcc ? transferKind(fromAcc, toAcc) : 'plain';
   const canLend =
     byAccounts === 'capital' && !!fromAcc && !!toAcc && isCashLike(fromAcc) && isCashLike(toAcc);
-  const hasOwnerLoan = useMemo(
-    () => accounts.some(isOwnerLoanReceivable) || loans.some(isOwnerLoanDebt),
-    [accounts, loans],
+  const lendDefault = useMemo(
+    () => canLend && lendPick === null && lendsByDefault(history, accounts, loans),
+    [canLend, lendPick, history, accounts, loans],
   );
-  const kind: TransferKind = canLend && (lendPick ?? hasOwnerLoan) ? 'lend' : byAccounts;
+  const kind: TransferKind = canLend && (lendPick ?? lendDefault) ? 'lend' : byAccounts;
 
   const valid =
     !!fromAcc &&
@@ -114,6 +117,8 @@ export default function TransferPage() {
     setToId(p.to.id);
     if (p.kind === 'lend' || p.kind === 'capital') setLendPick(p.kind === 'lend');
   };
+  const lend = presets.find((p) => p.kind === 'lend');
+  const onLend = lend?.from && lend.to ? () => applyPreset(lend) : undefined;
 
   const submit = () => {
     if (!valid || !fromAcc || !toAcc) return;
@@ -286,6 +291,8 @@ export default function TransferPage() {
           selectedId={fromId}
           onSelect={setFromId}
           excludeId={toId}
+          lentKept={lentKept}
+          onLend={onLend}
         />
         <AccountPicker
           label="받을 계좌"
@@ -296,6 +303,8 @@ export default function TransferPage() {
             setToId(id);
           }}
           excludeId={fromId}
+          lentKept={lentKept}
+          onLend={onLend}
         />
         <button
           type="button"
@@ -373,12 +382,18 @@ function AccountPicker({
   selectedId,
   onSelect,
   excludeId,
+  lentKept,
+  onLend,
 }: {
   label: string;
   accounts: Account[];
   selectedId: string;
   onSelect: (id: string) => void;
   excludeId?: string;
+  /** A 사업자 대여금 exists, left out of `accounts`: say where it moves instead. */
+  lentKept?: boolean;
+  /** Sets up a 대여 (undefined without both main accounts). */
+  onLend?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const selected = accounts.find((a) => a.id === selectedId);
@@ -459,6 +474,38 @@ function AccountPicker({
             }}
             selectedId={selectedId}
           />
+          {lentKept && (
+            <p
+              className="mt-2 text-center"
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+            >
+              사업자 대여금은{' '}
+              {onLend ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    onLend();
+                  }}
+                  className="tap"
+                  style={{ color: 'var(--color-primary)', fontWeight: 700 }}
+                >
+                  대여
+                </button>
+              ) : (
+                '대여'
+              )}
+              {' · '}
+              <Link
+                href="/reimburse"
+                className="tap"
+                style={{ color: 'var(--color-primary)', fontWeight: 700 }}
+              >
+                대여금 돌려받기
+              </Link>
+              로 기록해요
+            </p>
+          )}
           <button
             type="button"
             onClick={() => setOpen(false)}

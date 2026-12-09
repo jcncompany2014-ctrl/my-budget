@@ -1,5 +1,7 @@
 'use client';
 
+import { installmentPlan } from '@/lib/card-billing';
+import { notificationTwin } from '@/lib/dup-guard';
 import { isHistoryOnly } from '@/lib/integrity';
 import { isOwnerLoanDebt, isOwnerLoanReceivable } from '@/lib/owner-ledger';
 import { KEYS } from '@/lib/storage-keys';
@@ -12,8 +14,9 @@ import type { Account, Loan, Transaction } from '@/lib/types';
  *
  *  - a 대납 settlement transfer marks the rows it paid back as done, so taking
  *    the transfer out makes them owed again (and an undo settles them again);
- *  - an auto-posted principal repayment lowered its loan's remaining balance,
- *    so taking the row out gives that principal back;
+ *  - an auto-posted (or adopted) principal repayment lowered its loan's
+ *    remaining balance, so taking the row out — or re-filing it away from
+ *    대출 원금 — gives that principal back;
  *  - a 대여금 돌려받기 or 대여 is one move in two ledgers (see linkKey), so
  *    deleting or re-pricing one of its rows does the same to the others.
  */
@@ -63,13 +66,25 @@ export function linkKey(t: Pick<Transaction, 'id' | 'transferPairId'>): string |
 const PRINCIPAL_CATS = new Set(['loan_principal', 'biz_loan_principal']);
 
 /**
- * The app's own principal rows: the generator's `loan-{year}-{month}-{loanId}`
- * (or `…-p`) and an owner-loan move's `loan-repay-…` / `loan-lend-…`.
- * A history-only copy (an opening row, a statement import, a row a synced
- * device kept as history) never moved its loan, so it never moves it back.
+ * The principal a row moved its loan by, signed like the row (0 for any other
+ * row). Only the app's own loan rows count: the generator's
+ * `loan-{year}-{month}-{loanId}` (or `…-p`), a recorded payment the engine
+ * adopted under those ids, and an owner-loan move's `loan-repay-…` /
+ * `loan-lend-…`. A row split by hand counts its 대출 원금 parts — the engine
+ * took those off the loan when it adopted the row — any other row its whole
+ * amount while it is filed as 대출 원금. A history-only copy (an opening row,
+ * a statement import, a row a synced device kept as history) never moved its
+ * loan, so it never moves it back.
  */
-const isAutoPrincipal = (t: Transaction) =>
-  t.id.startsWith('loan-') && PRINCIPAL_CATS.has(t.cat) && !isHistoryOnly(t);
+export function principalOf(t: Transaction): number {
+  if (!t.id.startsWith('loan-') || isHistoryOnly(t)) return 0;
+  if (t.splits && t.splits.length > 0) {
+    let parts = 0;
+    for (const s of t.splits) if (PRINCIPAL_CATS.has(s.cat)) parts += Math.abs(s.amount);
+    return t.amount < 0 ? -parts : parts;
+  }
+  return PRINCIPAL_CATS.has(t.cat) ? t.amount : 0;
+}
 
 /**
  * Give back (`+1`, the rows were removed) or take again (`-1`, they were
@@ -79,6 +94,25 @@ const isAutoPrincipal = (t: Transaction) =>
  */
 export function movePrincipal(rows: Transaction[], sign: 1 | -1) {
   shiftPrincipal(rows.map((t) => [t, sign] as const));
+}
+
+/**
+ * Rows edited in place, as [before, after]: a loan row whose principal the
+ * edit changed — re-priced, re-filed away from 대출 원금 (the loan gets it
+ * back) or back to it (taken again), or its 원금 split changed — moves its loan
+ * by the difference, all in one step (see shiftPrincipal). Two edits move
+ * nothing: a rename, which is the engine adopting a recorded payment under the
+ * payment's own id (the engine took that principal off the loan itself), and a
+ * row turned history-only or back (a sync that keeps balances as they are).
+ */
+export function editPrincipal(changes: ReadonlyArray<readonly [Transaction, Transaction]>) {
+  const moves: [Transaction, 1 | -1][] = [];
+  for (const [before, after] of changes) {
+    if (before.id !== after.id || isHistoryOnly(before) !== isHistoryOnly(after)) continue;
+    if (principalOf(before) === principalOf(after)) continue;
+    moves.push([before, 1], [after, -1]);
+  }
+  shiftPrincipal(moves);
 }
 
 /**
@@ -94,17 +128,21 @@ export function movePrincipal(rows: Transaction[], sign: 1 | -1) {
  * than the receivable.
  */
 export function shiftPrincipal(moves: ReadonlyArray<readonly [Transaction, 1 | -1]>) {
-  const mine = moves.filter(([t]) => isAutoPrincipal(t));
+  const mine: [id: string, sign: 1 | -1, amount: number][] = [];
+  for (const [t, sign] of moves) {
+    const amount = principalOf(t);
+    if (amount !== 0) mine.push([t.id, sign, amount]);
+  }
   if (mine.length === 0) return;
   const loans = readStorageValue<Loan[]>(KEYS.loans, []);
   let changed = false;
   const next = loans.map((l) => {
     let remaining = 0;
     let principal = 0;
-    for (const [t, sign] of mine) {
-      if (!t.id.endsWith(`-${l.id}`) && !t.id.endsWith(`-${l.id}-p`)) continue;
-      remaining -= sign * t.amount;
-      if (t.amount > 0) principal -= sign * t.amount;
+    for (const [id, sign, amount] of mine) {
+      if (!id.endsWith(`-${l.id}`) && !id.endsWith(`-${l.id}-p`)) continue;
+      remaining -= sign * amount;
+      if (amount > 0) principal -= sign * amount;
     }
     if (remaining === 0 && principal === 0) return l;
     changed = true;
@@ -129,6 +167,8 @@ export function copyAsNew(item: Transaction, now: Date = new Date()): Transactio
     ...item,
     id: `tn${now.getTime().toString(36)}`,
     date: now.toISOString(),
+    // Typed by hand, now — what the card-notice import's same-day rule reads.
+    createdAt: now.toISOString(),
     transferPairId: undefined,
     transferTo: undefined,
     transferCrossMode: undefined,
@@ -143,6 +183,44 @@ export function copyAsNew(item: Transaction, now: Date = new Date()): Transactio
     hasReceipt: undefined,
     taxDocId: undefined,
   };
+}
+
+/**
+ * The card notice that may already have recorded `copy` — the purchase made
+ * again just now — asked as the add screen asks (notificationTwin): the same
+ * amount within the hour, in the copy's ledger or on its account. The row it
+ * was copied from is not one: that is the row the user picked.
+ */
+export function copyTwin(
+  rows: readonly Transaction[],
+  from: Pick<Transaction, 'id'>,
+  copy: Transaction,
+): Transaction | undefined {
+  return notificationTwin(
+    rows.filter((t) => t.id !== from.id),
+    {
+      amount: copy.amount,
+      date: copy.date,
+      scope: copy.scope ?? 'personal',
+      acc: copy.acc,
+      backdated: false,
+    },
+  );
+}
+
+/**
+ * The 할부 a card row is saved with: `months` parts and, for a row loaded with
+ * the opening balances, the parts already paid — counted to the card's next
+ * payment (installmentPlan's firstDue), so the bill picks up at the next part
+ * whatever the row's date. Undefined for 일시불.
+ */
+export function installmentToSave(
+  card: Account,
+  picked: Transaction['installment'],
+  now: Date = new Date(),
+): Transaction['installment'] {
+  if (!picked || !(picked.months > 1)) return undefined;
+  return installmentPlan(card, picked.months, picked.paidBefore ?? 0, now);
 }
 
 /**
