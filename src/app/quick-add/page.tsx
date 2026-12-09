@@ -13,9 +13,8 @@ import { useAccounts } from '@/lib/accounts';
 import { noticeTwinTitle } from '@/lib/auto-categorize';
 import { CATEGORIES, expenseCategoriesByScope, incomeCategoriesByScope } from '@/lib/categories';
 import { useCategoryRules } from '@/lib/category-rules';
-import { localDayKey } from '@/lib/dates';
 import { defaultAccountId } from '@/lib/default-account';
-import { notificationTwin } from '@/lib/dup-guard';
+import { handEntryTwin } from '@/lib/dup-guard';
 import { useFavorites } from '@/lib/favorites';
 import { fmt } from '@/lib/format';
 import { addHold, decideAtLabel, makeHold, useHolds } from '@/lib/holds';
@@ -173,21 +172,8 @@ function QuickAddPage() {
   const save = (tx: Transaction, message: string, force = false, from?: string) => {
     if (!force) {
       // The card notice may have recorded this payment already: in this ledger
-      // or on this very account (a 대납 line is on my own card) — that day, for
-      // a back-dated line, whose clock time is only when it was typed.
-      const rows = allTransactions();
-      const draft = {
-        amount: tx.amount,
-        date: tx.date,
-        scope: tx.scope ?? 'personal',
-        acc: tx.acc,
-      };
-      const backdated = localDayKey(tx.date) !== localDayKey(new Date());
-      const twinOf = (d: typeof draft) =>
-        notificationTwin(rows, d) ??
-        (backdated ? notificationTwin(rows, { ...d, backdated }) : undefined);
-      const row =
-        twinOf(draft) ?? (tx.reimburse ? twinOf({ ...draft, scope: 'personal' }) : undefined);
+      // or on this very account — that day, for a back-dated line.
+      const row = handEntryTwin(allTransactions(), tx);
       if (row) {
         setTwin({ row, tx, message, entry: from });
         return;

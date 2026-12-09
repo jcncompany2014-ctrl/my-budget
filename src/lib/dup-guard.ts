@@ -41,3 +41,22 @@ export function notificationTwin(
   }
   return best;
 }
+
+/**
+ * The row a card notice already recorded for a line saved in 빠른 입력: in its
+ * ledger or on its own account (a 사업 대납 line is on my own card), near its
+ * time — or anywhere on its day for a line dated from the calendar, whose
+ * clock time is only when it was typed.
+ */
+export function handEntryTwin(
+  rows: readonly Transaction[],
+  tx: Pick<Transaction, 'amount' | 'date' | 'scope' | 'acc' | 'reimburse'>,
+  now: Date = new Date(),
+): Transaction | undefined {
+  const draft = { amount: tx.amount, date: tx.date, scope: tx.scope ?? 'personal', acc: tx.acc };
+  const backdated = localDayKey(tx.date) !== localDayKey(now);
+  const twinOf = (d: typeof draft) =>
+    notificationTwin(rows, d) ??
+    (backdated ? notificationTwin(rows, { ...d, backdated }) : undefined);
+  return twinOf(draft) ?? (tx.reimburse ? twinOf({ ...draft, scope: 'personal' }) : undefined);
+}

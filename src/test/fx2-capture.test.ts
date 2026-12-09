@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { handEntryTwin } from '@/lib/dup-guard';
 import {
   type ImportContext,
   type InboxItem,
@@ -648,4 +649,49 @@ describe('fx2 cont0-smart-withdrawal — the kind of 출금 is not the shop', ()
       expect(plan.log[0]).toMatchObject({ status: 'skipped', reason: 'transfer' });
     });
   }
+});
+
+// ── 10 · 빠른 입력: a line for a charge a notice already recorded ─────
+
+describe('fx2 quick-add twin — a line typed for a charge a notice recorded', () => {
+  const noticed = (over: Partial<Transaction> = {}): Transaction => ({
+    id: 'ntf-a',
+    date: day(8, 19).toISOString(),
+    amount: -12_500,
+    cat: 'food',
+    merchant: 'GS25 역삼점',
+    acc: 'card',
+    scope: 'personal',
+    source: 'notification',
+    ...over,
+  });
+  const line = (over: Partial<Transaction>) => ({
+    amount: -12_500,
+    date: day(8, 19, 20).toISOString(),
+    scope: 'personal' as const,
+    acc: 'card',
+    ...over,
+  });
+
+  it('on the same account, whichever ledger the notice was filed in', () => {
+    const filed = noticed({ scope: 'business' });
+    expect(handEntryTwin([filed], line({}), day(8, 19, 30))).toBe(filed);
+    // Another account, another ledger: not that charge.
+    expect(handEntryTwin([filed], line({ acc: 'cash' }), day(8, 19, 30))).toBeUndefined();
+  });
+
+  it('dated from the calendar: anywhere on that day; typed that day: within the hour', () => {
+    const row = noticed();
+    expect(handEntryTwin([row], line({ date: day(8, 9).toISOString() }), day(10, 9))).toBe(row);
+    expect(
+      handEntryTwin([row], line({ date: day(8, 9).toISOString() }), day(8, 9, 5)),
+    ).toBeUndefined();
+  });
+
+  it('a 사업 대납 line on my own card finds the card’s notice in my own ledger', () => {
+    const row = noticed();
+    const due = line({ scope: 'business', reimburse: 'due', date: day(8, 9).toISOString() });
+    expect(handEntryTwin([row], due, day(10, 9))).toBe(row);
+    expect(handEntryTwin([row], { ...due, acc: 'cash' }, day(10, 9))).toBe(row);
+  });
 });
