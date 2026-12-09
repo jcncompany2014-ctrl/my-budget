@@ -88,13 +88,16 @@ describe('categories', () => {
     .filter((c) => c.scope === 'business' && c.kind !== 'income')
     .map((c) => c.id);
 
+  // 대출 이자 (biz_interest) is 고정비 once categories.ts has it.
+  const interest = CATEGORIES.biz_interest ? 1 : 0;
+
   it('every business cost category has one place in the P&L', () => {
-    expect(COSTS).toHaveLength(21);
+    expect(COSTS).toHaveLength(21 + interest);
     const p = computePnl(pnlByMonth(COSTS.map((c) => row(c, -100_000))), ['2026-11']);
     expect(p).toMatchObject({
       revenue: 0,
       cogs: 200_000, // 원재료 · 포장재
-      fixed: 500_000, // 임대료 · 인건비 · 관리비 · 통신·클라우드 · 보험
+      fixed: 500_000 + interest * 100_000, // 임대료 · 인건비 · 관리비 · 통신·클라우드 · 보험 (· 이자)
       variable: 900_000,
       capex: 100_000,
       deposit: 100_000,
@@ -114,6 +117,7 @@ describe('categories', () => {
       'biz_transfer',
       'biz_owner_draw',
       'biz_loan_principal',
+      'biz_interest',
     ];
     for (const id of COSTS)
       expect([id, VAT_INPUT_CATS.has(id)]).toEqual([id, !NO_CREDIT.includes(id)]);

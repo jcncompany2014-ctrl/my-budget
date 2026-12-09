@@ -1,6 +1,6 @@
 import { isSpendable } from '@/lib/account-kinds';
 import type { BusinessProfile } from '@/lib/business-profile';
-import { billAmount, hasBilling, nextBill, payDateOf } from '@/lib/card-billing';
+import { billAmount, hasBilling, nextBill, payDateOf, payDayOf } from '@/lib/card-billing';
 import { CATEGORIES } from '@/lib/categories';
 import { localDayKey } from '@/lib/dates';
 import { expandByCategory, fmtShort } from '@/lib/format';
@@ -9,7 +9,9 @@ import { isPaymentMonth, loanPayment, termsMissing } from '@/lib/loans';
 import { isOwnerLoanDebt, isOwnerLoanReceivable } from '@/lib/owner-ledger';
 import { chargeKRW, isActiveAt, occurrenceIn, runsInMonth } from '@/lib/recurring';
 import { isDue } from '@/lib/reimburse';
+import { sameMerchant } from '@/lib/same-charge';
 import type { TaxpayerType } from '@/lib/taxpayer';
+import { isOwnerMoveRow } from '@/lib/tx-effects';
 import type { Account, Employee, Loan, RecurringItem, Transaction } from '@/lib/types';
 import {
   estimateVat,
@@ -17,7 +19,8 @@ import {
   upcomingVatPeriod,
   vatByMonth,
   vatNoticeFor,
-  vatPaidInMonthOf,
+  vatNoticeMonths,
+  vatPaidIn,
   vatPeriodOf,
 } from '@/lib/vat';
 
@@ -79,8 +82,102 @@ export function businessCashNow(
   return { start: cashStart(cash, ahead), accounts: cash, mainId: mainOf(cash)?.id };
 }
 
-/** Loan payments: a row of these on the paying account today means today's payment is made. */
-const LOAN_PAYMENT_CATS = new Set(['loan_payment', 'loan_principal', 'biz_loan_principal']);
+/**
+ * Business cash now, as the wallet's 목표 note on `a` measures it — or null
+ * for none. A personal account: its balance against its own 목표 금액. On the
+ * business side only the main business cash account has one: all business
+ * cash now (businessCashNow) against 원칙's 사업 여유비, the home's figure. A
+ * 목표 금액 typed on a business account is not read.
+ */
+export function walletTargetOf(
+  a: Pick<Account, 'id' | 'scope' | 'balance' | 'target'>,
+  bizCash: { start: number; mainId?: string } | null | undefined,
+  bizBuffer: number,
+): { value: number; target: number } | null {
+  if (a.scope === 'business') {
+    return bizCash?.mainId === a.id && bizBuffer > 0
+      ? { value: bizCash.start, target: bizBuffer }
+      : null;
+  }
+  return a.target ? { value: a.balance, target: a.target } : null;
+}
+
+/** Loan payments: such a row near a due date may be that instalment, recorded already. */
+const LOAN_PAYMENT_CATS = new Set([
+  'loan_payment',
+  'biz_interest',
+  'loan_principal',
+  'biz_loan_principal',
+]);
+
+/** How far from its due day a recorded payment can be that instalment's (as the loan generator reads it). */
+const SAME_PAYMENT_MS = 3 * 86_400_000;
+
+/** A recorded payment and an instalment agree on the amount within this (as the loan generator reads them). */
+const paymentSlack = (amount: number) => Math.max(1_000, amount * 0.1);
+
+/** A loan payment recorded on business cash: `paid` is its loan part, positive. */
+type LoanRow = {
+  id: string;
+  merchant: string;
+  acc: string;
+  at: number;
+  paid: number;
+  used?: boolean;
+};
+
+/** One instalment of a business loan in the window; `paid` is what was recorded for it. */
+type Instalment = {
+  loan: Loan;
+  /** The account it is paid from. */
+  src: string;
+  at: number;
+  amount: number;
+  /** The id the loan generator gives its rows (`…-p` for the principal). */
+  id: string;
+  paid: number;
+};
+
+/**
+ * What was recorded for each instalment, within 3 days of its due day: rows
+ * the loan generator posted or adopted for it (by id), else rows naming the
+ * loan or its lender, else — on the account it is paid from — one row of about
+ * its amount, or its interest and principal as two rows that add up to it.
+ * Each row counts once; a row for another loan leaves this one alone.
+ */
+function settleRecorded(dues: Instalment[], rows: LoanRow[]): void {
+  const near = (r: LoanRow, d: Instalment) => !r.used && Math.abs(r.at - d.at) <= SAME_PAYMENT_MS;
+  const take = (r: LoanRow, d: Instalment) => {
+    r.used = true;
+    d.paid += r.paid;
+  };
+  for (const d of dues) {
+    for (const r of rows) if (near(r, d) && (r.id === d.id || r.id === `${d.id}-p`)) take(r, d);
+  }
+  for (const d of dues) {
+    for (const r of rows) {
+      if (
+        near(r, d) &&
+        (sameMerchant(r.merchant, d.loan.name) || sameMerchant(r.merchant, d.loan.lender ?? ''))
+      ) {
+        take(r, d);
+      }
+    }
+  }
+  for (const d of dues) {
+    if (d.paid > 0) continue;
+    const mine = rows.filter((r) => near(r, d) && r.acc === d.src);
+    const off = (r: LoanRow) => Math.abs(r.paid - d.amount);
+    const one = mine
+      .filter((r) => off(r) <= paymentSlack(d.amount))
+      .sort((a, b) => off(a) - off(b))[0];
+    if (one) take(one, d);
+    else if (mine.length > 1) {
+      const sum = mine.reduce((s, r) => s + r.paid, 0);
+      if (Math.abs(sum - d.amount) <= paymentSlack(d.amount)) for (const r of mine) take(r, d);
+    }
+  }
+}
 
 /** What ensureAutoPayroll reads to post wages. */
 export type PayrollInput = {
@@ -223,22 +320,32 @@ export function forecastBusiness(args: {
   }
 
   // ─── One pass over the ledger: 대납 owed, card rows, rows recorded with a
-  // later date, and loan payments recorded today ───
+  // later date, and loan payments recorded near the window ───
   let reimburse = 0;
   const later: Transaction[] = [];
-  const loanPaidToday = new Set<string>();
+  const loanRows: LoanRow[] = [];
+  const loanFrom = day0.getTime() - SAME_PAYMENT_MS;
+  const loanTo = end.getTime() + SAME_PAYMENT_MS;
   for (const t of tx) {
     if (isDue(t)) reimburse -= t.amount;
     cardRows.get(t.acc)?.push(t);
     if (isAhead(t, cashIds, tomorrow)) later.push(t);
-    else if (
-      LOAN_PAYMENT_CATS.has(t.cat) &&
+    // A loan payment near the window may be an instalment's (settleRecorded) —
+    // never a 대여금 돌려받기, which pays the owner, not a bank.
+    if (
       t.amount < 0 &&
+      (LOAN_PAYMENT_CATS.has(t.cat) || !!t.splits?.length) &&
       cashIds.has(t.acc) &&
       !isHistoryOnly(t) &&
-      Date.parse(t.date) >= day0.getTime()
+      !isOwnerMoveRow(t)
     ) {
-      loanPaidToday.add(t.acc);
+      const at = Date.parse(t.date);
+      if (at >= loanFrom && at <= loanTo) {
+        let paid = 0;
+        for (const part of expandByCategory(t))
+          if (LOAN_PAYMENT_CATS.has(part.cat)) paid -= part.amount;
+        if (paid > 0) loanRows.push({ id: t.id, merchant: t.merchant ?? '', acc: t.acc, at, paid });
+      }
     }
   }
   // Such a row moved its account's balance when it was saved, but the bank has
@@ -360,6 +467,7 @@ export function forecastBusiness(args: {
   }
 
   // ─── 대출 (never the owner's own loan to the business) ───
+  const dues: Instalment[] = [];
   for (const l of loans) {
     if (l.scope !== 'business' || isOwnerLoanDebt(l) || l.remaining <= 0) continue;
     // Rate or payment day not entered: nothing to work out — listed as left out.
@@ -382,19 +490,33 @@ export function forecastBusiness(args: {
       if (!inWindow(new Date(y, m, day)) || due.getTime() <= settled) continue;
       const { interest, principal } = loanPayment(sim, due);
       sim.remaining = Math.max(0, sim.remaining - principal);
-      // Today's payment recorded by hand: the balance has it already.
-      if (due.getTime() < tomorrow && loanPaidToday.has(src)) continue;
       if (interest + principal <= 0) continue;
-      const date = localDayKey(due);
-      events.push({
-        id: `l-${l.id}-${date}`,
-        date,
-        amount: -(interest + principal),
-        name: l.name,
-        kind: 'loan',
-        cat: 'loan_payment',
+      dues.push({
+        loan: l,
+        src,
+        at: due.getTime(),
+        amount: interest + principal,
+        id: `loan-${y}-${m}-${l.id}`,
+        paid: 0,
       });
     }
+  }
+  // A payment recorded for an instalment — on the day, a day early or dated
+  // ahead — is in the balance or goes out on its own day: only what it left
+  // unpaid is taken out again. One for another loan changes nothing here.
+  settleRecorded(dues, loanRows);
+  for (const d of dues) {
+    const left = d.amount - d.paid;
+    if (d.paid > 0 && left <= paymentSlack(d.amount)) continue;
+    const date = localDayKey(new Date(d.at));
+    events.push({
+      id: `l-${d.loan.id}-${date}`,
+      date,
+      amount: -left,
+      name: d.loan.name,
+      kind: 'loan',
+      cat: 'loan_payment',
+    });
   }
 
   // ─── 사업 카드값: each bill takes what it will — a 할부 only its part of that month ───
@@ -413,22 +535,56 @@ export function forecastBusiness(args: {
         kind: 'card',
       });
     };
-    if (bill.amount > 0 && inWindow(bill.payDate)) book(bill.payDate, bill.amount);
+    const billingDay = card.billingDay as number;
+    // The month of that bill: its day may have moved past a weekend or to the
+    // day the card company named — into the next month, even.
+    const gap = (k: number) =>
+      Math.abs(payDateOf(billingDay, today, k).getTime() - bill.payDate.getTime());
+    const k0 =
+      (bill.payDate.getFullYear() - today.getFullYear()) * 12 +
+      bill.payDate.getMonth() -
+      today.getMonth();
+    let first = k0;
+    for (const k of [k0 - 1, k0 + 1]) if (gap(k) < gap(first)) first = k;
+    // 할부 still to be billed once the payment of month k is made: a bill's own
+    // parts are what that drops by. A bill takes them even when the balance was
+    // entered below the parts still to come — never more than is owed.
+    const plans = rows.some((t) => !!t.installment);
+    const plain: Account = { ...card, billingPostedThrough: undefined };
+    const leftAfter = (k: number) =>
+      plans
+        ? (nextBill(plain, rows, new Date(today.getFullYear(), today.getMonth() + k, 1))
+            ?.installmentLeft ?? 0)
+        : 0;
+    // Paid to the card since the bill before: an early payment has paid this
+    // bill's parts already. An announced bill says itself what is left.
+    let paidIn = 0;
+    if (plans && !bill.announced) {
+      const since = payDayOf(card, payDateOf(billingDay, today, first - 1)).getTime();
+      for (const t of rows) {
+        if (t.transferPairId && t.amount > 0 && Date.parse(t.date) > since) paidIn += t.amount;
+      }
+    }
     // What is owed beyond it — charges after the statement closed, 할부 parts
     // still to come — goes on the bills after it, one month at a time: each is
     // that bill as the ledger has it once the ones before are paid.
-    let owed = Math.max(0, -card.balance) - Math.max(0, bill.amount);
-    const first =
-      (bill.payDate.getFullYear() - today.getFullYear()) * 12 +
-      bill.payDate.getMonth() -
-      today.getMonth() +
-      1;
-    for (let k = first; owed > 0 && k < first + 24; k++) {
-      const pay = payDateOf(card.billingDay as number, today, k);
-      if (!inWindow(pay)) break;
-      const paid: Account = { ...card, balance: -owed, announcedBill: undefined };
-      const amount = Math.min(owed, billAmount(paid, rows, pay, pay));
-      if (amount > 0) book(pay, amount);
+    let owed = Math.max(0, -card.balance);
+    let left = leftAfter(first - 1);
+    for (let k = first; k < first + 24; k++) {
+      const pay = k === first ? bill.payDate : payDateOf(billingDay, today, k);
+      if (k > first && (owed <= 0 || !inWindow(pay))) break;
+      const next = leftAfter(k);
+      const parts = Math.max(0, left - next);
+      left = next;
+      let amount: number;
+      if (k === first) {
+        const own = bill.announced ? 0 : Math.max(0, parts - paidIn);
+        amount = Math.max(bill.amount, Math.min(owed, own));
+      } else {
+        const paid: Account = { ...card, balance: -owed, announcedBill: undefined };
+        amount = Math.min(owed, Math.max(billAmount(paid, rows, pay, pay), parts));
+      }
+      if (amount > 0 && inWindow(pay)) book(pay, amount);
       owed -= amount;
     }
   }
@@ -448,7 +604,7 @@ export function forecastBusiness(args: {
     p = shiftVatPeriod(p, 1), n++
   ) {
     if (!inWindow(p.notice) || prepaidOf(p.key) > 0) continue;
-    const left = vatNoticeFor(vatMonths, p, taxpayer) - vatPaidInMonthOf(vatMonths, p.notice);
+    const left = vatNoticeFor(vatMonths, p, taxpayer) - vatPaidIn(vatMonths, vatNoticeMonths(p));
     if (left <= 0) continue;
     noticed.set(p.key, left);
     const date = localDayKey(p.notice);
@@ -554,7 +710,7 @@ export type CashMonth = {
   /** 재무, signed. */
   capital: number;
   loans: number;
-  /** 대표 인출·보수, 대납 정산 and 대표 차입금 상환. */
+  /** 대표 인출·보수, 대납 정산, and 대표 차입금 — 대여 in, 상환 out. */
   owner: number;
   /** Everything else that moved cash (between accounts, 잔액 보정) — net. */
   transfers: number;
@@ -574,8 +730,6 @@ const FINANCING_LOAN = new Set(['biz_loan_principal', 'loan_principal']);
 const OWNER_CATS = new Set(['biz_owner_draw', 'owner_pay']);
 const INVESTING = new Set(['biz_capex', 'biz_deposit']);
 const MOVES = new Set(['adjust', 'biz_transfer', 'transfer', 'saving']);
-/** Id prefix of the row that pays back the owner's loan (ownerRepaymentId in owner-ledger.ts). */
-const OWNER_REPAYMENT = 'loan-repay-';
 
 /**
  * Cash in and out of the business cash accounts by month ('YYYY-MM'), in one
@@ -613,8 +767,8 @@ export function cashflowByMonth(
       } else m.transfers += t.amount;
       continue;
     }
-    if (t.id.startsWith(OWNER_REPAYMENT)) {
-      // 대표 차입금 상환: money back to the owner, like a 대납 정산 — not a bank loan.
+    if (isOwnerMoveRow(t)) {
+      // 대표 차입금 — 대여 in, 상환 out: the owner's money, like a 대납 정산 — not a bank loan.
       m.owner += t.amount;
       continue;
     }

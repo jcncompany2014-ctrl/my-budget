@@ -27,14 +27,18 @@ import { RAW_MATERIAL_CATS, taxPaidKind, VAT_INPUT_CATS, vatOf } from '@/lib/vat
 /** 매출원가 — what goes into the product. */
 const COGS_CATS = new Set(['biz_purchase', 'biz_packaging']);
 
-/** 고정비 — owed whatever the month's sales; a row posted by a 정기결제 is fixed too. */
-export const FIXED_CATS = new Set([
+/**
+ * 고정비 — owed whatever the month's sales; a row posted by a 정기결제 is fixed
+ * too. 대출 이자: 'biz_interest', and 'loan_payment' on rows from before it.
+ */
+export const FIXED_CATS: ReadonlySet<string> = new Set([
   'biz_rent',
   'biz_utility',
   'biz_cloud',
   'biz_payroll',
   'biz_insurance',
   'loan_payment',
+  'biz_interest',
 ]);
 
 export type SalesGroup = 'sub' | 'card' | 'market' | 'other';
