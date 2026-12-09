@@ -10,16 +10,16 @@ import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { useAccounts } from '@/lib/accounts';
+import { noticeTwin, noticeTwinTitle } from '@/lib/auto-categorize';
 import { CATEGORIES, expenseCategoriesByScope, incomeCategoriesByScope } from '@/lib/categories';
 import { useCategoryRules } from '@/lib/category-rules';
-import { localTimeHHMM } from '@/lib/dates';
 import { defaultAccountId } from '@/lib/default-account';
-import { notificationTwin } from '@/lib/dup-guard';
 import { useFavorites } from '@/lib/favorites';
 import { fmt } from '@/lib/format';
 import { addHold, decideAtLabel, makeHold, useHolds } from '@/lib/holds';
 import { previewNotification } from '@/lib/inbox';
 import { parseHoldText, parseQuickText, quickCategory, resolveQuick } from '@/lib/quick-parse';
+import { canReimburse, toBusinessPatch } from '@/lib/reimburse';
 import { allTransactions, useAllTransactions } from '@/lib/storage';
 import type { Scope, Transaction } from '@/lib/types';
 
@@ -150,12 +150,13 @@ function QuickAddPage() {
 
   const save = (tx: Transaction, message: string, force = false) => {
     if (!force) {
-      // The card notice may have recorded this payment already.
-      const row = notificationTwin(allTransactions(), {
-        amount: tx.amount,
-        date: tx.date,
-        scope: tx.scope ?? 'personal',
-      });
+      // The card notice may have recorded this payment already — on that day,
+      // for a back-dated line; for a 대납 one, in the card's ledger too.
+      const rows = allTransactions();
+      const draft = { amount: tx.amount, date: tx.date };
+      const row =
+        noticeTwin(rows, { ...draft, scope: tx.scope ?? 'personal' }) ??
+        (tx.reimburse ? noticeTwin(rows, { ...draft, scope: 'personal' }) : undefined);
       if (row) {
         setTwin({ row, tx, message });
         return;
@@ -229,19 +230,23 @@ function QuickAddPage() {
       toast.show('계좌가 없어요', 'error');
       return;
     }
-    save(
-      {
-        id: 'tn-' + Date.now().toString(36),
-        date: new Date().toISOString(),
-        amount: f.type === 'expense' ? -f.amount : f.amount,
-        cat: f.cat,
-        merchant: f.name,
-        memo: '',
-        acc,
-        scope: f.scope,
-      },
-      `${f.name} 저장 완료`,
-    );
+    const tx: Transaction = {
+      id: 'tn-' + Date.now().toString(36),
+      date: new Date().toISOString(),
+      amount: f.type === 'expense' ? -f.amount : f.amount,
+      cat: f.cat,
+      merchant: f.name,
+      memo: '',
+      acc,
+      scope: f.scope,
+    };
+    // Saved from a 사업 대납 entry: filed as 대납 again, paid with the personal card.
+    if (f.reimburse && canReimburse(tx, allAccounts)) {
+      Object.assign(tx, toBusinessPatch(tx, history, rules));
+      save(tx, `${f.name} 사업 대납으로 저장`);
+      return;
+    }
+    save(tx, `${f.name} 저장 완료`);
   };
 
   return (
@@ -525,11 +530,7 @@ function QuickAddPage() {
 
       <ConfirmDialog
         open={twin !== null}
-        title={
-          twin
-            ? `${localTimeHHMM(twin.row.date)}에 자동 기록된 ${fmt(twin.row.amount)}원(${twin.row.merchant})이 있어요`
-            : ''
-        }
+        title={twin ? noticeTwinTitle(twin.row) : ''}
         confirmLabel="그래도 추가"
         onCancel={() => setTwin(null)}
         onConfirm={() => {

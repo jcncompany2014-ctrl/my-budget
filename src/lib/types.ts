@@ -179,8 +179,19 @@ export type Hold = {
   alternatives?: string[];
   decision?: 'buy' | 'skip';
   decidedAt?: string;
-  /** A card charge of about this amount at a matching shop arrived before the 24 hours were up. */
+  /**
+   * A card charge of about this amount at a matching shop arrived before the
+   * 24 hours were up; false once the user said it wasn't this purchase.
+   */
   paidEarly?: boolean;
+  /** The row that recorded the purchase: a card notice, or the entry 살게요 saved. */
+  txId?: string;
+  /** Rows the user said were not this purchase: never linked to it again. */
+  notTx?: string[];
+  /** Account it was going to be paid with. */
+  acc?: string;
+  /** Held as 사업 대납: a business cost paid with personal money (`scope` stays personal). */
+  reimburse?: true;
 };
 
 export type RecurringItem = {
@@ -351,6 +362,8 @@ export type Favorite = {
   acc: string;
   scope: Scope;
   type: 'expense' | 'income';
+  /** Saved from a 사업 대납 entry: replayed, it is filed as 대납 again. */
+  reimburse?: true;
 };
 
 export type Challenge = {

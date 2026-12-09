@@ -8,9 +8,20 @@ import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import Sheet from '@/components/ui/Sheet';
 import { fmt, fmtShort } from '@/lib/format';
-import { holdLeftMs, leftLabel, markPaidEarly, skippedThisYear, useHolds } from '@/lib/holds';
+import {
+  holdCharge,
+  holdLeftMs,
+  leftLabel,
+  linkCharges,
+  linkedRows,
+  markPaidEarly,
+  skippedThisYear,
+  unlinkPatch,
+  useHolds,
+} from '@/lib/holds';
+import { fileAsBusiness } from '@/lib/inbox';
 import { useAllTransactions } from '@/lib/storage';
-import type { Hold } from '@/lib/types';
+import type { Hold, Transaction } from '@/lib/types';
 
 /** '35만' from 10,000 up, '9,900원' below. */
 const won = (n: number) => (Math.abs(n) >= 10_000 ? fmtShort(n) : `${fmt(n)}원`);
@@ -22,16 +33,31 @@ const stamp = (iso: string) => {
   ).padStart(2, '0')}`;
 };
 
+/** '사업' on a business hold, '대납' on one paid with personal money for the business. */
+function LedgerTag({ hold }: { hold: Hold }) {
+  const label = hold.reimburse ? '대납' : hold.scope === 'business' ? '사업' : null;
+  if (!label) return null;
+  return (
+    <span
+      className="ml-1.5 rounded px-1 align-middle text-[10px] font-bold"
+      style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-3)' }}
+    >
+      {label}
+    </span>
+  );
+}
+
 /**
  * 보류함 — big purchases written down and decided after 24 hours (큰 지출 룰).
- * Undecided ones count down; once the 24 hours are up they can be bought
- * (straight into the entry screen) or let go, and what was let go this year
- * adds up at the top.
+ * Undecided ones of both ledgers count down; once the 24 hours are up they can
+ * be bought (straight into the entry screen, unless the card already paid) or
+ * let go. What was decided, and what was let go this year (adding up at the
+ * top), are this ledger's.
  */
 export default function HoldsPage() {
   const router = useRouter();
   const toast = useToast();
-  const { mode } = useMode();
+  const { mode, setMode } = useMode();
   const { items: all, ready, set, update, remove, add } = useHolds();
   const { tx } = useAllTransactions();
   const [openId, setOpenId] = useState<string | null>(null);
@@ -45,39 +71,85 @@ export default function HoldsPage() {
     return () => document.removeEventListener('visibilitychange', onShow);
   }, []);
 
-  // A card charge for a held item before its 24 hours were up is remembered on the hold.
-  const marked = useMemo(() => markPaidEarly(all, tx), [all, tx]);
+  // The card charge that paid for a held item is remembered on the hold — one
+  // before the 24 hours were up as paid early, and an undecided hold as bought.
+  const marked = useMemo(() => linkCharges(markPaidEarly(all, tx), tx), [all, tx]);
   useEffect(() => {
     if (ready && marked !== all) set(marked);
   }, [ready, marked, all]);
 
   const { open, decided, saved } = useMemo(() => {
-    const mine = marked.filter((h) => h.scope === mode);
-    const open = mine
+    // Undecided ones of both ledgers: the 할 일 and the badges that lead here count every hold.
+    const open = marked
       .filter((h) => !h.decision)
       .sort(
         (a, b) => holdLeftMs(a, now) - holdLeftMs(b, now) || a.createdAt.localeCompare(b.createdAt),
       );
-    const decided = mine
-      .filter((h) => h.decision)
+    // What was decided, and 참은 돈, follow the ledger (a 대납 hold is held in 개인).
+    const decided = marked
+      .filter((h) => h.decision && h.scope === mode)
       .sort((a, b) => (b.decidedAt ?? b.createdAt).localeCompare(a.decidedAt ?? a.createdAt));
-    return { open, decided, saved: skippedThisYear(mine, new Date(now)) };
+    return { open, decided, saved: skippedThisYear(decided, new Date(now)) };
   }, [marked, mode, now]);
 
   if (!ready) return null;
 
   const current = openId ? marked.find((h) => h.id === openId) : undefined;
+  const currentCharge = current?.txId ? tx.find((t) => t.id === current.txId) : undefined;
+
+  // Buying is decided when the entry is saved: backing out of it leaves the hold open.
+  const enter = (h: Hold) => {
+    const q = new URLSearchParams({ amount: String(h.amount), merchant: h.name, hold: h.id });
+    if (h.cat) q.set('cat', h.cat);
+    if (h.acc) q.set('acc', h.acc);
+    if (h.reimburse) q.set('reimburse', '1');
+    // Entered in the hold's own ledger.
+    if (h.scope !== mode) setMode(h.scope);
+    router.push(`/add?${q.toString()}`);
+  };
 
   const decide = (h: Hold, decision: 'buy' | 'skip', alternatives: string[]) => {
     const before = { decision: h.decision, decidedAt: h.decidedAt };
-    update(h.id, { decision, decidedAt: new Date().toISOString(), alternatives });
     setOpenId(null);
     if (decision === 'buy') {
-      const q = new URLSearchParams({ amount: String(h.amount), merchant: h.name });
-      if (h.cat) q.set('cat', h.cat);
-      router.push(`/add?${q.toString()}`);
+      // Paid by card already: it is in the ledger, and is not entered a second time.
+      // By amount alone, only a charge no other hold has a better claim to.
+      const paid =
+        (h.txId ? tx.find((t) => t.id === h.txId) : undefined) ??
+        holdCharge(h, tx, { byAmount: true, taken: linkedRows(marked, h.id), rivals: marked });
+      if (paid || h.paidEarly) {
+        update(h.id, {
+          decision,
+          decidedAt: new Date().toISOString(),
+          alternatives,
+          ...(paid ? { txId: paid.id } : {}),
+        });
+        // A 대납 hold's charge on my own card is the business's to pay back.
+        const unfile = h.reimburse && paid ? fileAsBusiness(paid.id) : null;
+        const said = !paid
+          ? '이미 결제됐어요'
+          : unfile
+            ? `사업 비용으로 옮겼어요 · ${paid.merchant}`
+            : `이미 기록돼 있어요 · ${paid.merchant}`;
+        // Not it: the charge is never linked to this hold again, and the purchase is entered.
+        toast.show(said, {
+          variant: 'success',
+          action: {
+            label: '아니에요',
+            onClick: () => {
+              unfile?.();
+              update(h.id, unlinkPatch(h, paid?.id));
+              enter(h);
+            },
+          },
+        });
+        return;
+      }
+      update(h.id, { alternatives });
+      enter(h);
       return;
     }
+    update(h.id, { decision, decidedAt: new Date().toISOString(), alternatives });
     toast.show('안 사기로 했어요', {
       variant: 'success',
       action: { label: '되돌리기', onClick: () => update(h.id, before) },
@@ -144,6 +216,7 @@ export default function HoldsPage() {
                     style={{ color: 'var(--color-text-1)' }}
                   >
                     {h.name || '이름 없음'}
+                    <LedgerTag hold={h} />
                   </p>
                   <p
                     className="tnum truncate text-[11px] font-semibold"
@@ -191,10 +264,15 @@ export default function HoldsPage() {
                     style={{ color: 'var(--color-text-2)' }}
                   >
                     {h.name || '이름 없음'}
+                    <LedgerTag hold={h} />
                   </p>
                   <p className="tnum truncate text-[11px]" style={{ color: 'var(--color-text-3)' }}>
                     {h.decidedAt ? stamp(h.decidedAt) : ''}
-                    {h.paidEarly ? ' · 24시간 전에 결제됐어요' : ''}
+                    {h.paidEarly
+                      ? ' · 24시간 전에 결제됐어요'
+                      : h.decision === 'skip' && h.txId
+                        ? ' · 결제됐어요'
+                        : ''}
                   </p>
                 </div>
                 <span
@@ -225,15 +303,18 @@ export default function HoldsPage() {
         <HoldSheet
           key={current.id}
           hold={current}
+          charge={currentCharge}
           now={now}
           onClose={() => setOpenId(null)}
+          onOpenCharge={(t) => router.push(`/tx?id=${encodeURIComponent(t.id)}`)}
           onSaveAlternatives={(alternatives) => {
             update(current.id, { alternatives });
             setOpenId(null);
           }}
           onDecide={(d, alternatives) => decide(current, d, alternatives)}
+          // Taken back, a linked charge goes with the decision and is not linked again.
           onUndecide={() => {
-            update(current.id, { decision: undefined, decidedAt: undefined });
+            update(current.id, unlinkPatch(current));
             setOpenId(null);
           }}
           onDelete={() => drop(current)}
@@ -245,16 +326,21 @@ export default function HoldsPage() {
 
 function HoldSheet({
   hold,
+  charge,
   now,
   onClose,
+  onOpenCharge,
   onSaveAlternatives,
   onDecide,
   onUndecide,
   onDelete,
 }: {
   hold: Hold;
+  /** The row that recorded the purchase, when it is linked. */
+  charge?: Transaction;
   now: number;
   onClose: () => void;
+  onOpenCharge: (t: Transaction) => void;
   onSaveAlternatives: (alternatives: string[]) => void;
   onDecide: (d: 'buy' | 'skip', alternatives: string[]) => void;
   onUndecide: () => void;
@@ -293,6 +379,28 @@ function HoldSheet({
         <p className="mb-3 text-xs" style={{ color: 'var(--color-text-3)' }}>
           24시간 전에 결제됐어요
         </p>
+      )}
+
+      {charge && (
+        <button
+          type="button"
+          onClick={() => onOpenCharge(charge)}
+          className="tap mb-3 flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left"
+          style={{ background: 'var(--color-gray-100)' }}
+        >
+          <span
+            className="tnum min-w-0 flex-1 truncate text-xs font-semibold"
+            style={{ color: 'var(--color-text-2)' }}
+          >
+            {stamp(charge.date)} · {charge.merchant}
+          </span>
+          <span
+            className="tnum shrink-0 text-xs font-bold"
+            style={{ color: 'var(--color-text-2)' }}
+          >
+            {fmt(charge.amount)}원
+          </span>
+        </button>
       )}
 
       {([0, 1] as const).map((i) => (

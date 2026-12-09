@@ -77,7 +77,7 @@ describe('deriveTemplates', () => {
         ...Array.from({ length: 3 }, () => tx({ merchant: 'NETFLIX.COM', cat: 'subs' })),
         ...Array.from({ length: 3 }, () => tx({ merchant: '동네빵집', cat: 'food' })),
       ],
-      { ...opts, recurring: [{ name: '넷플릭스', scope: 'personal' }] },
+      { ...opts, recurring: [{ name: '넷플릭스', scope: 'personal', amount: 4500 }] },
     );
     expect(r.map((t) => t.merchant)).toEqual(['동네빵집']);
   });
@@ -85,7 +85,15 @@ describe('deriveTemplates', () => {
   it('a 정기결제 of the other ledger does not hide a shop', () => {
     const r = deriveTemplates(
       Array.from({ length: 3 }, () => tx({ merchant: '쿠팡', cat: 'shopping' })),
-      { ...opts, recurring: [{ name: '쿠팡', scope: 'business' }] },
+      { ...opts, recurring: [{ name: '쿠팡', scope: 'business', amount: 4500 }] },
+    );
+    expect(r.map((t) => t.merchant)).toEqual(['쿠팡']);
+  });
+
+  it('a 정기결제 hides only its own price at the shop', () => {
+    const r = deriveTemplates(
+      Array.from({ length: 3 }, () => tx({ merchant: '쿠팡', cat: 'shopping', amount: -32_000 })),
+      { ...opts, recurring: [{ name: '쿠팡 와우', scope: 'personal', amount: 7890 }] },
     );
     expect(r.map((t) => t.merchant)).toEqual(['쿠팡']);
   });

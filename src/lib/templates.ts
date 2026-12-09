@@ -1,5 +1,5 @@
 import { isExpense, isIncome } from '@/lib/format';
-import { sameShop } from '@/lib/subscriptions';
+import { atItemPrice, sameShop } from '@/lib/subscriptions';
 import type { RecurringItem, Scope, Transaction } from '@/lib/types';
 
 export type TxTemplate = {
@@ -18,8 +18,8 @@ export type TxTemplate = {
  * the third visit and becomes a 2-tap entry (chip → 저장).
  *
  * Only what is typed by hand: rows a card notice recorded, rows the app posted
- * itself, and shops registered as 정기결제 record themselves — a chip for them
- * would only invite a second copy.
+ * itself, and a 정기결제's own charge (its shop at its price) record themselves
+ * — a chip for them would only invite a second copy.
  */
 export function deriveTemplates(
   history: Transaction[],
@@ -30,8 +30,8 @@ export function deriveTemplates(
     minCount?: number;
     windowDays?: number;
     now?: Date;
-    /** 정기결제 items; their shops never become templates. */
-    recurring?: readonly Pick<RecurringItem, 'name' | 'scope'>[];
+    /** 정기결제 items; their shop at their price never becomes a template. */
+    recurring?: readonly Pick<RecurringItem, 'name' | 'scope' | 'amount' | 'usd'>[];
   },
 ): TxTemplate[] {
   const limit = opts.limit ?? 6;
@@ -83,8 +83,6 @@ export function deriveTemplates(
   const out: TxTemplate[] = [];
   for (const g of groups.values()) {
     if (g.count < minCount) continue;
-    // Checked per shop, not per row: a handful of groups against a handful of items.
-    if (registered.some((r) => sameShop(g.merchant, r.name))) continue;
     // Most frequent amount; ties go to the most recently used one.
     let best: { amt: number; n: number; last: string } | null = null;
     for (const [amt, v] of g.amounts) {
@@ -93,6 +91,10 @@ export function deriveTemplates(
       }
     }
     if (!best) continue;
+    // A 정기결제 hides its own charge, not every purchase at its shop (쿠팡 와우 ·
+    // a 쿠팡 order). Checked per shop: a handful of groups against a handful of items.
+    const amt = best.amt;
+    if (registered.some((r) => sameShop(g.merchant, r.name) && atItemPrice(r, amt))) continue;
     out.push({
       merchant: g.merchant,
       amount: best.amt,

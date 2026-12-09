@@ -16,25 +16,33 @@ import {
   detectDuplicate,
   fallbackCategory,
   guessCategory,
+  noticeTwin,
+  noticeTwinTitle,
   suggestAmount,
 } from '@/lib/auto-categorize';
 import { useBusinessProfile } from '@/lib/business-profile';
 import { CATEGORIES, expenseCategoriesByScope, incomeCategoriesByScope } from '@/lib/categories';
 import { useCategoryRules } from '@/lib/category-rules';
-import { localTimeHHMM } from '@/lib/dates';
 import { defaultAccountId } from '@/lib/default-account';
-import { notificationTwin } from '@/lib/dup-guard';
 import { useFavorites } from '@/lib/favorites';
 import { fmt, fmtShort, isSpendingCategory } from '@/lib/format';
 import { haptics } from '@/lib/haptics';
-import { addHold, decideAtLabel, makeHold, useHolds } from '@/lib/holds';
+import {
+  addHold,
+  decideAtLabel,
+  holdChargeCandidates,
+  linkedRows,
+  makeHold,
+  useHolds,
+} from '@/lib/holds';
+import { fileAsBusiness } from '@/lib/inbox';
 import { usePrinciples } from '@/lib/principles';
 import { useAllRecurring } from '@/lib/recurring';
 import { toBusinessPatch } from '@/lib/reimburse';
 import { addTransactions, allTransactions, useAllTransactions } from '@/lib/storage';
 import { deriveTemplates, type TxTemplate } from '@/lib/templates';
 import { buildTransferLegs } from '@/lib/transfers';
-import type { Scope, Transaction } from '@/lib/types';
+import type { Transaction } from '@/lib/types';
 import { useVendors } from '@/lib/vendors';
 
 const QUICK_AMOUNTS = [1000, 5000, 10000, 50000];
@@ -69,7 +77,7 @@ function AddPage() {
   const { items: rules } = useCategoryRules();
   const { items: vendors } = useVendors();
   const { items: recurring } = useAllRecurring();
-  const { remove: removeHold } = useHolds();
+  const { items: holds, remove: removeHold, update: updateHold } = useHolds();
   const { value: principles } = usePrinciples();
   const { value: bizProfile } = useBusinessProfile();
   const toast = useToast();
@@ -77,7 +85,8 @@ function AddPage() {
   const expenseList = useMemo(() => expenseCategoriesByScope(mode), [mode]);
   const incomeList = useMemo(() => incomeCategoriesByScope(mode), [mode]);
 
-  // ?amount=&merchant=&cat= arrive from the 보류함 ('살게요'): straight to step 2.
+  // ?amount=&merchant=&cat= arrive from the 보류함 ('살게요'): straight to step 2,
+  // with the hold this entry decides (?hold=), its card (?acc=) and 대납 (?reimburse=1).
   const [prefill] = useState(() => {
     const n = Math.round(Number(search.get('amount')));
     const c = search.get('cat');
@@ -85,8 +94,12 @@ function AddPage() {
       amount: n > 0 ? String(n) : '',
       merchant: search.get('merchant') ?? '',
       cat: c && CATEGORIES[c] ? c : null,
+      acc: search.get('acc'),
+      reimburse: search.get('reimburse') === '1',
     };
   });
+  const [holdId, setHoldId] = useState(() => search.get('hold'));
+  const hold = holdId ? holds.find((h) => h.id === holdId) : undefined;
 
   const [type, setType] = useState<TxType>(initialType);
   const [amount, setAmount] = useState(prefill.amount);
@@ -100,9 +113,10 @@ function AddPage() {
   const [vendorId, setVendorId] = useState<string>('');
   const [continueAfterSave, setContinueAfterSave] = useState(false);
   const [installment, setInstallment] = useState(1);
-  const [reimburse, setReimburse] = useState(false);
-  // A card notice that already recorded this payment, waiting for "그래도 추가".
-  const [twin, setTwin] = useState<{ row: Transaction; favorite: boolean } | null>(null);
+  const [reimburse, setReimburse] = useState(prefill.reimburse);
+  // A card notice that already recorded this payment, waiting for "그래도 추가" — for
+  // a held purchase, the charges that may have paid for it, asked about one by one.
+  const [twin, setTwin] = useState<{ rows: Transaction[]; favorite: boolean } | null>(null);
   // ?date=YYYY-MM-DD arrives from the calendar: that day, at the current time of day.
   const [txDate, setTxDate] = useState<Date>(() => {
     const now = new Date();
@@ -159,11 +173,21 @@ function AddPage() {
     [history, mode, type, recurring],
   );
 
-  // Start on the account the last hand-entered row of this kind used (then the
-  // main account) — not simply the oldest account in the list.
+  // Money moves through a bank, card or cash account — not a loan to someone
+  // (receivable) or an investment account, as on 빠른 입력.
+  const payAccounts = useMemo(
+    () => accounts.filter((a) => a.type !== 'receivable' && a.type !== 'investment'),
+    [accounts],
+  );
+
+  // Start on the held purchase's card, else the account the last hand-entered
+  // row of this kind used (then the main account) — not simply the oldest one.
   const defaultAccId = useMemo(
-    () => defaultAccountId(history, accounts, mode, type === 'income'),
-    [history, accounts, mode, type],
+    () =>
+      prefill.acc && payAccounts.some((a) => a.id === prefill.acc)
+        ? prefill.acc
+        : defaultAccountId(history, payAccounts, mode, type === 'income'),
+    [prefill.acc, history, payAccounts, mode, type],
   );
   useEffect(() => {
     if (!accTouched && defaultAccId) setAccId(defaultAccId);
@@ -195,11 +219,16 @@ function AddPage() {
     account?.scope === 'personal' &&
     isSpendingCategory(cat);
   const asReimburse = canReimburse && reimburse;
-  // 큰 지출 룰: from this amount a purchase can be held for 24 hours first.
-  const holdScope: Scope = asReimburse ? 'business' : mode;
-  const bigSpend = principles.bigSpend[holdScope];
+  // 큰 지출 룰: from this amount a purchase can be held for 24 hours first — a
+  // 대납 one at the business threshold, though it is held in this ledger.
+  const bigSpend = principles.bigSpend[asReimburse ? 'business' : mode];
   const canHold =
     type === 'expense' && isSpendingCategory(cat) && bigSpend > 0 && Number(amount) >= bigSpend;
+  // 저축 with a savings account set up is saved as a transfer into it, which a ★ can't replay.
+  const savingsAcc =
+    mode === 'personal' && type === 'expense' && cat === 'saving' && account
+      ? accounts.find((a) => a.scope === 'personal' && a.savingsTarget && a.id !== accId)
+      : undefined;
 
   const resetForNext = () => {
     setAmount('');
@@ -230,15 +259,27 @@ function AddPage() {
     };
 
     if (!force) {
-      // The card notice may have recorded this payment already.
+      // The card notice may have recorded this payment already — on that day,
+      // for a back-dated entry — or, for a held purchase, a charge since it was
+      // held (not one linked to another hold, or already turned down for it).
       const rows = allTransactions();
       const draft = { amount: tx.amount, date: tx.date };
+      const taken = hold ? linkedRows(holds, hold.id) : undefined;
+      const free = (t: Transaction | undefined) =>
+        t && !taken?.has(t.id) && !hold?.notTx?.includes(t.id) ? t : undefined;
       const notice =
-        notificationTwin(rows, { ...draft, scope: mode }) ??
-        (asReimburse ? notificationTwin(rows, { ...draft, scope: 'business' }) : undefined);
-      if (notice) {
+        free(noticeTwin(rows, { ...draft, scope: mode }, now)) ??
+        (asReimburse ? free(noticeTwin(rows, { ...draft, scope: 'business' }, now)) : undefined);
+      const ask = hold
+        ? [notice, ...holdChargeCandidates(hold, rows, taken)].filter(
+            (t, i, all): t is Transaction => !!t && all.findIndex((x) => x?.id === t.id) === i,
+          )
+        : notice
+          ? [notice]
+          : [];
+      if (ask.length > 0) {
         haptics.warn();
-        setTwin({ row: notice, favorite: saveAsFavorite });
+        setTwin({ rows: ask.slice(0, 3), favorite: saveAsFavorite });
         return;
       }
       const dup = detectDuplicate(tx, history);
@@ -259,44 +300,38 @@ function AddPage() {
 
     // ─── Auto savings transfer ─────────────────────────────────────────
     // When user logs an outflow under '저축' category in personal mode AND
-    // a savings-target account exists, pair the deduction with an auto
-    // deposit into the savings account. Both legs share a transferPairId
-    // so the savings account balance moves up automatically.
-    if (mode === 'personal' && type === 'expense' && cat === 'saving') {
-      const fromAcc = accounts.find((a) => a.id === accId);
-      const savingsAcc = accounts.find(
-        (a) => a.scope === 'personal' && a.savingsTarget && a.id !== accId,
-      );
-      if (fromAcc && savingsAcc) {
-        const legs = buildTransferLegs({
-          fromAcc,
-          toAcc: savingsAcc,
-          amount: numericAmount,
-          date: when.toISOString(),
-          memo: memo.trim() || `저축 자동 이체 → ${savingsAcc.name}`,
-        });
-        // Override category to keep this in the saving bucket for analytics,
-        // but keep transfer linkage so balances move correctly.
-        legs[0].cat = 'saving';
-        legs[0].merchant = merchant.trim() || `저축 → ${savingsAcc.name}`;
-        // The deposit leg stays a plain transfer — two 'saving' legs counted the amount twice.
-        legs[1].merchant = merchant.trim() || `← ${fromAcc.name}`;
-        addTransactions(legs);
-        toast.show(`${savingsAcc.name}로 자동 이체 완료`, {
-          variant: 'success',
-          durationMs: 4500,
-          action: {
-            label: '되돌리기',
-            onClick: () => {
-              legs.forEach((l) => remove(l.id));
-              toast.show('취소됨', 'info');
-            },
+    // a savings-target account exists, pair the deduction (from the account
+    // picked here) with an auto deposit into the savings account. Both legs
+    // share a transferPairId so the savings account balance moves up.
+    if (savingsAcc && account) {
+      const legs = buildTransferLegs({
+        fromAcc: account,
+        toAcc: savingsAcc,
+        amount: numericAmount,
+        date: when.toISOString(),
+        memo: memo.trim() || `저축 자동 이체 → ${savingsAcc.name}`,
+      });
+      // Override category to keep this in the saving bucket for analytics,
+      // but keep transfer linkage so balances move correctly.
+      legs[0].cat = 'saving';
+      legs[0].merchant = merchant.trim() || `저축 → ${savingsAcc.name}`;
+      // The deposit leg stays a plain transfer — two 'saving' legs counted the amount twice.
+      legs[1].merchant = merchant.trim() || `← ${account.name}`;
+      addTransactions(legs);
+      toast.show(`${savingsAcc.name}로 자동 이체 완료`, {
+        variant: 'success',
+        durationMs: 4500,
+        action: {
+          label: '되돌리기',
+          onClick: () => {
+            legs.forEach((l) => remove(l.id));
+            toast.show('취소됨', 'info');
           },
-        });
-        if (continueAfterSave) resetForNext();
-        else router.back();
-        return;
-      }
+        },
+      });
+      if (continueAfterSave) resetForNext();
+      else router.back();
+      return;
     }
 
     if (mode === 'business') {
@@ -311,7 +346,15 @@ function AddPage() {
     if (asReimburse) Object.assign(tx, toBusinessPatch(tx, history, rules));
 
     add(tx);
-    if (saveAsFavorite && CATEGORIES[cat]) {
+    // The held purchase is bought with this entry; undoing it leaves the hold as it was.
+    const held = hold;
+    if (held) {
+      updateHold(held.id, { decision: 'buy', decidedAt: now.toISOString(), txId: tx.id });
+      setHoldId(null);
+    }
+    const favorite = saveAsFavorite && !!CATEGORIES[cat];
+    if (favorite) {
+      // Saved with its personal category and ledger, so it shows in 개인; replayed, it is 대납 again.
       addFav({
         id: 'fav-' + Date.now().toString(36),
         name: tx.merchant,
@@ -321,10 +364,17 @@ function AddPage() {
         acc: accId,
         scope: mode,
         type,
+        ...(asReimburse ? { reimburse: true as const } : {}),
       });
     }
     toast.show(
-      asReimburse ? '사업 대납으로 저장' : saveAsFavorite ? '저장 + 즐겨찾기 등록' : '저장 완료',
+      asReimburse
+        ? favorite
+          ? '사업 대납 + 즐겨찾기 등록'
+          : '사업 대납으로 저장'
+        : favorite
+          ? '저장 + 즐겨찾기 등록'
+          : '저장 완료',
       {
         variant: 'success',
         durationMs: 4500,
@@ -332,6 +382,13 @@ function AddPage() {
           label: '되돌리기',
           onClick: () => {
             remove(tx.id);
+            if (held) {
+              updateHold(held.id, {
+                decision: held.decision,
+                decidedAt: held.decidedAt,
+                txId: held.txId,
+              });
+            }
             toast.show('취소됨', 'info');
           },
         },
@@ -345,14 +402,66 @@ function AddPage() {
     if (e.key === 'Enter' && !e.nativeEvent.isComposing) submit(false);
   };
 
+  // A held purchase's charge was this one: the hold is linked and bought, and
+  // nothing is added — the charge is filed as 대납 when the entry was one.
+  const takeTwin = () => {
+    const pending = twin;
+    const held = hold;
+    setTwin(null);
+    if (!pending || !held) return;
+    const row = pending.rows[0];
+    updateHold(held.id, { decision: 'buy', decidedAt: new Date().toISOString(), txId: row.id });
+    setHoldId(null);
+    const unfile = asReimburse ? fileAsBusiness(row.id) : null;
+    toast.show(
+      unfile ? `사업 비용으로 옮겼어요 · ${row.merchant}` : `이미 기록돼 있어요 · ${row.merchant}`,
+      {
+        variant: 'success',
+        action: {
+          label: '되돌리기',
+          onClick: () => {
+            unfile?.();
+            updateHold(held.id, {
+              decision: held.decision,
+              decidedAt: held.decidedAt,
+              txId: held.txId,
+            });
+          },
+        },
+      },
+    );
+    if (continueAfterSave) resetForNext();
+    else router.back();
+  };
+
+  // Not this one: a held purchase never links it again and is asked about the
+  // next charge, if any; then the entry is added.
+  const addAnyway = () => {
+    const pending = twin;
+    if (!pending) return;
+    const [row, ...more] = pending.rows;
+    if (hold && !hold.notTx?.includes(row.id)) {
+      updateHold(hold.id, { notTx: [...(hold.notTx ?? []), row.id] });
+    }
+    if (hold && more.length > 0) {
+      setTwin({ ...pending, rows: more });
+      return;
+    }
+    setTwin(null);
+    submit(pending.favorite, true);
+  };
+
   // 큰 지출 룰: written down now, decided after 24 hours in the 보류함.
   const holdIt = () => {
     if (!valid || !canHold) return;
+    // A 대납 purchase is held here, with its personal category and card, and 대납 remembered.
     const h = makeHold({
       name: merchant.trim() || CATEGORIES[cat]?.name || '큰 지출',
       amount: Number(amount),
-      scope: holdScope,
-      cat: holdScope === mode ? cat : undefined,
+      scope: mode,
+      cat,
+      acc: accId,
+      reimburse: asReimburse,
     });
     addHold(h);
     toast.show(`보류함에 넣었어요 · ${decideAtLabel(h.createdAt)} 이후 결정`, {
@@ -374,7 +483,7 @@ function AddPage() {
     setMerchant(t.merchant);
     setCat(t.cat);
     setCatTouched(true);
-    if (t.acc && accounts.some((a) => a.id === t.acc)) {
+    if (t.acc && payAccounts.some((a) => a.id === t.acc)) {
       setAccId(t.acc);
       setAccTouched(true);
     }
@@ -616,7 +725,7 @@ function AddPage() {
               계좌
             </label>
             <div className="flex gap-2 overflow-x-auto pb-1">
-              {accounts.map((a) => {
+              {payAccounts.map((a) => {
                 const sel = accId === a.id;
                 return (
                   <button
@@ -975,18 +1084,20 @@ function AddPage() {
             >
               이전
             </button>
-            <button
-              type="button"
-              onClick={() => submit(true)}
-              className={`tap flex h-14 items-center justify-center rounded-2xl ${canHold ? 'w-14' : 'w-16'}`}
-              style={{
-                background: 'var(--color-primary-soft)',
-                color: 'var(--color-primary)',
-              }}
-              aria-label="즐겨찾기로 저장"
-            >
-              <Star size={22} strokeWidth={2.2} fill="currentColor" />
-            </button>
+            {!savingsAcc && (
+              <button
+                type="button"
+                onClick={() => submit(true)}
+                className={`tap flex h-14 items-center justify-center rounded-2xl ${canHold ? 'w-14' : 'w-16'}`}
+                style={{
+                  background: 'var(--color-primary-soft)',
+                  color: 'var(--color-primary)',
+                }}
+                aria-label="즐겨찾기로 저장"
+              >
+                <Star size={22} strokeWidth={2.2} fill="currentColor" />
+              </button>
+            )}
             {canHold && (
               <button
                 type="button"
@@ -1021,18 +1132,13 @@ function AddPage() {
 
       <ConfirmDialog
         open={twin !== null}
-        title={
-          twin
-            ? `${localTimeHHMM(twin.row.date)}에 자동 기록된 ${fmt(twin.row.amount)}원(${twin.row.merchant})이 있어요`
-            : ''
-        }
-        confirmLabel="그래도 추가"
-        onCancel={() => setTwin(null)}
-        onConfirm={() => {
-          const pending = twin;
-          setTwin(null);
-          if (pending) submit(pending.favorite, true);
-        }}
+        title={twin ? (hold ? '이 결제였나요?' : noticeTwinTitle(twin.rows[0])) : ''}
+        description={twin && hold ? noticeTwinTitle(twin.rows[0]) : undefined}
+        cancelLabel={hold ? (twin && twin.rows.length > 1 ? '아니에요' : '그래도 추가') : '취소'}
+        confirmLabel={hold ? '이 결제예요' : '그래도 추가'}
+        onCancel={hold ? addAnyway : () => setTwin(null)}
+        onDismiss={() => setTwin(null)}
+        onConfirm={hold ? takeTwin : addAnyway}
       />
     </div>
   );

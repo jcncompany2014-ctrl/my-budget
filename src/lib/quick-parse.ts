@@ -33,7 +33,8 @@ const DAY_WORDS = new Map([
 ]);
 
 /**
- * One token as an amount: "4500", "12,000원", "5천", "1만5천", "3.5만", "1억2000만".
+ * One token as an amount: "4500", "12,000원", "5천", "1만5천", "3.5만", "1억2000만",
+ * "5천만", "1억5천만", "3백만".
  * `unit` tells a spelled-out amount from a bare number, which could be part of a name.
  */
 function readAmount(token: string): { value: number; unit: boolean } | null {
@@ -42,18 +43,25 @@ function readAmount(token: string): { value: number; unit: boolean } | null {
   if (won) s = s.slice(0, -1);
   if (!s) return null;
   if (/^\d+$/.test(s)) return { value: Number(s), unit: won };
-  const m = s.match(/^(?:(\d+(?:\.\d+)?)억)?(?:(\d+(?:\.\d+)?)만)?(?:(\d+(?:\.\d+)?)천)?(\d+)?$/);
-  if (!m || (m[1] === undefined && m[2] === undefined && m[3] === undefined)) return null;
+  const m = s.match(
+    /^(?:(\d+(?:\.\d+)?)억)?(?:(\d+(?:\.\d+)?)([천백])?만)?(?:(\d+(?:\.\d+)?)천)?(\d+)?$/,
+  );
+  if (!m || (m[1] === undefined && m[2] === undefined && m[4] === undefined)) return null;
+  const manTimes = m[3] === '천' ? 1_000 : m[3] === '백' ? 100 : 1;
   const value = Math.round(
     Number(m[1] ?? 0) * 100_000_000 +
-      Number(m[2] ?? 0) * 10_000 +
-      Number(m[3] ?? 0) * 1_000 +
-      Number(m[4] ?? 0),
+      Number(m[2] ?? 0) * manTimes * 10_000 +
+      Number(m[4] ?? 0) * 1_000 +
+      Number(m[5] ?? 0),
   );
   return value > 0 ? { value, unit: true } : null;
 }
 
-/** A day of this month (or month/day) that has not happened yet means the previous one. */
+/**
+ * A day of this month (or month/day) that has not happened yet means the
+ * previous one — for a day alone, the last month that has it ('31일' on 12월 1일
+ * is 10월 31일: 11월 has no 31st).
+ */
 function pastDate(now: Date, month: number | null, day: number): Date | null {
   const y = now.getFullYear();
   const m = month === null ? now.getMonth() : month - 1;
@@ -66,7 +74,13 @@ function pastDate(now: Date, month: number | null, day: number): Date | null {
   };
   const d = at(y, m);
   if (d && d.getTime() <= now.getTime()) return d;
-  return month === null ? at(y, m - 1) : at(y - 1, m);
+  if (month !== null) return at(y - 1, m);
+  // A month without that day is passed over: on 3월 1일, '30일' is 1월 30일.
+  for (let back = 1; back <= 3; back++) {
+    const earlier = at(y, m - back);
+    if (earlier) return earlier;
+  }
+  return null;
 }
 
 /**
@@ -140,6 +154,30 @@ export function parseQuickText(raw: string, now: Date = new Date()): QuickText |
     }
     if (EXPENSE_WORDS.has(t)) continue;
     rest.push(t);
+  }
+
+  // "1만 5천", "15만 3천원", "1억 2000만", "1억 5천만" — one amount spaced at 만
+  // or 억: the smaller part joins it, and "1만 8천 500" goes on at 천. Done after
+  // the balance words are dropped, so "사용가능 50만 3천원" stays a balance and a payment.
+  let joinedAt = -1;
+  for (let i = 0; i + 1 < rest.length; i++) {
+    const head = rest[i];
+    const unit = /[억만]$/.test(head)
+      ? head.slice(-1)
+      : i === joinedAt && /천$/.test(head)
+        ? '천'
+        : '';
+    if (!unit || !readAmount(head.replace(/^[+\-₩]+/, ''))?.unit) continue;
+    const tail = rest[i + 1];
+    if (/^[+-]/.test(tail)) continue;
+    const t = readAmount(tail.replace(/^₩/, ''));
+    const cap = unit === '억' ? 100_000_000 : unit === '만' ? 10_000 : 1_000;
+    if (!t || t.value >= cap || (!t.unit && t.value < 100)) continue;
+    const joined = head + tail;
+    if (!readAmount(joined.replace(/^[+\-₩]+/, ''))) continue;
+    rest.splice(i, 2, joined);
+    joinedAt = i;
+    i--; // "1억 2000만 5천" keeps joining
   }
 
   // Pick the amount: the first spelled-out one ("5천", "3,500원") beats a bare

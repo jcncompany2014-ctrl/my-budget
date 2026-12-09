@@ -380,10 +380,7 @@ const MERCHANT_HINTS: Array<[RegExp, string]> = [
   ],
   // Convenience stores were filed under 교통 by mistake — they're everyday 생활 spend.
   [/편의점|gs25|\bcu\b|세븐일레븐|7-eleven|이마트24|emart24|미니스톱/i, 'living'],
-  [
-    /cgv|메가박스|롯데시네마|영화|뮤지컬|콘서트|스파|찜질방|문화|netflix|넷플릭스|유튜브|youtube|spotify|디즈니/i,
-    'culture',
-  ],
+  [/cgv|메가박스|롯데시네마|영화|뮤지컬|콘서트|스파|찜질방|문화/i, 'culture'],
   [/올리브영|화장품|미용실|네일|헤어|뷰티|피부과|에스테틱/i, 'beauty'],
   // Before 의료·건강: "국민건강보험" is a premium, not a clinic.
   [
@@ -400,23 +397,68 @@ const MERCHANT_HINTS: Array<[RegExp, string]> = [
     /\bkt\b|케이티|skt|sk텔레콤|lg\s?u\+|엘지유플러스|통신비|알뜰폰|헬로모바일|리브\s?엠|리브\s?m|liiv\s?m|kt\s?엠모바일|kt\s?m\s?모바일|브로드밴드|헬로비전|스카이라이프|세븐모바일|토스모바일|휴대폰\s?요금|핸드폰\s?요금/i,
     'telecom',
   ],
-  [/관리비|전기|수도|가스/i, 'living'],
+  // '한국전력공사' is the electricity bill.
+  [/관리비|전기|전력|한전|수도|가스/i, 'living'],
   [/펫|동물병원|사료|반려/i, 'pet'],
   [/항공|호텔|여행|에어비앤비|airbnb/i, 'travel'],
   [/학원|교육|책|서점|yes24|알라딘|문제집|유데미|udemy|coursera|클래스101/i, 'education'],
-  [/정기|구독|멤버십|premium|premium|notion|chatgpt|claude/i, 'subs'],
+  [
+    /정기|구독|멤버십|premium|notion|chatgpt|claude|netflix|넷플릭스|유튜브|youtube|spotify|디즈니/i,
+    'subs',
+  ],
 ];
 
 /**
  * Brands whose registry entry predates a more specific category: the carriers
- * were filed under 생활 before 통신 existed.
+ * were filed under 생활 before 통신 existed, and streaming under 문화 before
+ * 구독 did.
  */
-const BRAND_CAT: Record<string, string> = { skt: 'telecom', kt: 'telecom', lguplus: 'telecom' };
+const BRAND_CAT: Record<string, string> = {
+  skt: 'telecom',
+  kt: 'telecom',
+  lguplus: 'telecom',
+  netflix: 'subs',
+  youtube: 'subs',
+  spotify: 'subs',
+  disney: 'subs',
+  tving: 'subs',
+  wavve: 'subs',
+  watcha: 'subs',
+  melon: 'subs',
+  coupangplay: 'subs',
+};
+
+/**
+ * The business ledger's own table — [words, category, unless the name has
+ * these]: brand categories are personal (a 스타벅스 there is 거래처 식대 or
+ * not, a 쿠팡 order 원재료 or 포장재), so only these words.
+ */
+const BUSINESS_HINTS: Array<[RegExp, string, RegExp?]> = [
+  // Not takeout ('포장마차', '포장 주문', '배민 포장') or a cinema (메가박스).
+  [
+    /포장|박스|보냉|아이스팩|드라이아이스|완충/i,
+    'biz_packaging',
+    /포장마차|포장\s?주문|배민|배달의민족|요기요|쿠팡이츠|메가박스|megabox/i,
+  ],
+  // 경동 alone is a market or a boiler maker; 우체국쇼핑 is a store, 한진관광 a travel agency.
+  [
+    /대한통운|cj\s?대한|우체국|택배|로젠|한진|롯데택배|경동\s?(?:택배|화물)|굿스플로/i,
+    'biz_shipping',
+    /우체국\s?쇼핑|한진\s?관광/i,
+  ],
+  [/토스페이먼츠|나이스페이|kg이니시스|이니시스|\bkcp\b|페이먼츠|수수료/i, 'biz_fee'],
+  [/축산|정육|농산|수산|식자재|원재료|원료/i, 'biz_purchase'],
+];
 
 export function suggestCategory(merchant: string, scope: Scope): string | null {
-  if (scope === 'business') return null; // business default to no suggest
   const m = merchant.trim();
   if (!m) return null;
+  if (scope === 'business') {
+    for (const [words, catId, unless] of BUSINESS_HINTS) {
+      if (words.test(m) && !unless?.test(m)) return catId;
+    }
+    return null;
+  }
   // A recognized franchise knows its own category ("APPLE.COM/BILL" → 구독).
   const brand = findBrand(m);
   const brandCat = brand ? (BRAND_CAT[brand.id] ?? brand.cat) : undefined;

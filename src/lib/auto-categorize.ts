@@ -4,6 +4,9 @@ import { type BayesModel, classifyBayes, getBayesModel } from '@/lib/bayes';
 import { findBrand } from '@/lib/brands';
 import { suggestCategory } from '@/lib/categories';
 import { applyRules, type CategoryRule, categorySide } from '@/lib/category-rules';
+import { localDayKey, localTimeHHMM } from '@/lib/dates';
+import { notificationTwin } from '@/lib/dup-guard';
+import { fmt } from '@/lib/format';
 import type { Scope, Transaction } from '@/lib/types';
 
 const BAYES_MIN_HISTORY = 10;
@@ -403,4 +406,45 @@ export function detectDuplicate(
     return t;
   }
   return null;
+}
+
+/**
+ * The card notice that already recorded a payment being typed by hand: same
+ * amount, same ledger, within an hour (notificationTwin) — or, for an entry
+ * dated another day than today, anywhere on that day, the closest first: a
+ * back-dated entry ('어제') carries the clock time it was typed at, not the
+ * time of the payment. Undefined when none.
+ */
+export function noticeTwin(
+  rows: readonly Transaction[],
+  draft: { amount: number; date: string; scope: Scope },
+  now: Date = new Date(),
+): Transaction | undefined {
+  const near = notificationTwin(rows, draft);
+  if (near) return near;
+  const at = Date.parse(draft.date);
+  if (!Number.isFinite(at) || draft.amount === 0) return undefined;
+  const day = localDayKey(draft.date);
+  if (day === localDayKey(now)) return undefined;
+  let best: Transaction | undefined;
+  let bestDt = Number.POSITIVE_INFINITY;
+  for (const t of rows) {
+    if (t.source !== 'notification' || t.amount !== draft.amount) continue;
+    if ((t.scope ?? 'personal') !== draft.scope || localDayKey(t.date) !== day) continue;
+    const dt = Math.abs(Date.parse(t.date) - at);
+    if (dt < bestDt) {
+      best = t;
+      bestDt = dt;
+    }
+  }
+  return best;
+}
+
+/** "12:31에 자동 기록된 18,500원(배민)이 있어요" — with its date when that was not today. */
+export function noticeTwinTitle(row: Transaction, now: Date = new Date()): string {
+  const d = new Date(row.date);
+  const time = localTimeHHMM(d);
+  const when =
+    localDayKey(d) === localDayKey(now) ? time : `${d.getMonth() + 1}월 ${d.getDate()}일 ${time}`;
+  return `${when}에 자동 기록된 ${fmt(row.amount)}원(${row.merchant})이 있어요`;
 }
