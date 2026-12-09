@@ -234,8 +234,10 @@ describe('C16 — an account moves to the other ledger with its rows', () => {
     const accounts = read<Account[]>(KEYS.accounts);
     const moved = accounts.find((a) => a.id === 'samsung');
     expect(moved?.scope).toBe('business');
-    // Its bill was paid from a personal account: picked again in the new ledger.
-    expect(moved?.billingAccountId).toBeUndefined();
+    // Its bill was paid from a personal account: no auto payment across the
+    // ledgers, and the card asks for a 결제 계좌 of its new one.
+    expect(moved?.autoBilling).toBeUndefined();
+    expect(billingLinkMissing(moved as Account, accounts)).toBe(true);
     expect(moved?.balance).toBe(-40_000);
     expect(accounts.find((a) => a.id === 'kb')).toEqual(kb);
     const after = new Map(read<Transaction[]>(KEYS.transactions).map((t) => [t.id, t]));
@@ -338,6 +340,8 @@ describe('C72 / C78 / loans editor — what a save writes', () => {
   it('a 대표 차입금 has no terms, no auto payment and keeps its own date', () => {
     const owner = loan({
       name: '대표 차입금',
+      // Marked in the editor: a name alone never takes terms away (fix-assets-review).
+      ownerLoan: true,
       scope: 'business',
       lender: '대표',
       principal: 3_200_000,

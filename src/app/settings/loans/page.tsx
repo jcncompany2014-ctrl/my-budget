@@ -379,6 +379,21 @@ function LoanEditor({
         />
       </Field>
 
+      {/* Said in so many words: only a loan marked here loses its terms when saved. */}
+      {draft.scope === 'business' && (
+        <button
+          type="button"
+          onClick={() => setDraft({ ...draft, ownerLoan: !owner })}
+          className="tap mb-3 flex w-full items-center justify-between rounded-xl px-4 py-3"
+          style={{ background: 'var(--color-gray-100)' }}
+        >
+          <span style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}>
+            대표 차입금 (대표에게 빌린 돈)
+          </span>
+          <SmallSwitch on={owner} />
+        </button>
+      )}
+
       <div className="grid grid-cols-2 gap-2">
         <Field label="원금 *">
           <NumInput

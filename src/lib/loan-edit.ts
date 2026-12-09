@@ -38,15 +38,17 @@ export function addMonthsKey(start: string, months: number): string | null {
  *  - A bank loan: switching auto payment on starts from now (`remaining` as
  *    typed already reflects every payment so far), and the maturity follows
  *    the loan date and the term.
- *  - A 대표 차입금 has no terms: no rate, no term, no auto payment — it is
- *    repaid on 정산, together with the personal 사업자 대여금 — and it keeps
- *    the date typed for it.
+ *  - A 대표 차입금 is repaid on 정산, together with the personal 사업자
+ *    대여금, and keeps the date typed for it. Marked as one (`ownerLoan`), it
+ *    has no terms: no rate, no term, no auto payment. One only named like it
+ *    keeps what was typed — a name never erases a bank loan's terms.
  */
 export function savedLoan(
   l: Loan,
   opts: { creating: boolean; wasAuto: boolean; now?: Date },
 ): Loan {
   if (isOwnerLoanDebt(l)) {
+    if (l.ownerLoan !== true) return l;
     return {
       ...l,
       rate: 0,

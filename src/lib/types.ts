@@ -140,6 +140,19 @@ export type Transaction = {
    * Deleting the transfer makes them owed again.
    */
   settles?: string[];
+  /**
+   * How the row was filed before its account moved to the other ledger
+   * (lib/account-move.ts): `from` is the ledger the account left, `scope` the
+   * row's own then (a 대납 row's is the business's). Moving the account back
+   * files the row that way again.
+   */
+  beforeMove?: {
+    from: Scope;
+    scope: Scope;
+    cat: string;
+    splits?: string[];
+    reimburse?: 'due' | 'done';
+  };
 };
 
 export type Budget = {

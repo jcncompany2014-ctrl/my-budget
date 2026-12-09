@@ -39,6 +39,7 @@ import {
   countsDeposit,
   equipmentValue,
   type NetWorth,
+  receivableParts,
   splitCash,
 } from '@/lib/net-worth';
 import { isOwnerLoanDebt, type OwnerOwed } from '@/lib/owner-ledger';
@@ -206,6 +207,8 @@ export default function WalletPage() {
   // figure, and one deleted or synced away meanwhile closes it — a check
   // stamped on it would land on nothing.
   const checkingNow = checking ? accounts.find((a) => a.id === checking.id) : undefined;
+  // Closed for good, so the sheet does not open again if the account comes back.
+  if (checking && !checkingNow) setChecking(null);
 
   // Built here, rendered inside the live part: a quote tick redraws the live
   // part only — these elements are the same objects, so React skips them.
@@ -222,7 +225,11 @@ export default function WalletPage() {
       )}
 
       {split.spendable.length > 0 && (
-        <Section title="통장·현금" right={<SpendableNote split={split} />}>
+        <Section
+          title="통장·현금"
+          // 바로 쓸 돈 is the personal figure home shows; the business has its 여유비.
+          right={mode === 'personal' ? <SpendableNote split={split} /> : undefined}
+        >
           {split.spendable.map((a) => (
             <AccountCard
               key={a.id}
@@ -447,6 +454,8 @@ function LiveWallet({
   // The tiles add up to 순자산: each is what it adds (or takes away, negative).
   const bankLoans = nw.loanDebt - ownerLoanDebt;
   const toOwner = nw.ownerPayable + ownerLoanDebt;
+  // Personal 받을 돈 in home's two rows (빌려준 돈 · 사업이 갚을 돈), and anything else apart.
+  const owedParts = mode === 'personal' ? receivableParts(accounts, reimburseDue) : null;
 
   return (
     <>
@@ -486,7 +495,17 @@ function LiveWallet({
         {(listedLoans > 0 || bankLoans !== 0) && (
           <SummaryRow label="대출 잔액" value={-bankLoans} />
         )}
-        {nw.receivable !== 0 && <SummaryRow label="받을 돈" value={nw.receivable} />}
+        {owedParts ? (
+          <>
+            {owedParts.lent !== 0 && <SummaryRow label="빌려준 돈" value={owedParts.lent} />}
+            {owedParts.business !== 0 && (
+              <SummaryRow label="사업이 갚을 돈" value={owedParts.business} />
+            )}
+            {owedParts.other !== 0 && <SummaryRow label="돌려줄 돈" value={owedParts.other} />}
+          </>
+        ) : (
+          nw.receivable !== 0 && <SummaryRow label="받을 돈" value={nw.receivable} />
+        )}
         {toOwner !== 0 && <SummaryRow label="대표에게 갚을 돈" value={-toOwner} />}
         {nw.creditLineUsed > 0 && (
           <SummaryRow
@@ -697,11 +716,12 @@ function InvestmentRow({
         onClick={() => onCheck(account)}
         className="tap flex w-full items-center gap-2 rounded-2xl px-4 pb-4 pt-2 text-left"
       >
+        {/* Not counted until confirmed: until then it is only what the app has. */}
         <span className="tnum min-w-0 flex-1 truncate" style={noteStyle}>
-          예수금 {short(account.balance)}원
+          {countsDeposit(account) ? '예수금' : '앱 잔액'} {short(account.balance)}원
         </span>
         <span className="shrink-0" style={subStyle}>
-          {countsDeposit(account) ? checkedAgo(account.checkedAt) : '확인 안 함'}
+          {countsDeposit(account) ? checkedAgo(account.checkedAt) : '예수금 확인 전'}
         </span>
       </button>
     </div>

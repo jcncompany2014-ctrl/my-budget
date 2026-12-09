@@ -1,7 +1,7 @@
 import { isLocked } from '@/lib/account-kinds';
 import { DEPRECIATION_YEARS, type PnlMonth } from '@/lib/biz-pnl';
 import { fmtShort } from '@/lib/format';
-import type { OwnerOwed } from '@/lib/owner-ledger';
+import { isOwnerLoanReceivable, type OwnerOwed } from '@/lib/owner-ledger';
 import { type Currency, fxRateToKRW, type Quote, type QuoteId } from '@/lib/quotes';
 import type { Account, Investment, LineOfCredit, Loan, RecurringItem } from '@/lib/types';
 
@@ -231,6 +231,26 @@ export function computeNetWorth(args: {
     unlinked,
     unlinkedValue: Math.round(unlinkedValue),
   };
+}
+
+/**
+ * The personal ledger's 받을 돈 in the parts home shows: 빌려준 돈 (friends
+ * who still owe), 사업이 갚을 돈 (`owedToMe` 대납 plus the 사업자 대여금) and
+ * the rest — a balance repaid past zero, money I owe back. The three add up to
+ * computeNetWorth's `receivable` for the same accounts and `owedToMe`.
+ */
+export function receivableParts(
+  accounts: readonly Account[],
+  owedToMe: number,
+): { lent: number; business: number; other: number } {
+  const out = { lent: 0, business: owedToMe, other: 0 };
+  for (const a of accounts) {
+    if (a.type !== 'receivable') continue;
+    if (a.balance <= 0) out.other += a.balance;
+    else if (isOwnerLoanReceivable(a)) out.business += a.balance;
+    else out.lent += a.balance;
+  }
+  return out;
 }
 
 export type CashSplit = {

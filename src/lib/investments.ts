@@ -16,10 +16,12 @@ export type Trade = { kind: 'buy' | 'sell'; amount: number };
 /**
  * A change in the number of shares is a trade: a buy takes its cost out of the
  * account's 예수금, a sell puts the proceeds back. A buy costs what the
- * position's cost grew by (shares × 평균 매수가, at today's rate), or — with
- * no average typed — the shares bought at today's price; a sell brings in the
- * shares sold at today's price. A new 평균 매수가 with the same shares is a
- * correction, not a trade. Null when nothing moves or a figure is unknown.
+ * position's cost grew by (shares × 평균 매수가, at today's rate) when the
+ * average was known before and moved; otherwise — no average before, or one
+ * left as it was — the shares bought at today's price (at the average when
+ * there is no price). A sell brings in the shares sold at today's price. A new
+ * 평균 매수가 with the same shares is a correction, not a trade. Null when
+ * nothing moves or a figure is unknown.
  *
  * `before` is the stored holding (null for a new one); `costRate` is KRW per
  * unit of the holding's currency; `priceKRW` one share's price now in KRW.
@@ -37,16 +39,33 @@ export function tradeOf(
     opts.priceKRW ??
     (before && was > 0 && before.currentValue > 0 ? before.currentValue / was : null);
   if (now > was) {
+    const rate = opts.costRate;
+    const avgWas = before?.avgPrice ?? 0;
+    const avgNow = after.avgPrice ?? 0;
+    // The growth of the cost is the price paid only when both averages are real
+    // and the new one says something about this buy.
     const grew =
-      opts.costRate !== null
-        ? (now * (after.avgPrice ?? 0) - was * (before?.avgPrice ?? 0)) * opts.costRate
+      rate !== null && avgNow > 0 && (was === 0 || (avgWas > 0 && avgNow !== avgWas))
+        ? (now * avgNow - was * avgWas) * rate
         : 0;
-    const amount = Math.round(grew > 0 ? grew : price !== null ? (now - was) * price : 0);
+    const each = price ?? (rate !== null && avgNow > 0 ? avgNow * rate : null);
+    const amount = Math.round(grew > 0 ? grew : each !== null ? (now - was) * each : 0);
     return amount > 0 ? { kind: 'buy', amount } : null;
   }
   if (price === null) return null;
   const amount = Math.round((was - now) * price);
   return amount > 0 ? { kind: 'sell', amount } : null;
+}
+
+/**
+ * A 펀드 · 기타 holding has no price to read a trade from: a new 평가액 may be
+ * money put in (a buy) or taken out (a sell) — or only the market moving, so
+ * it is offered, never taken unless switched on.
+ */
+export function valueTradeOf(before: number, after: number): Trade | null {
+  const diff = Math.round(after - before);
+  if (!Number.isFinite(diff) || diff === 0) return null;
+  return diff > 0 ? { kind: 'buy', amount: diff } : { kind: 'sell', amount: -diff };
 }
 
 /**

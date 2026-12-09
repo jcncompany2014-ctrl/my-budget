@@ -23,7 +23,12 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import EmptyState from '@/components/ui/EmptyState';
 import Sheet from '@/components/ui/Sheet';
 import { isLocked } from '@/lib/account-kinds';
-import { addLentAccount, moveAccountToLedger } from '@/lib/account-move';
+import {
+  addLentAccount,
+  canLendFrom,
+  confirmedDays,
+  moveAccountToLedger,
+} from '@/lib/account-move';
 import { billingLinkMissing, linksTo, takeAccountToEdit, useAccounts } from '@/lib/accounts';
 import { editedFields, savedAccount } from '@/lib/balance-check';
 import { defaultCycleStart } from '@/lib/card-billing';
@@ -150,9 +155,18 @@ export default function AccountsSettingsPage() {
     }
     if (creating || !editing) {
       // Money lent out of an account leaves it: one transfer, not counted twice.
-      if (lentFrom && a.type === 'receivable') addLentAccount(a, lentFrom, lentDate(a.lentAt));
+      let undo: (() => void) | null = null;
+      if (lentFrom && a.type === 'receivable')
+        undo = addLentAccount(a, lentFrom, lentDate(a.lentAt));
       else add(a);
-      toast.show('계좌 추가 완료', 'success');
+      if (undo && lentFrom) {
+        toast.show(`${lentFrom.name} → ${a.name} ${fmt(a.balance)}원 옮겼어요`, {
+          variant: 'success',
+          action: { label: '되돌리기', onClick: undo },
+        });
+      } else {
+        toast.show('계좌 추가 완료', 'success');
+      }
     } else {
       // Only the fields changed in the sheet: while it was open a notice may
       // have moved the balance or taught the account a card, or a check stamped
@@ -393,13 +407,22 @@ function AccountEditor({
   const [neg, setNeg] = useState(account.type !== 'card' && account.balance < 0);
   // A new 받을 돈: the account the money was sent from, if it is not recorded yet.
   const [lentFromId, setLentFromId] = useState<string | undefined>(undefined);
+  // When each account's balance was last confirmed — read once, for a new 받을 돈 only.
+  const [confirmed] = useState(() =>
+    isNew ? confirmedDays(payFrom, allTransactions()) : new Map<string, string>(),
+  );
 
   const valid = draft.name.trim().length > 0;
   const isCard = draft.type === 'card';
   // The ledger the account is (or is moving) in.
   const payers = payFrom.filter((a) => a.scope === draft.scope);
-  const lentFrom =
-    isNew && draft.type === 'receivable' ? payers.find((a) => a.id === lentFromId) : undefined;
+  // Money lent earlier may already be out of a balance confirmed since: only
+  // an account that still has it can send it now.
+  const lenders =
+    isNew && draft.type === 'receivable'
+      ? payers.filter((a) => canLendFrom(draft.lentAt, confirmed.get(a.id)))
+      : [];
+  const lentFrom = lenders.find((a) => a.id === lentFromId);
   // A 결제 계좌 that is still one of them: a deleted one is no link, and no auto payment.
   const billingLinked = payers.some((a) => a.id === draft.billingAccountId);
   /** A balance carried over a change of kind: a card owes (negative); leaving card, the owed amount reads positive. */
@@ -636,10 +659,10 @@ function AccountEditor({
       )}
 
       {/* Money lent now leaves an account: recorded as one transfer, not counted twice. */}
-      {isNew && draft.type === 'receivable' && !ownerLoan && payers.length > 0 && (
-        <Field label="보낸 계좌">
+      {!ownerLoan && lenders.length > 0 && (
+        <Field label="지금 보낸 계좌">
           <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1">
-            {[undefined, ...payers].map((a) => {
+            {[undefined, ...lenders].map((a) => {
               const sel = a?.id === lentFrom?.id;
               return (
                 <button

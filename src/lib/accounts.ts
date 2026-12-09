@@ -134,11 +134,22 @@ export function addAccount(a: Account) {
   commitAccounts(withAccountEdit(getCachedAccounts(), a.id, a));
 }
 
-/** A card's 결제 계좌 that is set but no longer an account (deleted, or never synced here). */
+/** Take account `id` out (an undo that put it in); the rows that used it are the caller's. */
+export function removeAccount(id: string) {
+  commitAccounts(getCachedAccounts().filter((a) => a.id !== id));
+}
+
+/**
+ * A card's 결제 계좌 that is set but is no account of the card's ledger:
+ * deleted, never synced here, or moved to the other ledger — a bill is paid
+ * from the card's own ledger.
+ */
 export const billingLinkMissing = (card: Account, accounts: readonly Account[]) =>
   card.type === 'card' &&
   !!card.billingAccountId &&
-  !accounts.some((a) => a.id === card.billingAccountId && a.id !== card.id);
+  !accounts.some(
+    (a) => a.id === card.billingAccountId && a.id !== card.id && a.scope === card.scope,
+  );
 
 /**
  * What points at account `id`: cards whose bills it pays, loans and credit
@@ -172,7 +183,7 @@ export function useAllAccounts() {
 
   const add = addAccount;
   const update = updateAccount;
-  const remove = (id: string) => commitAccounts(getCachedAccounts().filter((a) => a.id !== id));
+  const remove = removeAccount;
 
   return { accounts, ready, add, update, remove };
 }
