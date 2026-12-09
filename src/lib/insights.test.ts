@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  anomaliesFromIndex,
+  categoryShares,
   detectAnomalies,
   detectOutlierTransaction,
   detectPatterns,
+  monthBars,
   monthPace,
+  scheduledByDay,
+  statsAggregate,
+  weekBars,
   weeklyDigest,
 } from './insights';
-import type { Transaction } from './types';
+import { ledgerIndex } from './ledger-index';
+import type { Account, Loan, RecurringItem, Transaction } from './types';
 
 function tx(overrides: Partial<Transaction>): Transaction {
   return {
@@ -139,7 +146,7 @@ describe('monthPace', () => {
       tx({ amount: -40_000, date: at(9, 5) }), // Oct 5 — counts toward "same day"
       tx({ amount: -100_000, date: at(9, 25) }), // Oct 25 — after day 10, excluded
     ];
-    const p = monthPace(txs, NOW);
+    const p = monthPace(ledgerIndex(txs), 'personal', NOW);
     expect(p.thisToDate).toBe(50_000);
     expect(p.lastAtSameDay).toBe(40_000);
     expect(p.lastTotal).toBe(140_000);
@@ -151,10 +158,215 @@ describe('monthPace', () => {
   it('returns null deltaPct when last month had nothing by this day', () => {
     const NOW = new Date(2026, 10, 3, 12);
     const p = monthPace(
-      [tx({ amount: -10_000, date: new Date(2026, 10, 1, 12).toISOString() })],
+      ledgerIndex([tx({ amount: -10_000, date: new Date(2026, 10, 1, 12).toISOString() })]),
+      'personal',
       NOW,
     );
     expect(p.deltaPct).toBeNull();
+  });
+
+  it('reads one ledger only', () => {
+    const NOW = new Date(2026, 10, 10, 18);
+    const txs = [
+      tx({ amount: -30_000, date: new Date(2026, 10, 2, 12).toISOString() }),
+      tx({ amount: -900_000, scope: 'business', date: new Date(2026, 10, 3, 12).toISOString() }),
+    ];
+    expect(monthPace(ledgerIndex(txs), 'personal', NOW).thisToDate).toBe(30_000);
+    expect(monthPace(ledgerIndex(txs), 'business', NOW).thisToDate).toBe(900_000);
+  });
+});
+
+describe('stats aggregates (from the ledger index)', () => {
+  // Wednesday 2026-11-11 15:00 — the week started Monday 11-09.
+  const WED = new Date(2026, 10, 11, 15);
+  const on = (m: number, d: number) => new Date(2026, m, d, 12).toISOString();
+
+  it('sums Monday-start weeks, Sunday belonging to the week before', () => {
+    const txs = [
+      tx({ amount: -50_000, date: on(10, 10) }), // Tue this week
+      tx({ amount: -25_000, date: on(10, 3) }), // Tue last week
+      tx({ amount: -10_000, date: on(10, 8) }), // Sun — still last week
+      tx({ amount: -7_000, date: on(9, 30) }), // Fri two weeks ago
+      tx({ amount: -3_000, date: on(10, 1) }), // Sun two weeks ago
+      tx({ amount: 1_000_000, cat: 'salary', date: on(10, 10) }), // income is not spending
+    ];
+    expect(weekBars(ledgerIndex(txs), 'personal', WED)).toEqual([
+      { label: '3주 전', expense: 0 },
+      { label: '2주 전', expense: 10_000 },
+      { label: '지난 주', expense: 35_000 },
+      { label: '이번 주', expense: 50_000 },
+    ]);
+  });
+
+  it('gives six months oldest first, money in including 대표 보수', () => {
+    const txs = [
+      tx({ amount: -40_000, date: on(10, 2) }),
+      tx({ amount: 500_000, cat: 'owner_pay', transferPairId: 'p1', date: on(10, 5) }),
+      tx({ amount: 300_000, cat: 'owner_pay', transferPairId: 'settle-1', date: on(10, 6) }),
+      tx({ amount: -20_000, date: on(6, 2) }),
+    ];
+    const months = monthBars(ledgerIndex(txs), 'personal', WED);
+    expect(months.map((m) => m.ym)).toEqual([
+      '2026-06',
+      '2026-07',
+      '2026-08',
+      '2026-09',
+      '2026-10',
+      '2026-11',
+    ]);
+    expect(months[5]).toMatchObject({ label: '11월', expense: 40_000, inflow: 500_000 });
+    expect(months[1].expense).toBe(20_000);
+  });
+
+  it("ranks this month's categories with splits under their own categories", () => {
+    const txs = [
+      tx({
+        amount: -60_000,
+        cat: 'living',
+        splits: [
+          { cat: 'food', amount: 40_000 },
+          { cat: 'living', amount: 20_000 },
+        ],
+        date: on(10, 4),
+      }),
+      tx({ amount: -30_000, cat: 'cafe', date: on(10, 5) }),
+    ];
+    const { categories } = statsAggregate(ledgerIndex(txs), 'personal', WED);
+    expect(categories).toEqual([
+      { cat: 'food', value: 40_000 },
+      { cat: 'cafe', value: 30_000 },
+      { cat: 'living', value: 20_000 },
+    ]);
+    expect(categoryShares(new Map([['a', 0]]))).toEqual([]);
+  });
+});
+
+describe('anomalies count split parts under their own categories', () => {
+  it('flags a category that only shows up through a split row, the same from rows or the index', () => {
+    const NOW = new Date(2026, 10, 20, 12);
+    const at = (m: number, d: number) => new Date(2026, m, d, 12).toISOString();
+    const txs: Transaction[] = [
+      tx({ amount: -100_000, cat: 'food', date: at(7, 5) }),
+      tx({ amount: -100_000, cat: 'food', date: at(8, 5) }),
+      tx({ amount: -100_000, cat: 'food', date: at(9, 5) }),
+      tx({
+        amount: -200_000,
+        cat: 'living',
+        splits: [
+          { cat: 'food', amount: 160_000 },
+          { cat: 'living', amount: 40_000 },
+        ],
+        date: at(10, 5),
+      }),
+    ];
+    const fromRows = detectAnomalies(txs, NOW);
+    expect(fromRows.map((a) => a.cat)).toEqual(['food']);
+    expect(fromRows[0].deltaPct).toBe(60);
+    expect(anomaliesFromIndex(ledgerIndex(txs), 'personal', NOW)).toEqual(fromRows);
+  });
+});
+
+describe('scheduledByDay', () => {
+  const NOW = new Date(2026, 11, 9, 12); // Wed 2026-12-09
+  const UNTIL = new Date(2027, 0, 31, 23, 59, 59, 999);
+  const item = (over: Partial<RecurringItem>): RecurringItem => ({
+    id: over.id ?? 'r',
+    name: over.name ?? '정기',
+    emoji: '',
+    amount: 17_000,
+    day: 14,
+    cat: 'subs',
+    scope: 'personal',
+    ...over,
+  });
+  const loan: Loan = {
+    id: 'car',
+    name: '자동차 할부',
+    emoji: '',
+    scope: 'personal',
+    lender: '캐피탈',
+    principal: 20_000_000,
+    remaining: 10_000_000,
+    rate: 5,
+    termMonths: 60,
+    monthlyPayment: 459_285,
+    startDate: '2026-04-14',
+    dueDate: '2031-04-14',
+    color: '',
+    paymentDay: 14,
+  };
+  const card: Account = {
+    id: 'amex',
+    name: '카드',
+    bank: '카드사',
+    type: 'card',
+    balance: -300_000,
+    color: '',
+    scope: 'personal',
+    billingDay: 14,
+    announcedBill: { amount: 280_000, due: '2026-12-14', at: '2026-12-05T00:00:00Z' },
+  };
+
+  const run = (over: Partial<Parameters<typeof scheduledByDay>[0]> = {}) =>
+    scheduledByDay({
+      recurring: [],
+      loans: [],
+      accounts: [],
+      tx: [],
+      scope: 'personal',
+      now: NOW,
+      until: UNTIL,
+      usdKrw: 1400,
+      ...over,
+    });
+
+  it('lists each month an item runs in, from today to the end of next month', () => {
+    const out = run({
+      recurring: [
+        item({ id: 'subs', name: '구독' }),
+        item({ id: 'bundled', mode: 'none' }),
+        item({ id: 'yearly', name: '연회비', everyMonths: 12, month: 1, day: 5, amount: 99_000 }),
+        item({ id: 'gone', cancelledAt: '2026-12-01T00:00:00Z' }),
+        item({ id: 'biz', scope: 'business' }),
+        item({ id: 'usd', name: '달러', day: 20, usd: 20, amount: 1 }),
+        item({ id: 'pay', name: '보수', day: 25, amount: 3_000_000, cat: 'salary' }),
+        item({
+          id: 'posted',
+          name: '오늘 낸 것',
+          day: 9,
+          postedThrough: new Date(2026, 11, 9, 9, 0, 1).toISOString(),
+        }),
+      ],
+    });
+    const names = (day: string) => (out.get(day) ?? []).map((s) => s.name);
+    expect(names('2026-12-14')).toEqual(['구독']);
+    expect(names('2027-01-14')).toEqual(['구독']);
+    expect(names('2027-01-05')).toEqual(['연회비']);
+    expect(names('2026-12-09')).toEqual([]);
+    expect(names('2027-01-09')).toEqual(['오늘 낸 것']);
+    expect(out.get('2026-12-20')?.[0].amount).toBe(-28_000);
+    expect(out.get('2026-12-25')?.[0].amount).toBe(3_000_000);
+    expect(out.has('2027-02-14')).toBe(false);
+    const all = [...out.values()].flat().map((s) => s.id);
+    expect(
+      all.some((id) => id.includes('bundled') || id.includes('gone') || id.includes('biz')),
+    ).toBe(false);
+  });
+
+  it('adds loan payments and the card bill — the announced amount when there is one — biggest first', () => {
+    const out = run({
+      recurring: [item({ id: 'subs', name: '구독' })],
+      loans: [loan],
+      accounts: [card],
+    });
+    expect(out.get('2026-12-14')?.map((s) => [s.kind, s.amount])).toEqual([
+      ['loan', -459_285],
+      ['card', -280_000],
+      ['recurring', -17_000],
+    ]);
+    expect(out.get('2027-01-14')?.map((s) => s.kind)).toEqual(['loan', 'recurring']);
+    // A loan without a payment day has no date to show.
+    expect(run({ loans: [{ ...loan, paymentDay: undefined }] }).size).toBe(0);
   });
 });
 
@@ -228,5 +440,23 @@ describe('detectPatterns', () => {
       expect(found.cat).toBe('cafe');
       expect(found.deltaPct).toBe(200);
     }
+  });
+
+  it('sees a trend that only exists in split parts', () => {
+    const split = (cafe: number) => [
+      { cat: 'cafe', amount: cafe },
+      { cat: 'living', amount: 1_000 },
+    ];
+    const txs: Transaction[] = [
+      ...[65, 70, 75].map((d) =>
+        tx({ date: daysAgo(d), amount: -6_000, cat: 'living', splits: split(5_000) }),
+      ),
+      ...[5, 10, 15].map((d) =>
+        tx({ date: daysAgo(d), amount: -16_000, cat: 'living', splits: split(15_000) }),
+      ),
+      ...[20, 25, 35, 40, 45, 50].map((d) => tx({ date: daysAgo(d), amount: -8_000, cat: 'food' })),
+    ];
+    const found = detectPatterns(txs).find((p) => p.kind === 'category-trend');
+    expect(found?.kind === 'category-trend' && found.cat).toBe('cafe');
   });
 });

@@ -66,7 +66,7 @@ describe('detectRecurringPatterns', () => {
 
 describe('detectSalaryIncome', () => {
   it('needs the same payer in two different months', () => {
-    const once = [tx({ merchant: '김성규', amount: 5_000_000, cat: 'income', date: on(11, 2) })];
+    const once = [tx({ merchant: '홍길동', amount: 5_000_000, cat: 'income', date: on(11, 2) })];
     expect(detectSalaryIncome(once)).toEqual([]);
 
     const twice = [
