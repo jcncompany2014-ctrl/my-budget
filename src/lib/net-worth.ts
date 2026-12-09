@@ -1,4 +1,7 @@
 import { isLocked } from '@/lib/account-kinds';
+import { DEPRECIATION_YEARS, type PnlMonth } from '@/lib/biz-pnl';
+import { fmtShort } from '@/lib/format';
+import type { OwnerOwed } from '@/lib/owner-ledger';
 import { type Currency, fxRateToKRW, type Quote, type QuoteId } from '@/lib/quotes';
 import type { Account, Investment, LineOfCredit, Loan, RecurringItem } from '@/lib/types';
 
@@ -26,8 +29,10 @@ export function valueInvestment(i: Investment, quotes: Quotes) {
 export type NetWorth = {
   /** Bank + cash balances. */
   cash: number;
-  /** Investment accounts (linked holdings + the account's own balance) + unlinked holdings. */
+  /** Investment accounts (linked holdings + confirmed 예수금) + unlinked holdings. */
   investment: number;
+  /** 설비 bought by the business, at its estimated book value (see equipmentValue). */
+  equipment: number;
   /** What the holdings cost; null while an FX rate is missing or nothing has a cost. */
   investmentCost: number | null;
   /**
@@ -46,7 +51,10 @@ export type NetWorth = {
   loanDebt: number;
   creditLineUsed: number;
   net: number;
-  /** What each investment account is worth right now: its holdings plus its own balance (예수금). */
+  /**
+   * What each investment account is worth right now: its holdings plus its
+   * confirmed 예수금 — or, with no holdings, its balance.
+   */
   accountValue: (a: Account) => number;
   accountCost: (a: Account) => number | null;
   /** 손익 of one account's holdings that have a cost; null like `pnl`. */
@@ -90,6 +98,39 @@ const gainOf = (b: Bucket | undefined) =>
     ? { value: Math.round(b.gainValue), cost: Math.round(b.gainCost) }
     : null;
 
+/**
+ * Whether an investment account's balance counts as 예수금 beside its
+ * holdings. Only once the user confirmed it: a balance kept from before the
+ * holdings were linked was the account's value then (typed in, or the
+ * transfers that bought them), and the holdings already count that money.
+ */
+export const countsDeposit = (a: Pick<Account, 'depositConfirmed'>) => a.depositConfirmed === true;
+
+/**
+ * Book value of the business's 설비 (biz_capex) on `today`: each month's
+ * purchases less straight-line depreciation over `years` — the estimate the
+ * 종소세 tab charges (depreciationIn): cost ÷ (years × 12) for every month
+ * owned, from the month of purchase, this month included.
+ */
+export function equipmentValue(
+  months: ReadonlyMap<string, Pick<PnlMonth, 'capex'>>,
+  today: Date,
+  years = DEPRECIATION_YEARS,
+): number {
+  const life = years * 12;
+  const now = today.getFullYear() * 12 + today.getMonth();
+  let total = 0;
+  for (const [key, m] of months) {
+    if (!(m.capex > 0)) continue;
+    const [y, mo] = key.split('-').map(Number);
+    const start = y * 12 + (mo - 1);
+    if (start > now) continue;
+    const used = Math.min(life, now - start + 1);
+    total += m.capex * (1 - used / life);
+  }
+  return Math.round(total);
+}
+
 /** Net worth of one ledger. Pass collections already filtered to that scope. */
 export function computeNetWorth(args: {
   accounts: Account[];
@@ -103,9 +144,12 @@ export function computeNetWorth(args: {
    */
   owedToMe?: number;
   owedToOwner?: number;
+  /** The business ledger's 설비 at book value (equipmentValue); 0 for the personal one. */
+  equipment?: number;
 }): NetWorth {
   const { accounts, investments, loans, creditLines, quotes } = args;
   const ownerPayable = args.owedToOwner ?? 0;
+  const equipment = Math.max(0, args.equipment ?? 0);
   const invAccounts = accounts.filter((a) => a.type === 'investment');
   const invAccountIds = new Set(invAccounts.map((a) => a.id));
 
@@ -134,10 +178,12 @@ export function computeNetWorth(args: {
   const unlinkedCost = loose.cost;
   const pnl = gainOf(all);
 
-  // An investment account holds its products plus the cash waiting in it (예수금).
+  // An investment account holds its products plus the cash waiting in it
+  // (예수금) — counted once confirmed, so the same money never counts twice.
   const accountValue = (a: Account) => {
     const linked = a.type === 'investment' ? byAccount.get(a.id) : undefined;
-    return linked ? Math.round(linked.value) + a.balance : a.balance;
+    if (!linked) return a.balance;
+    return Math.round(linked.value) + (countsDeposit(a) ? a.balance : 0);
   };
   const accountCost = (a: Account) => {
     const linked = byAccount.get(a.id);
@@ -160,6 +206,7 @@ export function computeNetWorth(args: {
   return {
     cash,
     investment,
+    equipment,
     investmentCost: totalCost !== null && totalCost > 0 ? Math.round(totalCost) : null,
     pnl,
     fxWaiting,
@@ -168,7 +215,15 @@ export function computeNetWorth(args: {
     cardDebt,
     loanDebt,
     creditLineUsed,
-    net: cash + investment + receivable + cardDebt - loanDebt - creditLineUsed - ownerPayable,
+    net:
+      cash +
+      investment +
+      equipment +
+      receivable +
+      cardDebt -
+      loanDebt -
+      creditLineUsed -
+      ownerPayable,
     accountValue,
     accountCost,
     accountPnl: (a) => gainOf(byAccount.get(a.id)),
@@ -179,21 +234,36 @@ export function computeNetWorth(args: {
 }
 
 export type CashSplit = {
-  /** Bank and cash accounts that can be spent today (바로 쓸 돈). */
+  /** Bank and cash accounts that can be spent today (통장·현금). */
   spendable: Account[];
   /** Savings that can't be spent without a loss (묶인 돈: 적금 · 청약 · 공제). */
   locked: Account[];
   spendableTotal: number;
   lockedTotal: number;
+  /** What the cards among `accounts` owe — their bills are paid from the spendable money. */
+  cardOwed: number;
+  /**
+   * 바로 쓸 돈: the spendable balances less what the cards owe — for the
+   * personal accounts, the figure home and the 돈 점검 show (emergencyFund).
+   */
+  spendableNet: number;
 };
 
-/** The wallet's split of bank and cash money into 바로 쓸 돈 and 묶인 돈. */
+/** The wallet's split of bank and cash money into 통장·현금 and 묶인 돈, and 바로 쓸 돈. */
 export function splitCash(
   accounts: readonly Account[],
   recurring: readonly RecurringItem[],
 ): CashSplit {
-  const out: CashSplit = { spendable: [], locked: [], spendableTotal: 0, lockedTotal: 0 };
+  const out: CashSplit = {
+    spendable: [],
+    locked: [],
+    spendableTotal: 0,
+    lockedTotal: 0,
+    cardOwed: 0,
+    spendableNet: 0,
+  };
   for (const a of accounts) {
+    if (a.type === 'card' && a.balance < 0) out.cardOwed -= a.balance;
     if (a.type !== 'bank' && a.type !== 'cash') continue;
     if (isLocked(a, recurring)) {
       out.locked.push(a);
@@ -203,5 +273,31 @@ export function splitCash(
       out.spendableTotal += a.balance;
     }
   }
+  out.spendableNet = out.spendableTotal - out.cardOwed;
   return out;
+}
+
+/**
+ * 대표에게 갚을 돈 as the business ledger counts it — 대납 plus what is left
+ * on the 대표 차입금 (`inOwner`, from loansBesideOwner) — the figure its tile
+ * and 순자산 take. `flag` says when the personal 사업자 대여금 tells another
+ * story: no 대표 차입금 is registered, or the two amounts differ.
+ */
+export function businessOwed(
+  owed: Pick<OwnerOwed, 'reimburse' | 'loans'>,
+  inOwner: number,
+): OwnerOwed & { flag: string | null } {
+  const lent = Math.round(owed.loans);
+  const flag =
+    lent > 0 && inOwner <= 0
+      ? '대표 차입금 미등록'
+      : lent > 0 && Math.round(inOwner) !== lent
+        ? `대여금 ${fmtShort(lent)}과 다름`
+        : null;
+  return {
+    reimburse: owed.reimburse,
+    loans: inOwner,
+    total: owed.reimburse + inOwner,
+    flag,
+  };
 }

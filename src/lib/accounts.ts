@@ -5,12 +5,18 @@ import { useMode } from '@/components/ModeProvider';
 import { setStoredItem } from '@/lib/safe-storage';
 import { SEED_ACCOUNTS } from '@/lib/seed';
 import { subscribeToKey, useHydrated } from '@/lib/store-factory';
-import type { Account, Scope } from '@/lib/types';
+import type { Account, Investment, LineOfCredit, Loan, Scope } from '@/lib/types';
 
 const KEY = 'asset/accounts/v2';
 
 function normalize(list: Account[]): Account[] {
-  return list.map((a) => (a.scope ? a : { ...a, scope: 'personal' as Scope }));
+  return (
+    list
+      // An entry without an id can't be shown, edited or pointed at — an edit
+      // that once landed on a deleted account wrote one. It is left out.
+      .filter((a) => typeof a?.id === 'string' && a.id !== '')
+      .map((a) => (a.scope ? a : { ...a, scope: 'personal' as Scope }))
+  );
 }
 
 // ─── Module-level singleton ───
@@ -80,6 +86,11 @@ export function findAccount(id: string): Account | undefined {
   return getCachedAccounts().find((a) => a.id === id);
 }
 
+/** Every account across both ledgers — a plain read for one-off work, no subscription. */
+export function allAccounts(): readonly Account[] {
+  return getCachedAccounts();
+}
+
 function subscribeAccounts(fn: () => void) {
   accListeners.add(fn);
   return () => {
@@ -108,9 +119,48 @@ export function withAccountEdit(
   );
 }
 
-/** Patch one account; see withAccountEdit. */
+/**
+ * Patch one account; see withAccountEdit. An edit never creates an account:
+ * one deleted (or synced away) while a sheet was open stays gone.
+ */
 export function updateAccount(id: string, patch: Partial<Account>) {
-  commitAccounts(withAccountEdit(getCachedAccounts(), id, patch));
+  const list = getCachedAccounts();
+  if (!list.some((a) => a.id === id)) return;
+  commitAccounts(withAccountEdit(list, id, patch));
+}
+
+/** Add account `a` (or replace the one with its id). */
+export function addAccount(a: Account) {
+  commitAccounts(withAccountEdit(getCachedAccounts(), a.id, a));
+}
+
+/** A card's 결제 계좌 that is set but no longer an account (deleted, or never synced here). */
+export const billingLinkMissing = (card: Account, accounts: readonly Account[]) =>
+  card.type === 'card' &&
+  !!card.billingAccountId &&
+  !accounts.some((a) => a.id === card.billingAccountId && a.id !== card.id);
+
+/**
+ * What points at account `id`: cards whose bills it pays, loans and credit
+ * lines paid from it, holdings kept in it. Deleting it leaves those links
+ * waiting for another account.
+ */
+export function linksTo(
+  id: string,
+  from: {
+    accounts: readonly Account[];
+    loans: readonly Loan[];
+    creditLines: readonly LineOfCredit[];
+    investments: readonly Investment[];
+  },
+): { cards: number; loans: number; holdings: number } {
+  return {
+    cards: from.accounts.filter((a) => a.id !== id && a.billingAccountId === id).length,
+    loans:
+      from.loans.filter((l) => l.linkedAccountId === id).length +
+      from.creditLines.filter((l) => l.linkedAccountId === id).length,
+    holdings: from.investments.filter((i) => i.linkedAccountId === id).length,
+  };
 }
 
 /**
@@ -120,7 +170,7 @@ export function useAllAccounts() {
   const accounts = useSyncExternalStore(subscribeAccounts, getCachedAccounts, serverAccounts);
   const ready = useHydrated();
 
-  const add = (a: Account) => commitAccounts(withAccountEdit(getCachedAccounts(), a.id, a));
+  const add = addAccount;
   const update = updateAccount;
   const remove = (id: string) => commitAccounts(getCachedAccounts().filter((a) => a.id !== id));
 

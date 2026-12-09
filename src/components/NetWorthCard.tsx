@@ -4,13 +4,15 @@ import Link from 'next/link';
 import { useMemo } from 'react';
 import { useMode } from '@/components/ModeProvider';
 import { useAccounts } from '@/lib/accounts';
+import { pnlByMonth } from '@/lib/biz-pnl';
 import { useCreditLines } from '@/lib/credit-lines';
 import { fmtShort } from '@/lib/format';
 import { useInvestments } from '@/lib/investments';
 import { useLoans } from '@/lib/loans';
-import { computeNetWorth } from '@/lib/net-worth';
+import { computeNetWorth, equipmentValue } from '@/lib/net-worth';
 import { useRecordNetWorth } from '@/lib/net-worth-history';
 import { useHoldingQuotes } from '@/lib/quotes';
+import { useAllTransactions } from '@/lib/storage';
 import { useReimburseDue } from '@/lib/use-reimburse';
 
 /**
@@ -29,6 +31,12 @@ export default function NetWorthCard() {
   const { quotes } = useHoldingQuotes(mine);
 
   const reimburseDue = useReimburseDue();
+  // The business's 설비 at book value, as the 자산 tab counts it.
+  const { tx } = useAllTransactions();
+  const equipment = useMemo(
+    () => (mode === 'business' ? equipmentValue(pnlByMonth(tx), new Date()) : 0),
+    [tx, mode],
+  );
   const nw = computeNetWorth({
     accounts,
     investments: mine,
@@ -37,6 +45,7 @@ export default function NetWorthCard() {
     quotes,
     owedToMe: mode === 'personal' ? reimburseDue : 0,
     owedToOwner: mode === 'business' ? reimburseDue : 0,
+    equipment,
   });
   // What is owed on cards — a card in credit after a refund does not shrink the debt.
   const cardOwed = useMemo(

@@ -25,13 +25,22 @@ import {
   shownFigure,
   storedBalance,
 } from '@/lib/balance-check';
+import { DEPRECIATION_YEARS, pnlByMonth } from '@/lib/biz-pnl';
 import { nextBill } from '@/lib/card-billing';
 import { computeMonthlyInterest, useCreditLines } from '@/lib/credit-lines';
 import { daysUntilKey, localDayKey } from '@/lib/dates';
 import { fmt, fmtShort } from '@/lib/format';
 import { useInvestments } from '@/lib/investments';
 import { loanOutlook, useLoans } from '@/lib/loans';
-import { type CashSplit, computeNetWorth, type NetWorth, splitCash } from '@/lib/net-worth';
+import {
+  businessOwed,
+  type CashSplit,
+  computeNetWorth,
+  countsDeposit,
+  equipmentValue,
+  type NetWorth,
+  splitCash,
+} from '@/lib/net-worth';
 import { isOwnerLoanDebt, type OwnerOwed } from '@/lib/owner-ledger';
 import { usePrinciples } from '@/lib/principles';
 import { useHoldingQuotes } from '@/lib/quotes';
@@ -65,6 +74,8 @@ const approx = (won: number) => (Math.abs(won) >= 10_000 ? `약 ${fmtShort(won)}
 /** 'N만' with thousands separators, for value/target pairs ('690/1,000만'). */
 const man = (won: number) => Math.round(won / 10_000).toLocaleString('ko-KR');
 const signed = (won: number) => `${won < 0 ? '−' : ''}${fmt(won)}`;
+/** fmtShort with its sign kept below 1만 too: '−3,000' · '−2.3만'. */
+const short = (won: number) => `${won < 0 ? '−' : ''}${fmtShort(Math.abs(won))}`;
 const per = (every: number) =>
   every === 1 ? '월' : every === 3 ? '분기' : every === 12 ? '연' : `${every}개월`;
 
@@ -107,7 +118,14 @@ export default function WalletPage() {
   // The owner's loan to the business is one sum seen from both ledgers: on the
   // business side it sits inside 대표에게 갚을 돈, not a second time among the loans.
   const loanSplit = useMemo(() => loansBesideOwner(modeLoans, owed), [modeLoans, owed]);
+  // The business card says what its tile counts: 대납 + the 대표 차입금.
+  const bizOwed = useMemo(() => businessOwed(owed, loanSplit.inOwner), [owed, loanSplit]);
   const split = useMemo(() => splitCash(accounts, recurring), [accounts, recurring]);
+  // 설비 at the book value the 종소세 tab's 감가상각 leaves (pnlByMonth is cached per ledger).
+  const equipment = useMemo(
+    () => (mode === 'business' ? equipmentValue(pnlByMonth(allTx), new Date()) : 0),
+    [allTx, mode],
+  );
   const groups = useMemo(() => {
     const invAccounts = accounts.filter((a) => a.type === 'investment');
     const cards = accounts.filter((a) => a.type === 'card');
@@ -184,6 +202,10 @@ export default function WalletPage() {
   }
 
   const empty = accounts.length === 0 && modeLoans.length === 0 && modeInvestments.length === 0;
+  // The sheet follows the live account: a balance a notice moves shows the new
+  // figure, and one deleted or synced away meanwhile closes it — a check
+  // stamped on it would land on nothing.
+  const checkingNow = checking ? accounts.find((a) => a.id === checking.id) : undefined;
 
   // Built here, rendered inside the live part: a quote tick redraws the live
   // part only — these elements are the same objects, so React skips them.
@@ -200,7 +222,7 @@ export default function WalletPage() {
       )}
 
       {split.spendable.length > 0 && (
-        <Section title="바로 쓸 돈">
+        <Section title="통장·현금" right={<SpendableNote split={split} />}>
           {split.spendable.map((a) => (
             <AccountCard
               key={a.id}
@@ -264,9 +286,14 @@ export default function WalletPage() {
         </Section>
       )}
 
-      {mode === 'business' && owed.total > 0 && (
+      {mode === 'business' && (bizOwed.total > 0 || bizOwed.flag) && (
         <Section title="갚을 돈">
-          <ReimburseCard label="대표에게 갚을 돈" owed={owed} tone="danger" />
+          <ReimburseCard
+            label="대표에게 갚을 돈"
+            owed={bizOwed}
+            tone="danger"
+            flag={bizOwed.flag}
+          />
         </Section>
       )}
 
@@ -332,6 +359,7 @@ export default function WalletPage() {
         ownerLoanDebt={loanSplit.inOwner}
         creditLines={creditLines}
         reimburseDue={owed.reimburse}
+        equipment={equipment}
         split={split}
         invAccounts={groups.invAccounts}
         defaultTargetId={groups.defaultTargetId}
@@ -343,10 +371,13 @@ export default function WalletPage() {
         afterInvest={afterInvest}
       />
 
-      {checking && (
+      {checkingNow && (
         <BalanceSheet
-          // A balance moved by a notice while the sheet is open shows the new figure.
-          account={accounts.find((a) => a.id === checking.id) ?? checking}
+          account={checkingNow}
+          deposit={
+            checkingNow.type === 'investment' &&
+            modeInvestments.some((i) => i.linkedAccountId === checkingNow.id)
+          }
           onClose={() => setChecking(null)}
         />
       )}
@@ -365,6 +396,7 @@ function LiveWallet({
   ownerLoanDebt,
   creditLines,
   reimburseDue,
+  equipment,
   split,
   invAccounts,
   defaultTargetId,
@@ -387,6 +419,8 @@ function LiveWallet({
   creditLines: LineOfCredit[];
   /** Unsettled 사업 대납: owed to me (personal), owed by the business (business). */
   reimburseDue: number;
+  /** The business's 설비 at book value; 0 for the personal ledger. */
+  equipment: number;
   split: CashSplit;
   invAccounts: Account[];
   defaultTargetId: string | null;
@@ -406,6 +440,7 @@ function LiveWallet({
     quotes,
     owedToMe: mode === 'personal' ? reimburseDue : 0,
     owedToOwner: mode === 'business' ? reimburseDue : 0,
+    equipment,
   });
   const cards = accounts.some((a) => a.type === 'card');
   const locLimit = creditLines.reduce((s, l) => s + l.limit, 0);
@@ -438,10 +473,13 @@ function LiveWallet({
       </section>
 
       <section className="grid grid-cols-2 gap-2 px-5 pb-3 pt-1 tabular-nums">
-        <SummaryRow label="바로 쓸 돈" value={split.spendableTotal} />
+        <SummaryRow label="통장·현금" value={split.spendableTotal} />
         {split.locked.length > 0 && <SummaryRow label="묶인 돈" value={split.lockedTotal} />}
         {(invAccounts.length > 0 || investments.length > 0) && (
           <SummaryRow label="투자" value={nw.investment} />
+        )}
+        {nw.equipment > 0 && (
+          <SummaryRow label={`설비 (감가 ${DEPRECIATION_YEARS}년 추정)`} value={nw.equipment} />
         )}
         {/* Owed on cards is negative; a card in credit after a refund adds. */}
         {cards && <SummaryRow label="카드 사용" value={nw.cardDebt} />}
@@ -561,7 +599,7 @@ function PnlCard({ nw }: { nw: NetWorth }) {
               className="tnum mt-1"
               style={{ color: 'var(--color-text-3)', fontSize: 10, fontWeight: 600 }}
             >
-              평단 {man(nw.pnl.cost)}만 → {man(nw.pnl.value)}만
+              원금 {man(nw.pnl.cost)}만 → 평가 {man(nw.pnl.value)}만
             </p>
           )}
         </div>
@@ -570,7 +608,7 @@ function PnlCard({ nw }: { nw: NetWorth }) {
   );
 }
 
-/** An investment account: its holdings live, plus 예수금, and how far it is from its target. */
+/** An investment account: its holdings live, plus confirmed 예수금, and how far it is from its target. */
 function InvestmentRow({
   account,
   nw,
@@ -595,7 +633,6 @@ function InvestmentRow({
   const maturity = locked ? maturityLabel(account.maturity) : null;
   const sub = [
     holdings > 0 ? `${holdings}개 종목` : account.bank,
-    holdings > 0 && account.balance !== 0 ? `예수금 ${fmtShort(account.balance)}원` : null,
     locked ? (maturity ?? '묶인 돈') : null,
   ]
     .filter(Boolean)
@@ -632,24 +669,42 @@ function InvestmentRow({
       {target > 0 && <TargetBar value={value} target={target} flow={flow} />}
     </>
   );
-  // With holdings the figure comes from the quotes; without, it is a typed balance to confirm.
-  return holdings > 0 ? (
-    <Link
-      href="/settings/investments"
-      className="tap block w-full rounded-2xl px-4 py-4 text-left"
-      style={{ background: 'var(--color-card)' }}
-    >
-      {body}
-    </Link>
-  ) : (
-    <button
-      type="button"
-      onClick={() => onCheck(account)}
-      className="tap block w-full rounded-2xl px-4 py-4 text-left"
-      style={{ background: 'var(--color-card)' }}
-    >
-      {body}
-    </button>
+  // Without holdings the figure is a typed balance to confirm.
+  if (holdings === 0) {
+    return (
+      <button
+        type="button"
+        onClick={() => onCheck(account)}
+        className="tap block w-full rounded-2xl px-4 py-4 text-left"
+        style={{ background: 'var(--color-card)' }}
+      >
+        {body}
+      </button>
+    );
+  }
+  // With holdings it comes from the quotes. The cash waiting beside them
+  // (예수금) is confirmed on its own, and counts from then on.
+  return (
+    <div className="rounded-2xl" style={{ background: 'var(--color-card)' }}>
+      <Link
+        href="/settings/investments"
+        className="tap block w-full rounded-2xl px-4 pb-2 pt-4 text-left"
+      >
+        {body}
+      </Link>
+      <button
+        type="button"
+        onClick={() => onCheck(account)}
+        className="tap flex w-full items-center gap-2 rounded-2xl px-4 pb-4 pt-2 text-left"
+      >
+        <span className="tnum min-w-0 flex-1 truncate" style={noteStyle}>
+          예수금 {short(account.balance)}원
+        </span>
+        <span className="shrink-0" style={subStyle}>
+          {countsDeposit(account) ? checkedAgo(account.checkedAt) : '확인 안 함'}
+        </span>
+      </button>
+    </div>
   );
 }
 
@@ -825,10 +880,13 @@ function ReimburseCard({
   label,
   owed,
   tone,
+  flag,
 }: {
   label: string;
   owed: OwnerOwed;
   tone: 'text' | 'danger';
+  /** When the two ledgers' records of the owner's loan disagree. */
+  flag?: string | null;
 }) {
   return (
     <Link
@@ -840,8 +898,9 @@ function ReimburseCard({
         <ArrowLeftRight size={20} strokeWidth={2.2} />
       </RoundIcon>
       <div className="min-w-0 flex-1">
-        <p className="truncate" style={titleStyle}>
-          {label}
+        <p className="flex items-center gap-1.5" style={titleStyle}>
+          <span className="truncate">{label}</span>
+          {flag && <Chip>{flag}</Chip>}
         </p>
         <p className="tnum truncate" style={subStyle}>
           {ownerOwedLine(owed)}
@@ -856,6 +915,27 @@ function ReimburseCard({
   );
 }
 
+/**
+ * 바로 쓸 돈 beside the 통장·현금 heading: those balances less what the
+ * cards owe — the figure home and the 돈 점검 show.
+ */
+function SpendableNote({ split }: { split: CashSplit }) {
+  return (
+    <span
+      className="tnum min-w-0 truncate pl-3"
+      style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+    >
+      바로 쓸 돈 {short(split.spendableNet)}
+      {split.cardOwed > 0 && (
+        <span style={{ color: 'var(--color-text-3)', fontWeight: 500 }}>
+          {' '}
+          · 카드값 {short(split.cardOwed)} 빼고
+        </span>
+      )}
+    </span>
+  );
+}
+
 /* ─── Balance check ────────────────────────────────────────────────────── */
 
 /**
@@ -864,10 +944,24 @@ function ReimburseCard({
  * row and stamps it too; undo takes the row back out and restores the earlier
  * stamp. The figure keeps its sign: a 마이너스 account, or a card in credit
  * after a refund, must not come back the other way round.
+ *
+ * For an investment account with holdings (`deposit`) the balance is its
+ * 예수금: confirming it, or correcting it, is what makes it count beside the
+ * holdings (depositConfirmed); undo takes that back too.
  */
-function BalanceSheet({ account, onClose }: { account: Account; onClose: () => void }) {
+function BalanceSheet({
+  account,
+  deposit = false,
+  onClose,
+}: {
+  account: Account;
+  deposit?: boolean;
+  onClose: () => void;
+}) {
   const toast = useToast();
   const isCard = account.type === 'card';
+  const shownLabel = isCard ? '앱 사용액' : deposit ? '앱 예수금' : '앱 잔액';
+  const actualLabel = isCard ? '실제 사용액' : deposit ? '실제 예수금' : '실제 잔액';
   // What the bank or card app shows. Until the user types, the field follows the
   // balance: one a notice moves while the sheet is open is not a correction.
   const shown = shownFigure(account);
@@ -882,7 +976,8 @@ function BalanceSheet({ account, onClose }: { account: Account; onClose: () => v
     const row = check.row;
     // The row first, so the stamp lands on the corrected balance.
     if (row) addTransactions([row]);
-    updateAccount(account.id, check.stamp);
+    const was = account.depositConfirmed;
+    updateAccount(account.id, deposit ? { ...check.stamp, depositConfirmed: true } : check.stamp);
     toast.show(
       row ? `보정했어요 (${row.amount > 0 ? '+' : '−'}${fmt(row.amount)}원)` : '확인했어요',
       {
@@ -891,7 +986,10 @@ function BalanceSheet({ account, onClose }: { account: Account; onClose: () => v
           label: '되돌리기',
           onClick: () => {
             if (row) removeTransaction(row.id);
-            updateAccount(account.id, check.unstamp);
+            updateAccount(
+              account.id,
+              deposit ? { ...check.unstamp, depositConfirmed: was } : check.unstamp,
+            );
           },
         },
       },
@@ -927,7 +1025,7 @@ function BalanceSheet({ account, onClose }: { account: Account; onClose: () => v
       >
         <div>
           <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}>
-            {isCard ? '앱 사용액' : '앱 잔액'}
+            {shownLabel}
           </p>
           <p
             className="tnum mt-0.5"
@@ -942,7 +1040,7 @@ function BalanceSheet({ account, onClose }: { account: Account; onClose: () => v
           </p>
         </div>
         <span style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}>
-          {checkedAgo(account.checkedAt)}
+          {deposit && !countsDeposit(account) ? '확인 안 함' : checkedAgo(account.checkedAt)}
         </span>
       </div>
 
@@ -951,7 +1049,7 @@ function BalanceSheet({ account, onClose }: { account: Account; onClose: () => v
           className="mb-1.5 block"
           style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
         >
-          {isCard ? '실제 사용액' : '실제 잔액'}
+          {actualLabel}
         </label>
         {/*
           The number pad has no minus key: ± keeps the sign — a 마이너스 balance,
@@ -979,7 +1077,7 @@ function BalanceSheet({ account, onClose }: { account: Account; onClose: () => v
             value={text ? fmt(Number(text)) : ''}
             onChange={(e) => setText(e.target.value.replace(/[^0-9]/g, ''))}
             placeholder="0"
-            aria-label={isCard ? '실제 사용액' : '실제 잔액'}
+            aria-label={actualLabel}
             className="tnum h-12 w-full min-w-0 rounded-xl px-4 outline-none"
             style={{
               background: 'var(--color-gray-100)',
