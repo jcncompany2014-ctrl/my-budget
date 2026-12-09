@@ -1,6 +1,6 @@
 'use client';
 
-import { isExpense } from '@/lib/format';
+import { fmt, isExpense } from '@/lib/format';
 import { KEYS } from '@/lib/storage-keys';
 import { createListStore, readStorageValue, writeStorageValue } from '@/lib/store-factory';
 import { sameShop } from '@/lib/subscriptions';
@@ -149,18 +149,20 @@ const nearAmount = (h: Hold, paid: number) => Math.abs(paid - h.amount) <= h.amo
 
 /**
  * Whether another hold still without its charge has a better claim to `t`
- * (made at `at`) than `h` has by amount alone: `t` is at that hold's shop, or
- * nearer that hold's amount — in the month after that hold was written down.
+ * (made at `at`) than `h` has, in the month after that hold was written down.
+ * Against `h`'s claim by amount alone: `t` is at that hold's shop, or nearer
+ * its amount. Against `h`'s claim at its shop (`shop`): `t` is at that hold's
+ * shop too, and nearer its amount — two holds for one shop ('애플 아이패드',
+ * '애플 아이폰') each take the charge of their own price.
  */
-function claimsBetter(o: Hold, h: Hold, t: Transaction, at: number): boolean {
+function claimsBetter(o: Hold, h: Hold, t: Transaction, at: number, shop = false): boolean {
   if (o.id === h.id || o.txId || !(o.amount > 0)) return false;
   const from = Date.parse(o.createdAt);
   if (!(at <= from + LINK_MS) || !couldPay(o, t, at, from)) return false;
   const paid = -t.amount;
-  return (
-    atShop(o, t, PAID_MAX) ||
-    (nearAmount(o, paid) && Math.abs(paid - o.amount) < Math.abs(paid - h.amount))
-  );
+  const nearer = Math.abs(paid - o.amount) < Math.abs(paid - h.amount);
+  if (shop) return nearer && atShop(o, t, PAID_MAX);
+  return atShop(o, t, PAID_MAX) || (nearAmount(o, paid) && nearer);
 }
 
 /**
@@ -168,7 +170,8 @@ function claimsBetter(o: Hold, h: Hold, t: Transaction, at: number): boolean {
  * charge that could have paid for the hold (couldPay: its ledger, not one the
  * user turned down; for a 대납 hold, one already filed as 대납) at the same
  * shop (name or brand), 90% to 120% of the amount, between the moment it was
- * written down and 24 hours later. A hold already answered — paid early, or
+ * written down and 24 hours later — unless another hold for that shop is
+ * nearer its amount. A hold already answered — paid early, or
  * `paidEarly: false` once the user said it wasn't — is left alone. Returns
  * `holds` itself when nothing changed.
  */
@@ -187,7 +190,14 @@ export function markPaidEarly(holds: Hold[], tx: readonly Transaction[]): Hold[]
     if (!(at >= lo && at < hi)) continue;
     for (const { h, from } of open) {
       if (paid.has(h.id) || at >= from + HOLD_MS) continue;
-      if (couldPay(h, t, at, from) && autoTakes(h, t) && atShop(h, t, AUTO_MAX)) paid.add(h.id);
+      if (
+        couldPay(h, t, at, from) &&
+        autoTakes(h, t) &&
+        atShop(h, t, AUTO_MAX) &&
+        !holds.some((o) => claimsBetter(o, h, t, at, true))
+      ) {
+        paid.add(h.id);
+      }
     }
   }
   if (paid.size === 0) return holds;
@@ -198,7 +208,8 @@ export function markPaidEarly(holds: Hold[], tx: readonly Transaction[]): Hold[]
  * The card charge that paid for a hold: a card-notice purchase that could
  * have (couldPay) at the shop it is named for, from 90% of the amount up to
  * twice it — with `auto`, when no one asked, 20% over and for a 대납 hold
- * only one already filed as 대납 — the first such. A hold
+ * only one already filed as 대납 — the first such that no other hold for the
+ * shop (`rivals`) is nearer in amount. A hold
  * is often named for the thing ('에어팟', paid at 'APPLE STORE'): with
  * `byAmount`, a charge within 10% of the amount in the month after it was
  * written down counts too, when it is the only one no other hold (`rivals`)
@@ -226,7 +237,7 @@ export function holdCharge(
     const at = Date.parse(t.date);
     if (!couldPay(h, t, at, from) || (opts.auto && !autoTakes(h, t))) continue;
     if (atShop(h, t, max)) {
-      if (at < shopAt) {
+      if (at < shopAt && !opts.rivals?.some((o) => claimsBetter(o, h, t, at, true))) {
         shop = t;
         shopAt = at;
       }
@@ -242,6 +253,30 @@ export function holdCharge(
   }
   return shop ?? (nears === 1 ? near : undefined);
 }
+
+/**
+ * What 살게요 finds already paid for a hold: the row that recorded it (its
+ * link, else holdCharge — at its shop, or by amount alone when no other hold
+ * has a better claim), 'paid' when the card paid it early but no row is found,
+ * else nothing: the purchase is entered by hand on /add, which asks about
+ * every charge it may have been. A 대납 hold's charge still in my own ledger
+ * is never taken here — filing it as 대납 moves it to the business ledger, so
+ * that waits for the user to say it was this purchase (/add asks).
+ */
+export function holdPaidBy(
+  h: Hold,
+  tx: readonly Transaction[],
+  holds: readonly Hold[],
+): Transaction | 'paid' | undefined {
+  const row =
+    (h.txId ? tx.find((t) => t.id === h.txId) : undefined) ??
+    holdCharge(h, tx, { byAmount: true, taken: linkedRows(holds, h.id), rivals: holds });
+  if (row && h.reimburse && !row.reimburse) return undefined;
+  return row ?? (h.paidEarly ? 'paid' : undefined);
+}
+
+/** '하이마트 1,150,000원' — the row a hold was linked to, as the toast names it. */
+export const chargeLabel = (t: Transaction): string => `${t.merchant} ${fmt(Math.abs(t.amount))}원`;
 
 /**
  * Card-notice purchases that may have paid for the hold, to ask about one by
@@ -274,6 +309,30 @@ export function holdChargeCandidates(
 }
 
 /**
+ * What /add asks about before a held purchase is entered by hand ('이 결제였나요?'):
+ * the card notice that already recorded the payment (`same`, the generic
+ * same-amount twin) — whatever hold it was linked to, unless the user turned
+ * it down for this one — then each charge it may have been
+ * (holdChargeCandidates, not one linked to another hold). Each once, at most 3.
+ */
+export function heldTwins(
+  h: Hold,
+  same: Transaction | undefined,
+  tx: readonly Transaction[],
+  holds: readonly Hold[],
+): Transaction[] {
+  const out: Transaction[] = [];
+  const asked = new Set<string>();
+  const first = same && !h.notTx?.includes(same.id) ? [same] : [];
+  for (const t of [...first, ...holdChargeCandidates(h, tx, linkedRows(holds, h.id))]) {
+    if (asked.has(t.id)) continue;
+    asked.add(t.id);
+    out.push(t);
+  }
+  return out.slice(0, 3);
+}
+
+/**
  * The change for a hold whose charge the user says was something else, or
  * whose decision is taken back: undecided and unlinked, the row (`row`, else
  * the linked one) remembered as not this purchase so nothing links it again,
@@ -290,16 +349,26 @@ export function unlinkPatch(h: Hold, row?: string): Partial<Hold> {
   };
 }
 
+/**
+ * The change for a hold whose linked charge the user said paid for another
+ * hold: unlinked, as unlinkPatch — but one let go stays let go, and counts as
+ * 참은 돈 again.
+ */
+export function releasePatch(h: Hold, row: string): Partial<Hold> {
+  const patch = unlinkPatch(h, row);
+  return h.decision === 'skip' ? { ...patch, decision: 'skip', decidedAt: h.decidedAt } : patch;
+}
+
 /** Rows already linked to a hold, other than the one with `id`. */
 export const linkedRows = (holds: readonly Hold[], id?: string): Set<string> =>
   new Set(holds.flatMap((h) => (h.id !== id && h.txId ? [h.txId] : [])));
 
 /**
  * Holds linked to the card charge that paid for them (holdCharge by shop, at
- * most 20% over the amount, within a month of writing them down): one still
- * undecided is decided '살게요' when the charge came, and one let go but bought
- * after all no longer counts as 참은 돈. Returns `holds` itself when nothing
- * changed.
+ * most 20% over the amount, within a month of writing them down, and not one
+ * another hold for the shop is nearer): one still undecided is decided '살게요'
+ * when the charge came, and one let go but bought after all no longer counts
+ * as 참은 돈. Returns `holds` itself when nothing changed.
  */
 export function linkCharges(holds: Hold[], tx: readonly Transaction[]): Hold[] {
   const open = holds
@@ -318,17 +387,21 @@ export function linkCharges(holds: Hold[], tx: readonly Transaction[]): Hold[] {
   if (pool.length === 0) return holds;
   const taken = linkedRows(holds);
   const found = new Map<string, Transaction>();
+  // The holds still without a charge; one linked in this pass claims no other.
+  const rivals = open.map((w) => w.h);
   let start = 0;
-  for (const { h, from } of open) {
+  for (let i = 0; i < open.length; i++) {
+    const { h, from } = open[i];
     while (start < pool.length && pool[start].at < from) start++;
     let end = start;
     while (end < pool.length && pool[end].at <= from + LINK_MS) end++;
     if (end === start) continue;
     const window = pool.slice(start, end).map((c) => c.t);
-    const t = holdCharge(h, window, { taken, auto: true });
+    const t = holdCharge(h, window, { taken, auto: true, rivals });
     if (!t) continue;
     taken.add(t.id);
     found.set(h.id, t);
+    rivals[i] = { ...h, txId: t.id };
   }
   if (found.size === 0) return holds;
   return holds.map((h) => {

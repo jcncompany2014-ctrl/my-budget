@@ -9,17 +9,16 @@ import TopBar from '@/components/TopBar';
 import Sheet from '@/components/ui/Sheet';
 import { fmt, fmtShort } from '@/lib/format';
 import {
-  holdCharge,
+  chargeLabel,
   holdLeftMs,
+  holdPaidBy,
   leftLabel,
   linkCharges,
-  linkedRows,
   markPaidEarly,
   skippedThisYear,
   unlinkPatch,
   useHolds,
 } from '@/lib/holds';
-import { fileAsBusiness } from '@/lib/inbox';
 import { useAllTransactions } from '@/lib/storage';
 import type { Hold, Transaction } from '@/lib/types';
 
@@ -113,40 +112,32 @@ export default function HoldsPage() {
     setOpenId(null);
     if (decision === 'buy') {
       // Paid by card already: it is in the ledger, and is not entered a second time.
-      // By amount alone, only a charge no other hold has a better claim to.
-      const paid =
-        (h.txId ? tx.find((t) => t.id === h.txId) : undefined) ??
-        holdCharge(h, tx, { byAmount: true, taken: linkedRows(marked, h.id), rivals: marked });
-      if (paid || h.paidEarly) {
-        update(h.id, {
-          decision,
-          decidedAt: new Date().toISOString(),
-          alternatives,
-          ...(paid ? { txId: paid.id } : {}),
-        });
-        // A 대납 hold's charge on my own card is the business's to pay back.
-        const unfile = h.reimburse && paid ? fileAsBusiness(paid.id) : null;
-        const said = !paid
-          ? '이미 결제됐어요'
-          : unfile
-            ? `사업 비용으로 옮겼어요 · ${paid.merchant}`
-            : `이미 기록돼 있어요 · ${paid.merchant}`;
-        // Not it: the charge is never linked to this hold again, and the purchase is entered.
-        toast.show(said, {
-          variant: 'success',
-          action: {
-            label: '아니에요',
-            onClick: () => {
-              unfile?.();
-              update(h.id, unlinkPatch(h, paid?.id));
-              enter(h);
-            },
-          },
-        });
+      // A 대납 hold's charge still in my ledger is asked about on the entry screen,
+      // which files it as 대납 once the user says it was this one.
+      const paid = holdPaidBy(h, tx, marked);
+      if (!paid) {
+        update(h.id, { alternatives });
+        enter(h);
         return;
       }
-      update(h.id, { alternatives });
-      enter(h);
+      const row = paid === 'paid' ? undefined : paid;
+      update(h.id, {
+        decision,
+        decidedAt: new Date().toISOString(),
+        alternatives,
+        ...(row ? { txId: row.id } : {}),
+      });
+      // Not it: the charge is never linked to this hold again, and the purchase is entered.
+      toast.show(row ? `이미 기록돼 있어요 · ${chargeLabel(row)}` : '이미 결제됐어요', {
+        variant: 'success',
+        action: {
+          label: '아니에요',
+          onClick: () => {
+            update(h.id, unlinkPatch(h, row?.id));
+            enter(h);
+          },
+        },
+      });
       return;
     }
     update(h.id, { decision, decidedAt: new Date().toISOString(), alternatives });

@@ -32,9 +32,18 @@ const DAY_WORDS = new Map([
   ['엊그제', 2],
 ]);
 
+/** 억, then a 만 group that may hold 천 and 백 ("2천5백만"), then 천 · 백 · the rest. */
+const SPELLED =
+  /^(?:(\d+(?:\.\d+)?)억)?(?:(?=\d)(?:(\d+(?:\.\d+)?)천)?(?:(\d+(?:\.\d+)?)백)?(\d+(?:\.\d+)?)?만)?(?:(\d+(?:\.\d+)?)천)?(?:(\d+(?:\.\d+)?)백)?(\d+)?$/;
+
+/** "2천5백" → 2,500: a number below 만, in 천, 백 and ones. */
+const belowMan = (thousands?: string, hundreds?: string, ones?: string) =>
+  Number(thousands ?? 0) * 1_000 + Number(hundreds ?? 0) * 100 + Number(ones ?? 0);
+
 /**
- * One token as an amount: "4500", "12,000원", "5천", "1만5천", "3.5만", "1억2000만",
- * "5천만", "1억5천만", "3백만".
+ * One token as an amount: "4500", "12,000원", "5천", "2천5백", "1만5천", "3.5만",
+ * "1억2000만", "5천만", "2천5백만", "1억5천만", "3백만". After 억 with no 만
+ * written, a 천 or 백 counts 만, as it is said: "1억5천" is 1억5천만.
  * `unit` tells a spelled-out amount from a bare number, which could be part of a name.
  */
 function readAmount(token: string): { value: number; unit: boolean } | null {
@@ -43,16 +52,17 @@ function readAmount(token: string): { value: number; unit: boolean } | null {
   if (won) s = s.slice(0, -1);
   if (!s) return null;
   if (/^\d+$/.test(s)) return { value: Number(s), unit: won };
-  const m = s.match(
-    /^(?:(\d+(?:\.\d+)?)억)?(?:(\d+(?:\.\d+)?)([천백])?만)?(?:(\d+(?:\.\d+)?)천)?(\d+)?$/,
-  );
-  if (!m || (m[1] === undefined && m[2] === undefined && m[4] === undefined)) return null;
-  const manTimes = m[3] === '천' ? 1_000 : m[3] === '백' ? 100 : 1;
+  const m = SPELLED.exec(s);
+  if (!m) return null;
+  const [, eok, manK, manH, manN, k, h, n] = m;
+  const man = manK !== undefined || manH !== undefined || manN !== undefined;
+  if (eok === undefined && !man && k === undefined && h === undefined) return null;
+  const spoken = eok !== undefined && !man && (k !== undefined || h !== undefined);
   const value = Math.round(
-    Number(m[1] ?? 0) * 100_000_000 +
-      Number(m[2] ?? 0) * manTimes * 10_000 +
-      Number(m[4] ?? 0) * 1_000 +
-      Number(m[5] ?? 0),
+    Number(eok ?? 0) * 100_000_000 +
+      (spoken
+        ? belowMan(k, h, n) * 10_000
+        : belowMan(manK, manH, manN) * 10_000 + belowMan(k, h, n)),
   );
   return value > 0 ? { value, unit: true } : null;
 }
@@ -156,8 +166,8 @@ export function parseQuickText(raw: string, now: Date = new Date()): QuickText |
     rest.push(t);
   }
 
-  // "1만 5천", "15만 3천원", "1억 2000만", "1억 5천만" — one amount spaced at 만
-  // or 억: the smaller part joins it, and "1만 8천 500" goes on at 천. Done after
+  // "1만 5천", "15만 3천원", "1억 2000만", "1억 5천" (1억5천만) — one amount spaced
+  // at 만 or 억: the smaller part joins it, and "1만 8천 500" goes on at 천. Done after
   // the balance words are dropped, so "사용가능 50만 3천원" stays a balance and a payment.
   let joinedAt = -1;
   for (let i = 0; i + 1 < rest.length; i++) {
@@ -200,13 +210,14 @@ export function parseQuickText(raw: string, now: Date = new Date()): QuickText |
   });
 
   // "스타벅스5천원", "CU1500" — the amount glued to the name. A two-digit tail
-  // without a unit is a name ("GS25", "이마트24").
+  // without a unit is a name ("GS25", "이마트24"). Never cut inside a number or
+  // just after one of its units: "2천5백만" is not "2천" and 5백만.
   let glued = '';
   if (pick === -1) {
     outer: for (let i = rest.length - 1; i >= 0; i--) {
       const t = rest[i];
       for (let cut = 1; cut < t.length; cut++) {
-        if (/[\d.,]/.test(t[cut - 1])) continue;
+        if (/[\d.,]/.test(t[cut - 1]) || /\d[\d.,]*[억만천백원]+$/.test(t.slice(0, cut))) continue;
         const a = readAmount(t.slice(cut));
         if (!a || (!a.unit && a.value < 100)) continue;
         pick = i;
