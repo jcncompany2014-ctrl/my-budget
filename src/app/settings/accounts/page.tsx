@@ -24,6 +24,7 @@ import EmptyState from '@/components/ui/EmptyState';
 import Sheet from '@/components/ui/Sheet';
 import { isLocked } from '@/lib/account-kinds';
 import { takeAccountToEdit, useAccounts } from '@/lib/accounts';
+import { editedFields, savedAccount } from '@/lib/balance-check';
 import { defaultCycleStart } from '@/lib/card-billing';
 import { namesIssuer } from '@/lib/card-notification';
 import { todayKey } from '@/lib/dates';
@@ -31,6 +32,7 @@ import { fmt } from '@/lib/format';
 import { cardLabel } from '@/lib/inbox-import';
 import { INSTITUTIONS, type Institution } from '@/lib/institutions';
 import { useInvestments } from '@/lib/investments';
+import { isOwnerLoanReceivable } from '@/lib/owner-ledger';
 import { useAllRecurring } from '@/lib/recurring';
 import { allTransactions } from '@/lib/storage';
 import type { Account, AccountType, RecurringItem } from '@/lib/types';
@@ -94,18 +96,9 @@ export default function AccountsSettingsPage() {
   }
 
   const handleSave = (draft: Account) => {
-    // Billing only means something on a card with a payment day.
-    const a: Account =
-      draft.type === 'card' && draft.billingDay
-        ? draft
-        : {
-            ...draft,
-            billingDay: undefined,
-            cycleStartDay: undefined,
-            billingAccountId: undefined,
-            autoBilling: undefined,
-            billingPostedThrough: undefined,
-          };
+    // Nothing the final kind doesn't have: billing without a payment day, a
+    // 주거래 or 묶인 돈 flag left from another kind.
+    const a = savedAccount(draft);
     // Auto payment counts from the moment it is switched on.
     if (a.autoBilling && !(editing?.autoBilling && !creating)) {
       a.billingPostedThrough = new Date().toISOString();
@@ -115,15 +108,10 @@ export default function AccountsSettingsPage() {
       toast.show('계좌 추가 완료', 'success');
     } else {
       // Only the fields changed in the sheet: while it was open a notice may
-      // have moved the balance or taught the account a card, and writing the
-      // whole draft back would undo that.
-      const before = editing as unknown as Record<string, unknown>;
-      const after = a as unknown as Record<string, unknown>;
-      const patch: Record<string, unknown> = {};
-      for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
-        if (after[k] !== before[k]) patch[k] = after[k];
-      }
-      update(a.id, patch as Partial<Account>);
+      // have moved the balance or taught the account a card, or a check stamped
+      // checkedAt, and writing the whole draft back would undo that. Turning
+      // 주거래 on takes it off the ledger's other accounts (updateAccount).
+      update(a.id, editedFields(editing, a));
       toast.show('계좌 수정 완료', 'success');
     }
     setEditing(null);
@@ -203,6 +191,7 @@ export default function AccountsSettingsPage() {
                     {a.type === 'card' && a.billingDay ? ` · 매월 ${a.billingDay}일 결제` : ''}
                     {a.main ? ' · 주거래' : ''}
                     {isLocked(a, recurring) ? ' · 묶인 돈' : ''}
+                    {a.scope === 'personal' && isOwnerLoanReceivable(a) ? ' · 사업자 대여금' : ''}
                   </p>
                   {a.type === 'card' && !a.billingDay && (
                     <p
@@ -216,7 +205,8 @@ export default function AccountsSettingsPage() {
                 <p
                   className="tnum text-[14px] font-bold"
                   style={{
-                    color: a.type === 'card' ? 'var(--color-danger)' : 'var(--color-text-1)',
+                    // Owed (a card, a 마이너스 account) is red; a paid-off card is not.
+                    color: a.balance < 0 ? 'var(--color-danger)' : 'var(--color-text-1)',
                   }}
                 >
                   {a.balance < 0 ? '−' : ''}
@@ -334,9 +324,14 @@ function AccountEditor({
   const balanceFor = (type: AccountType, balance: number) =>
     type === 'card' ? -Math.abs(balance) : draft.type === 'card' ? Math.abs(balance) : balance;
   const canLock = draft.type === 'bank' || draft.type === 'investment';
+  // 사업 여유비 is kept in the business account — a bank, or the seed 통장 kept as cash.
   const canTarget =
-    draft.type === 'investment' || (draft.type === 'bank' && draft.scope === 'business');
+    draft.type === 'investment' ||
+    ((draft.type === 'bank' || draft.type === 'cash') && draft.scope === 'business');
   const locked = canLock && isLocked(draft, recurring);
+  // Money lent to my own business: settled on 정산, counted once with what the business owes me.
+  const canOwnerLoan = draft.type === 'receivable' && draft.scope === 'personal';
+  const ownerLoan = canOwnerLoan && isOwnerLoanReceivable(draft);
   const balanceLabel = isCard
     ? '사용액 (갚을 돈)'
     : draft.type === 'receivable'
@@ -346,7 +341,9 @@ function AccountEditor({
         : '잔액';
 
   const changeType = (type: AccountType, patch: Partial<Account> = {}) => {
-    const balance = balanceFor(type, draft.balance);
+    // The same kind again (or a pick of the same kind) keeps the balance as it is —
+    // a card in credit after a refund must not turn into one that owes.
+    const balance = type === draft.type ? draft.balance : balanceFor(type, draft.balance);
     setNeg(type !== 'card' && balance < 0);
     setDraft({ ...draft, ...patch, type, balance });
   };
@@ -501,7 +498,21 @@ function AccountEditor({
         </div>
       </Field>
 
-      {draft.type === 'receivable' && (
+      {canOwnerLoan && (
+        <button
+          type="button"
+          onClick={() => setDraft({ ...draft, ownerLoan: !ownerLoan })}
+          className="tap mb-3 flex w-full items-center justify-between rounded-xl px-4 py-3"
+          style={{ background: 'var(--color-gray-100)' }}
+        >
+          <span style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}>
+            사업자 대여금 (내 사업에 빌려준 돈)
+          </span>
+          <SmallSwitch on={ownerLoan} />
+        </button>
+      )}
+
+      {draft.type === 'receivable' && !ownerLoan && (
         <div className="grid grid-cols-2 gap-2">
           <Field label="빌려준 날">
             <DateInput value={draft.lentAt} onChange={(v) => setDraft({ ...draft, lentAt: v })} />

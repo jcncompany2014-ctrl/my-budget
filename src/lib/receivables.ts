@@ -1,6 +1,7 @@
-import { localDayKey } from '@/lib/dates';
-import { isFriendReceivable } from '@/lib/owner-ledger';
-import type { Account, Transaction } from '@/lib/types';
+import { daysUntilKey, localDayKey } from '@/lib/dates';
+import { fmt, fmtShort } from '@/lib/format';
+import { isFriendReceivable, isOwnerLoanDebt, type OwnerOwed } from '@/lib/owner-ledger';
+import type { Account, Loan, Transaction } from '@/lib/types';
 
 /**
  * 빌려준 돈 — money lent to friends: receivable accounts other than the
@@ -46,17 +47,35 @@ export type Receivable = {
   since: string | null;
   /** The last repayment ('YYYY-MM-DD'), or null. */
   lastRepaid: string | null;
-  /** Calendar months from `since` to today; null without a date. */
+  /** Whole months from `since` to today (see monthsSince); null without a date. */
   months: number | null;
 };
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const validDay = (s: string | undefined) => (s && DAY.test(s) ? s : null);
 
-/** Calendar months from a 'YYYY-MM-DD' day to `today` (June 2025 → December 2026 = 18). */
+/**
+ * Whole months from a 'YYYY-MM-DD' day to `today`: a month counts once its day
+ * of the month has come round (2025-06-20 → 2026-12-09 = 17, as home reads it).
+ */
 export function monthsSince(day: string, today: Date = new Date()): number {
-  const [y, m] = day.split('-').map(Number);
-  return Math.max(0, (today.getFullYear() - y) * 12 + today.getMonth() + 1 - m);
+  const [y, m, d] = day.split('-').map(Number);
+  let months = (today.getFullYear() - y) * 12 + today.getMonth() + 1 - m;
+  if (today.getDate() < d) months -= 1;
+  return Math.max(0, months);
+}
+
+/**
+ * How long money has been out, the way home's 받을 돈 row reads it: '2년째'
+ * from 24 months, '17개월째' once a whole month has passed, '9일째' before
+ * that. Null on the day it was lent (or for a day still ahead) — nothing to say.
+ */
+export function ageLabel(since: string, today: Date = new Date()): string | null {
+  const months = monthsSince(since, today);
+  if (months >= 24) return `${Math.floor(months / 12)}년째`;
+  if (months >= 1) return `${months}개월째`;
+  const days = -daysUntilKey(since, today);
+  return days >= 1 ? `${days}일째` : null;
 }
 
 /** Oldest first; undated ones last; the larger amount first among equals. */
@@ -93,23 +112,21 @@ export type ReceivableSummary = {
   /** People who still owe something. */
   count: number;
   total: number;
-  /** Months since the oldest open loan; null when none is dated. */
-  oldestMonths: number | null;
+  /** The day the oldest open loan was lent ('YYYY-MM-DD'); null when none is dated. */
+  oldest: string | null;
 };
 
 export function receivableSummary(list: readonly Receivable[]): ReceivableSummary {
   let count = 0;
   let total = 0;
-  let oldestMonths: number | null = null;
+  let oldest: string | null = null;
   for (const r of list) {
     if (r.account.balance <= 0) continue;
     count += 1;
     total += r.account.balance;
-    if (r.months !== null && (oldestMonths === null || r.months > oldestMonths)) {
-      oldestMonths = r.months;
-    }
+    if (r.since && (oldest === null || r.since < oldest)) oldest = r.since;
   }
-  return { count, total, oldestMonths };
+  return { count, total, oldest };
 }
 
 /** 'M.D' within the year of `today`, 'YYYY.M.D' otherwise. */
@@ -117,9 +134,6 @@ export function shortDay(day: string, today: Date = new Date()): string {
   const [y, m, d] = day.split('-').map(Number);
   return y === today.getFullYear() ? `${m}.${d}` : `${y}.${m}.${d}`;
 }
-
-/** '18개월째', or '이번 달' for money lent this month. */
-export const monthsLabel = (months: number) => (months > 0 ? `${months}개월째` : '이번 달');
 
 /** The row's facts: '2025.06부터 · 상환 없음' or '2025.06부터 · 마지막 상환 12.20'. */
 export function receivableLine(r: Receivable, today: Date = new Date()): string {
@@ -145,4 +159,50 @@ export function promiseLine(a: Account, today: Date = new Date()): string | null
   if (!day) return null;
   const late = a.balance > 0 && day < localDayKey(today);
   return `약속 ${shortDay(day, today)}${late ? ' 지남' : ''}`;
+}
+
+/**
+ * Why '돌려받았어요' can't record `amount`, or null: more than is still owed
+ * would leave the friend owing less than nothing. (A wrong balance is fixed in
+ * the accounts editor; interest on top is income, not a repayment.)
+ */
+export function repayProblem(a: Pick<Account, 'balance'>, amount: number): string | null {
+  if (!(amount > 0)) return null;
+  const owed = Math.max(0, Math.round(a.balance));
+  return amount > owed ? `남은 ${fmt(owed)}원보다 많아요` : null;
+}
+
+/* ─── The owner's loan to the business ──────────────────────────────────── */
+
+/**
+ * '대여금 315만 · 대납 12만' — what the business owes its owner, in the words
+ * of /reimburse's header; a part that is zero is left out.
+ */
+export function ownerOwedLine(owed: OwnerOwed): string {
+  const parts: string[] = [];
+  if (owed.loans > 0) parts.push(`대여금 ${fmtShort(owed.loans)}`);
+  if (owed.reimburse > 0) parts.push(`대납 ${fmtShort(owed.reimburse)}`);
+  return parts.join(' · ');
+}
+
+/**
+ * A ledger's loans with the owner's loan to the business shown once. The
+ * business 대표 차입금 is the personal 사업자 대여금 seen from the other
+ * ledger: while that receivable is open the money is already inside
+ * 대표에게 갚을 돈 (ownerOwed), so the loan is not listed a second time —
+ * `inOwner` is its remaining balance, which moves from the loans total into
+ * that one. Without the personal side the loan stays a row of its own.
+ */
+export function loansBesideOwner(
+  loans: readonly Loan[],
+  owed: Pick<OwnerOwed, 'loans'>,
+): { listed: Loan[]; inOwner: number } {
+  if (!(owed.loans > 0)) return { listed: [...loans], inOwner: 0 };
+  const listed: Loan[] = [];
+  let inOwner = 0;
+  for (const l of loans) {
+    if (l.scope === 'business' && isOwnerLoanDebt(l)) inOwner += l.remaining;
+    else listed.push(l);
+  }
+  return { listed, inOwner };
 }

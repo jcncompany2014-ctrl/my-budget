@@ -16,6 +16,15 @@ import { IconDisplay } from '@/components/ui/IconPicker';
 import Sheet from '@/components/ui/Sheet';
 import { isLocked } from '@/lib/account-kinds';
 import { updateAccount, useAccounts } from '@/lib/accounts';
+import {
+  type BalanceCheck,
+  balanceCheck,
+  correctionAmount,
+  correctionRow,
+  shownBalance,
+  shownFigure,
+  storedBalance,
+} from '@/lib/balance-check';
 import { nextBill } from '@/lib/card-billing';
 import { computeMonthlyInterest, useCreditLines } from '@/lib/credit-lines';
 import { daysUntilKey, localDayKey } from '@/lib/dates';
@@ -23,10 +32,16 @@ import { fmt, fmtShort } from '@/lib/format';
 import { useInvestments } from '@/lib/investments';
 import { loanOutlook, useLoans } from '@/lib/loans';
 import { type CashSplit, computeNetWorth, type NetWorth, splitCash } from '@/lib/net-worth';
-import { isOwnerLoanDebt, isOwnerLoanReceivable } from '@/lib/owner-ledger';
+import { isOwnerLoanDebt, type OwnerOwed } from '@/lib/owner-ledger';
 import { usePrinciples } from '@/lib/principles';
 import { useHoldingQuotes } from '@/lib/quotes';
-import { friendReceivables, monthsLabel, receivableSummary } from '@/lib/receivables';
+import {
+  ageLabel,
+  friendReceivables,
+  loansBesideOwner,
+  ownerOwedLine,
+  receivableSummary,
+} from '@/lib/receivables';
 import { isActiveAt, useAllRecurring } from '@/lib/recurring';
 import { presetSearch } from '@/lib/search-view';
 import { addTransactions, removeTransaction, useAllTransactions } from '@/lib/storage';
@@ -39,7 +54,7 @@ import type {
   Scope,
   Transaction,
 } from '@/lib/types';
-import { useReimburseDue } from '@/lib/use-reimburse';
+import { useOwnerOwed } from '@/lib/use-reimburse';
 
 /* ─── Small formatters ─────────────────────────────────────────────────── */
 
@@ -67,6 +82,9 @@ function maturityLabel(day: string | undefined): string | null {
   return n > 0 ? `만기 D-${n}` : n === 0 ? '만기 오늘' : '만기 지남';
 }
 
+/** One stable empty list, so a card without rows keeps its memoized bill. */
+const NO_TX: readonly Transaction[] = [];
+
 export default function WalletPage() {
   const { accounts, ready } = useAccounts();
   const { items: loans, ready: loansReady } = useLoans();
@@ -75,7 +93,9 @@ export default function WalletPage() {
   const { items: recurring } = useAllRecurring();
   const { value: principles } = usePrinciples();
   const { tx: allTx } = useAllTransactions();
-  const reimburseDue = useReimburseDue();
+  // 대납 + 사업자 대여금: the figure /reimburse opens with. Net worth takes only
+  // the 대납 part — the 대여금 is already an account (personal) or a loan (business).
+  const owed = useOwnerOwed();
   const { mode } = useMode();
   const [checking, setChecking] = useState<Account | null>(null);
 
@@ -84,18 +104,28 @@ export default function WalletPage() {
     [investmentItems, mode],
   );
   const modeLoans = useMemo(() => loans.filter((l) => l.scope === mode), [loans, mode]);
+  // The owner's loan to the business is one sum seen from both ledgers: on the
+  // business side it sits inside 대표에게 갚을 돈, not a second time among the loans.
+  const loanSplit = useMemo(() => loansBesideOwner(modeLoans, owed), [modeLoans, owed]);
   const split = useMemo(() => splitCash(accounts, recurring), [accounts, recurring]);
   const groups = useMemo(() => {
     const invAccounts = accounts.filter((a) => a.type === 'investment');
+    const cards = accounts.filter((a) => a.type === 'card');
     // The one personal investment account without a target of its own follows 돈의 골격.
     const untargeted = invAccounts.filter((a) => a.scope === 'personal' && !a.target);
     return {
-      cards: accounts.filter((a) => a.type === 'card'),
+      cards,
       invAccounts,
+      // Which accounts the ledger pass reads, as values: a balance moving or a
+      // check being stamped does not send it over every row again.
+      cardIds: cards.map((a) => a.id).join('\n'),
+      invIds: invAccounts.map((a) => a.id).join('\n'),
       defaultTargetId: untargeted.length === 1 ? untargeted[0].id : null,
-      ownerLoans: accounts.filter((a) => isOwnerLoanReceivable(a) && a.balance !== 0),
-      // Business receivables (보증금 …) stay plain rows; friends are summed up.
-      otherReceivables: accounts.filter((a) => a.type === 'receivable' && a.scope === 'business'),
+      // Business receivables (보증금 …) stay plain rows; friends are summed up, and
+      // the personal 사업자 대여금 is inside 사업이 갚을 돈.
+      businessReceivables: accounts.filter(
+        (a) => a.type === 'receivable' && a.scope === 'business',
+      ),
     };
   }, [accounts]);
 
@@ -111,19 +141,29 @@ export default function WalletPage() {
   );
   const friendSum = useMemo(() => receivableSummary(friends), [friends]);
 
-  // What went into each investment account this month (transfers in − out).
-  const monthFlow = useMemo(() => {
-    const ids = new Set(groups.invAccounts.map((a) => a.id));
-    const out = new Map<string, number>();
-    if (ids.size === 0) return out;
+  // One pass over the ledger: each card's own rows (its bill reads nothing
+  // else) and what went into each investment account this month (transfers
+  // in − out).
+  const { cardIds: cardKey, invIds: invKey } = groups;
+  const ledger = useMemo(() => {
+    const cardIds = new Set(cardKey ? cardKey.split('\n') : []);
+    const invIds = new Set(invKey ? invKey.split('\n') : []);
+    const cardRows = new Map<string, Transaction[]>();
+    const monthFlow = new Map<string, number>();
+    if (cardIds.size === 0 && invIds.size === 0) return { cardRows, monthFlow };
     const month = localDayKey(new Date()).slice(0, 7);
     for (const t of allTx) {
-      if (!ids.has(t.acc) || !t.transferPairId) continue;
-      if (localDayKey(t.date).slice(0, 7) !== month) continue;
-      out.set(t.acc, (out.get(t.acc) ?? 0) + t.amount);
+      if (cardIds.has(t.acc)) {
+        const rows = cardRows.get(t.acc);
+        if (rows) rows.push(t);
+        else cardRows.set(t.acc, [t]);
+      } else if (invIds.has(t.acc) && t.transferPairId) {
+        if (localDayKey(t.date).slice(0, 7) !== month) continue;
+        monthFlow.set(t.acc, (monthFlow.get(t.acc) ?? 0) + t.amount);
+      }
     }
-    return out;
-  }, [groups.invAccounts, allTx]);
+    return { cardRows, monthFlow };
+  }, [cardKey, invKey, allTx]);
 
   // 정기 납입 into each account (적금 · 청약 · 공제), per month and per year.
   const inflow = useMemo(() => {
@@ -173,7 +213,7 @@ export default function WalletPage() {
       )}
 
       {split.locked.length > 0 && (
-        <Section title="저축·청약·공제">
+        <Section title="묶인 돈">
           {split.locked.map((a) => (
             <AccountCard
               key={a.id}
@@ -187,67 +227,63 @@ export default function WalletPage() {
     </>
   );
 
+  const oldestAge = friendSum.oldest ? ageLabel(friendSum.oldest) : null;
   const afterInvest = (
     <>
-      {mode === 'personal' &&
-        (reimburseDue > 0 || groups.ownerLoans.length > 0 || friends.length > 0) && (
-          <Section title="받을 돈">
-            {reimburseDue > 0 && (
-              <ReimburseCard label="사업 대납" amount={reimburseDue} tone="text" />
-            )}
-            {groups.ownerLoans.map((a) => (
-              <OwnerLoanRow key={a.id} name={a.name} amount={a.balance} />
-            ))}
-            {friends.length > 0 && (
-              <Link
-                href="/receivables"
-                className="tap flex items-center gap-3 rounded-2xl px-4 py-4"
-                style={{ background: 'var(--color-card)' }}
-              >
-                <RoundIcon>
-                  <HandCoins size={20} strokeWidth={2.2} />
-                </RoundIcon>
-                <div className="min-w-0 flex-1">
-                  <p style={titleStyle}>빌려준 돈</p>
-                  <p className="truncate" style={subStyle}>
-                    {friendSum.count > 0
-                      ? `친구 ${friendSum.count}명${
-                          friendSum.oldestMonths !== null
-                            ? ` · 가장 오래된 ${monthsLabel(friendSum.oldestMonths)}`
-                            : ''
-                        }`
-                      : '다 받았어요'}
-                  </p>
-                </div>
-                <Money value={friendSum.total} sign="never" style={amountStyle} />
-              </Link>
-            )}
-          </Section>
-        )}
-
-      {mode === 'business' && groups.otherReceivables.length > 0 && (
+      {mode === 'personal' && (owed.total > 0 || friends.length > 0) && (
         <Section title="받을 돈">
-          {groups.otherReceivables.map((a) => (
+          {owed.total > 0 && <ReimburseCard label="사업이 갚을 돈" owed={owed} tone="text" />}
+          {friends.length > 0 && (
+            <Link
+              href="/receivables"
+              className="tap flex items-center gap-3 rounded-2xl px-4 py-4"
+              style={{ background: 'var(--color-card)' }}
+            >
+              <RoundIcon>
+                <HandCoins size={20} strokeWidth={2.2} />
+              </RoundIcon>
+              <div className="min-w-0 flex-1">
+                <p style={titleStyle}>빌려준 돈</p>
+                <p className="truncate" style={subStyle}>
+                  {friendSum.count > 0
+                    ? `친구 ${friendSum.count}명${oldestAge ? ` · 가장 오래된 ${oldestAge}` : ''}`
+                    : '다 받았어요'}
+                </p>
+              </div>
+              <Money value={friendSum.total} sign="never" style={amountStyle} />
+            </Link>
+          )}
+        </Section>
+      )}
+
+      {mode === 'business' && groups.businessReceivables.length > 0 && (
+        <Section title="받을 돈">
+          {groups.businessReceivables.map((a) => (
             <AccountCard key={a.id} account={a} onCheck={setChecking} />
           ))}
         </Section>
       )}
 
-      {mode === 'business' && reimburseDue > 0 && (
+      {mode === 'business' && owed.total > 0 && (
         <Section title="갚을 돈">
-          <ReimburseCard label="대표 대납" amount={reimburseDue} tone="danger" />
+          <ReimburseCard label="대표에게 갚을 돈" owed={owed} tone="danger" />
         </Section>
       )}
 
       {groups.cards.length > 0 && (
         <Section title="카드">
           {groups.cards.map((a) => (
-            <CardRow key={a.id} card={a} tx={allTx} onCheck={setChecking} />
+            <CardRow
+              key={a.id}
+              card={a}
+              rows={ledger.cardRows.get(a.id) ?? NO_TX}
+              onCheck={setChecking}
+            />
           ))}
         </Section>
       )}
 
-      {(modeLoans.length > 0 || creditLines.length > 0) && (
+      {(loanSplit.listed.length > 0 || creditLines.length > 0) && (
         <Section
           title="대출"
           right={
@@ -259,7 +295,7 @@ export default function WalletPage() {
             </Link>
           }
         >
-          {modeLoans.map((l) => (
+          {loanSplit.listed.map((l) => (
             <LoanRow key={l.id} loan={l} />
           ))}
           {creditLines.map((l) => (
@@ -292,13 +328,15 @@ export default function WalletPage() {
         accounts={accounts}
         investments={modeInvestments}
         loans={modeLoans}
+        listedLoans={loanSplit.listed.length}
+        ownerLoanDebt={loanSplit.inOwner}
         creditLines={creditLines}
-        reimburseDue={reimburseDue}
+        reimburseDue={owed.reimburse}
         split={split}
         invAccounts={groups.invAccounts}
         defaultTargetId={groups.defaultTargetId}
         investTarget={principles.investTarget}
-        monthFlow={monthFlow}
+        monthFlow={ledger.monthFlow}
         recurring={recurring}
         onCheck={setChecking}
         beforeInvest={beforeInvest}
@@ -323,6 +361,8 @@ function LiveWallet({
   accounts,
   investments,
   loans,
+  listedLoans,
+  ownerLoanDebt,
   creditLines,
   reimburseDue,
   split,
@@ -337,9 +377,15 @@ function LiveWallet({
 }: {
   mode: Scope;
   accounts: Account[];
-  investments: Investment[];
+  /** Every loan of the ledger — net worth counts them all. */
   loans: Loan[];
+  /** How many of them the 대출 list shows. */
+  listedLoans: number;
+  /** What the business owes on the owner's loan, shown with 대표에게 갚을 돈 rather than 대출. */
+  ownerLoanDebt: number;
+  investments: Investment[];
   creditLines: LineOfCredit[];
+  /** Unsettled 사업 대납: owed to me (personal), owed by the business (business). */
   reimburseDue: number;
   split: CashSplit;
   invAccounts: Account[];
@@ -363,6 +409,9 @@ function LiveWallet({
   });
   const cards = accounts.some((a) => a.type === 'card');
   const locLimit = creditLines.reduce((s, l) => s + l.limit, 0);
+  // The tiles add up to 순자산: each is what it adds (or takes away, negative).
+  const bankLoans = nw.loanDebt - ownerLoanDebt;
+  const toOwner = nw.ownerPayable + ownerLoanDebt;
 
   return (
     <>
@@ -389,29 +438,22 @@ function LiveWallet({
       </section>
 
       <section className="grid grid-cols-2 gap-2 px-5 pb-3 pt-1 tabular-nums">
-        <SummaryRow label="바로 쓸 돈" value={split.spendableTotal} tone="text" />
-        {split.locked.length > 0 && (
-          <SummaryRow label="묶인 돈" value={split.lockedTotal} tone="text" />
-        )}
+        <SummaryRow label="바로 쓸 돈" value={split.spendableTotal} />
+        {split.locked.length > 0 && <SummaryRow label="묶인 돈" value={split.lockedTotal} />}
         {(invAccounts.length > 0 || investments.length > 0) && (
-          <SummaryRow label="투자" value={nw.investment} tone="text" />
+          <SummaryRow label="투자" value={nw.investment} />
         )}
-        {cards && (
-          <SummaryRow label="카드 사용" value={Math.abs(nw.cardDebt)} tone="danger" prefix="−" />
+        {/* Owed on cards is negative; a card in credit after a refund adds. */}
+        {cards && <SummaryRow label="카드 사용" value={nw.cardDebt} />}
+        {(listedLoans > 0 || bankLoans !== 0) && (
+          <SummaryRow label="대출 잔액" value={-bankLoans} />
         )}
-        {loans.length > 0 && (
-          <SummaryRow label="대출 잔액" value={nw.loanDebt} tone="danger" prefix="−" />
-        )}
-        {nw.receivable > 0 && <SummaryRow label="받을 돈" value={nw.receivable} tone="text" />}
-        {nw.ownerPayable > 0 && (
-          <SummaryRow label="대표 대납" value={nw.ownerPayable} tone="danger" prefix="−" />
-        )}
+        {nw.receivable !== 0 && <SummaryRow label="받을 돈" value={nw.receivable} />}
+        {toOwner !== 0 && <SummaryRow label="대표에게 갚을 돈" value={-toOwner} />}
         {nw.creditLineUsed > 0 && (
           <SummaryRow
             label={`마이너스 사용 (한도 ${fmtShort(locLimit)})`}
-            value={nw.creditLineUsed}
-            tone="danger"
-            prefix="−"
+            value={-nw.creditLineUsed}
           />
         )}
       </section>
@@ -659,17 +701,22 @@ function targetNote(value: number, target: number): string {
   return `목표 ${man(value)}/${man(target)}만 · ${Math.max(0, Math.round((value / target) * 100))}%`;
 }
 
-/** A card: its next bill, what 할부 is left after it, and when its balance was last confirmed. */
+/**
+ * A card: its next bill (the card company's own figure when it announced one
+ * for that payment day), what 할부 is left after it, and when its balance was
+ * last confirmed.
+ */
 function CardRow({
   card,
-  tx,
+  rows,
   onCheck,
 }: {
   card: Account;
-  tx: Transaction[];
+  /** This card's rows only — its bill reads nothing else. */
+  rows: readonly Transaction[];
   onCheck: (a: Account) => void;
 }) {
-  const bill = useMemo(() => nextBill(card, tx), [tx, card]);
+  const bill = useMemo(() => nextBill(card, rows), [rows, card]);
   const note = bill
     ? `${md(bill.payDate)} 결제 ${bill.closed ? '' : '현재 '}${fmt(bill.amount)}원${
         bill.installmentLeft > 0 ? ` · 할부 남은 ${fmt(bill.installmentLeft)}원` : ''
@@ -769,36 +816,18 @@ function CreditLineRow({ line }: { line: LineOfCredit }) {
   );
 }
 
-/** 사업자 대여금 — settled with the business on /reimburse, not here. */
-function OwnerLoanRow({ name, amount }: { name: string; amount: number }) {
-  return (
-    <Link
-      href="/reimburse"
-      className="tap flex items-center gap-3 rounded-2xl px-4 py-4"
-      style={{ background: 'var(--color-card)' }}
-    >
-      <RoundIcon>
-        <ArrowLeftRight size={20} strokeWidth={2.2} />
-      </RoundIcon>
-      <div className="min-w-0 flex-1">
-        <p className="truncate" style={titleStyle}>
-          {name}
-        </p>
-        <p style={subStyle}>정산 →</p>
-      </div>
-      <Money value={amount} sign="auto" style={amountStyle} />
-    </Link>
-  );
-}
-
-/** Unsettled 사업 대납 — opens the 정산 screen. */
+/**
+ * What the business owes its owner — 대납 and 사업자 대여금 in one figure, the
+ * one /reimburse opens with — owed to me on the personal side, owed by the
+ * business on the other. Opens the 정산 screen.
+ */
 function ReimburseCard({
   label,
-  amount,
+  owed,
   tone,
 }: {
   label: string;
-  amount: number;
+  owed: OwnerOwed;
   tone: 'text' | 'danger';
 }) {
   return (
@@ -811,11 +840,15 @@ function ReimburseCard({
         <ArrowLeftRight size={20} strokeWidth={2.2} />
       </RoundIcon>
       <div className="min-w-0 flex-1">
-        <p style={titleStyle}>{label}</p>
-        <p style={subStyle}>정산 대기</p>
+        <p className="truncate" style={titleStyle}>
+          {label}
+        </p>
+        <p className="tnum truncate" style={subStyle}>
+          {ownerOwedLine(owed)}
+        </p>
       </div>
       <Money
-        value={tone === 'danger' ? -amount : amount}
+        value={tone === 'danger' ? -owed.total : owed.total}
         sign={tone === 'danger' ? 'negative' : 'never'}
         style={tone === 'danger' ? debtStyle : amountStyle}
       />
@@ -826,69 +859,48 @@ function ReimburseCard({
 /* ─── Balance check ────────────────────────────────────────────────────── */
 
 /**
- * Confirm a balance against the bank or card app: '맞아요' only records that
- * it was checked; a different figure posts a 잔액 보정 row (and counts as
- * checked too). Non-card balances keep their sign — a 마이너스 account must
- * not come back positive.
+ * Confirm a balance against the bank or card app — the same check the 돈 점검
+ * makes. '맞아요' stamps `checkedAt`; a different figure posts one 잔액 보정
+ * row and stamps it too; undo takes the row back out and restores the earlier
+ * stamp. The figure keeps its sign: a 마이너스 account, or a card in credit
+ * after a refund, must not come back the other way round.
  */
 function BalanceSheet({ account, onClose }: { account: Account; onClose: () => void }) {
   const toast = useToast();
   const isCard = account.type === 'card';
-  const [initial] = useState(() => ({
-    text: String(Math.round(isCard ? Math.max(0, -account.balance) : Math.abs(account.balance))),
-    neg: !isCard && account.balance < 0,
-  }));
-  const [text, setText] = useState(initial.text);
-  const [neg, setNeg] = useState(initial.neg);
-  const actual = Number(text) || 0;
-  const target = isCard || neg ? -actual : actual;
-  const diff = Math.round((target - account.balance) * 100) / 100;
-  const dirty = text !== initial.text || neg !== initial.neg;
+  // What the bank or card app shows. Until the user types, the field follows the
+  // balance: one a notice moves while the sheet is open is not a correction.
+  const shown = shownFigure(account);
+  const [typedText, setText] = useState<string | null>(null);
+  const [typedNeg, setNeg] = useState<boolean | null>(null);
+  const text = typedText ?? String(shown.won);
+  const neg = typedNeg ?? shown.neg;
+  const typed = (neg ? -1 : 1) * (Number(text) || 0);
+  const diff = correctionAmount(account, storedBalance(account, typed));
 
-  const stamp = (prev: string | undefined, undo?: () => void) => ({
-    label: '되돌리기',
-    onClick: () => {
-      undo?.();
-      updateAccount(account.id, { checkedAt: prev });
-    },
-  });
-
-  const confirm = () => {
-    const prev = account.checkedAt;
-    updateAccount(account.id, { checkedAt: new Date().toISOString() });
-    toast.show('확인했어요', { variant: 'success', action: stamp(prev) });
-    onClose();
-  };
-
-  const correct = () => {
-    if (Math.round(diff) === 0) {
-      confirm();
-      return;
-    }
-    const prev = account.checkedAt;
-    const row: Transaction = {
-      id: 'corr-' + Date.now().toString(36),
-      date: new Date().toISOString(),
-      amount: diff,
-      // Not income or spending — it only brings the app in line with the bank.
-      cat: 'adjust',
-      merchant: '잔액 보정',
-      memo: `${signed(account.balance)} → ${signed(target)}`,
-      acc: account.id,
-      scope: account.scope,
-    };
-    addTransactions([row]);
-    updateAccount(account.id, { checkedAt: new Date().toISOString() });
-    toast.show(`보정했어요 (${diff > 0 ? '+' : '−'}${fmt(diff)}원)`, {
-      variant: 'success',
-      durationMs: 5000,
-      action: stamp(prev, () => removeTransaction(row.id)),
-    });
+  const write = (check: BalanceCheck) => {
+    const row = check.row;
+    // The row first, so the stamp lands on the corrected balance.
+    if (row) addTransactions([row]);
+    updateAccount(account.id, check.stamp);
+    toast.show(
+      row ? `보정했어요 (${row.amount > 0 ? '+' : '−'}${fmt(row.amount)}원)` : '확인했어요',
+      {
+        variant: 'success',
+        action: {
+          label: '되돌리기',
+          onClick: () => {
+            if (row) removeTransaction(row.id);
+            updateAccount(account.id, check.unstamp);
+          },
+        },
+      },
+    );
     onClose();
   };
 
   return (
-    <Sheet open onClose={onClose} title={account.name} keep={dirty}>
+    <Sheet open onClose={onClose} title={account.name} keep={diff !== 0}>
       <Link
         href="/search"
         onClick={() => presetSearch({ acc: account.id })}
@@ -920,12 +932,13 @@ function BalanceSheet({ account, onClose }: { account: Account; onClose: () => v
           <p
             className="tnum mt-0.5"
             style={{
-              color: isCard || account.balance < 0 ? 'var(--color-danger)' : 'var(--color-text-1)',
+              // Owed on a card, a 마이너스 account: red. A card in credit reads −, plainly.
+              color: account.balance < 0 ? 'var(--color-danger)' : 'var(--color-text-1)',
               fontSize: 'var(--text-base)',
               fontWeight: 700,
             }}
           >
-            {isCard ? fmt(Math.max(0, -account.balance)) : signed(account.balance)}원
+            {signed(shownBalance(account))}원
           </p>
         </div>
         <span style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}>
@@ -940,23 +953,25 @@ function BalanceSheet({ account, onClose }: { account: Account; onClose: () => v
         >
           {isCard ? '실제 사용액' : '실제 잔액'}
         </label>
+        {/*
+          The number pad has no minus key: ± keeps the sign — a 마이너스 balance,
+          or a card's amount in credit after a refund.
+        */}
         <div className="flex gap-2">
-          {!isCard && (
-            <button
-              type="button"
-              onClick={() => setNeg(!neg)}
-              aria-label={neg ? '마이너스 잔액' : '플러스 잔액'}
-              className="tap h-12 w-12 shrink-0 rounded-xl"
-              style={{
-                background: neg ? 'var(--color-danger-soft)' : 'var(--color-gray-100)',
-                color: neg ? 'var(--color-danger)' : 'var(--color-text-2)',
-                fontSize: 'var(--text-lg)',
-                fontWeight: 800,
-              }}
-            >
-              {neg ? '−' : '+'}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setNeg(!neg)}
+            aria-label={neg ? '마이너스' : '플러스'}
+            className="tap h-12 w-12 shrink-0 rounded-xl"
+            style={{
+              background: neg ? 'var(--color-danger-soft)' : 'var(--color-gray-100)',
+              color: neg ? 'var(--color-danger)' : 'var(--color-text-2)',
+              fontSize: 'var(--text-lg)',
+              fontWeight: 800,
+            }}
+          >
+            {neg ? '−' : '+'}
+          </button>
           <input
             type="text"
             inputMode="numeric"
@@ -964,6 +979,7 @@ function BalanceSheet({ account, onClose }: { account: Account; onClose: () => v
             value={text ? fmt(Number(text)) : ''}
             onChange={(e) => setText(e.target.value.replace(/[^0-9]/g, ''))}
             placeholder="0"
+            aria-label={isCard ? '실제 사용액' : '실제 잔액'}
             className="tnum h-12 w-full min-w-0 rounded-xl px-4 outline-none"
             style={{
               background: 'var(--color-gray-100)',
@@ -975,7 +991,7 @@ function BalanceSheet({ account, onClose }: { account: Account; onClose: () => v
         </div>
       </div>
 
-      {Math.round(diff) !== 0 && (
+      {diff !== 0 && (
         <p
           className="tnum mt-2"
           style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
@@ -985,14 +1001,16 @@ function BalanceSheet({ account, onClose }: { account: Account; onClose: () => v
         </p>
       )}
 
+      {/* A typed figure that differs is a correction; '맞아요' is for the balance as it is. */}
       <div className="mt-4 flex gap-2">
         <button
           type="button"
-          onClick={confirm}
+          disabled={diff !== 0}
+          onClick={() => write(balanceCheck(account))}
           className="tap h-12 flex-1 rounded-xl"
           style={{
             background: 'var(--color-gray-100)',
-            color: 'var(--color-text-1)',
+            color: diff === 0 ? 'var(--color-text-1)' : 'var(--color-text-4)',
             fontSize: 'var(--text-sm)',
             fontWeight: 700,
           }}
@@ -1001,12 +1019,14 @@ function BalanceSheet({ account, onClose }: { account: Account; onClose: () => v
         </button>
         <button
           type="button"
-          disabled={Math.round(diff) === 0}
-          onClick={correct}
+          disabled={diff === 0}
+          onClick={() =>
+            write(balanceCheck(account, correctionRow(account, storedBalance(account, typed))))
+          }
           className="tap h-12 flex-1 rounded-xl"
           style={{
-            background: Math.round(diff) !== 0 ? 'var(--color-primary)' : 'var(--color-gray-200)',
-            color: Math.round(diff) !== 0 ? '#fff' : 'var(--color-text-4)',
+            background: diff !== 0 ? 'var(--color-primary)' : 'var(--color-gray-200)',
+            color: diff !== 0 ? '#fff' : 'var(--color-text-4)',
             fontSize: 'var(--text-sm)',
             fontWeight: 700,
           }}
@@ -1087,17 +1107,8 @@ function Section({
   );
 }
 
-function SummaryRow({
-  label,
-  value,
-  tone,
-  prefix,
-}: {
-  label: string;
-  value: number;
-  tone: 'text' | 'danger';
-  prefix?: string;
-}) {
+/** One tile: what it adds to 순자산 — a debt is negative and red, nothing owed is a plain 0원. */
+function SummaryRow({ label, value }: { label: string; value: number }) {
   const v = Math.round(value);
   return (
     <div className="rounded-2xl px-4 py-3" style={{ background: 'var(--color-card)' }}>
@@ -1112,16 +1123,11 @@ function SummaryRow({
         style={{
           fontSize: 'var(--text-base)',
           fontWeight: 800,
-          // Nothing owed is not a red "−0원"; a negative balance is.
-          color:
-            (tone === 'danger' && v !== 0) || (tone === 'text' && v < 0)
-              ? 'var(--color-danger)'
-              : 'var(--color-text-1)',
+          color: v < 0 ? 'var(--color-danger)' : 'var(--color-text-1)',
           letterSpacing: '-0.01em',
         }}
       >
-        {tone === 'danger' ? (v !== 0 ? (prefix ?? '') : '') : v < 0 ? '−' : ''}
-        {fmt(v)}원
+        {signed(v)}원
       </p>
     </div>
   );
