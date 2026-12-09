@@ -116,14 +116,28 @@ export default function CreditLinePage() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <p
-                        className="truncate"
+                        className="flex items-center gap-1.5"
                         style={{
                           color: 'var(--color-text-1)',
                           fontSize: 'var(--text-base)',
                           fontWeight: 700,
                         }}
                       >
-                        {l.name}
+                        <span className="truncate">{l.name}</span>
+                        {/* Without a rate the interest below is not worked out. */}
+                        {!(l.rate > 0) && (
+                          <span
+                            className="shrink-0 rounded-full px-2 py-0.5"
+                            style={{
+                              background: 'var(--color-gray-100)',
+                              color: 'var(--color-text-2)',
+                              fontSize: 10,
+                              fontWeight: 800,
+                            }}
+                          >
+                            조건 미입력
+                          </span>
+                        )}
                       </p>
                       <p
                         className="truncate"
@@ -149,7 +163,7 @@ export default function CreditLinePage() {
                         className="tnum mt-0.5"
                         style={{ color: 'var(--color-text-3)', fontSize: 10, fontWeight: 600 }}
                       >
-                        월 이자 약 {fmt(monthlyInterest)}원
+                        {l.rate > 0 ? `월 이자 약 ${fmt(monthlyInterest)}원` : '월 이자 —'}
                       </p>
                     </div>
                   </div>
@@ -265,7 +279,9 @@ function Editor({
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState(item);
-  const { accounts } = useAccounts();
+  const { accounts: all } = useAccounts();
+  // Interest leaves a bank account (or cash) — never a card or money owed to me.
+  const accounts = all.filter((a) => a.type === 'bank' || a.type === 'cash');
   const valid = draft.name.trim().length > 0 && draft.limit > 0;
   const monthlyInterest = computeMonthlyInterest(draft.used, draft.rate);
 

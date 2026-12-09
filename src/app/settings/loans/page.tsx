@@ -2,7 +2,7 @@
 
 import { Banknote } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMode } from '@/components/ModeProvider';
 import Money from '@/components/Money';
 import { useToast } from '@/components/Toast';
@@ -15,7 +15,15 @@ import Sheet from '@/components/ui/Sheet';
 import { useAccounts } from '@/lib/accounts';
 import { dayKeyOffset, localDayKey, parseLocalDay, todayKey } from '@/lib/dates';
 import { fmt } from '@/lib/format';
-import { computeMonthlyPayment, nextLoanDue, paymentEvery, useLoans } from '@/lib/loans';
+import {
+  computeMonthlyPayment,
+  nextLoanDue,
+  paymentEvery,
+  schedule,
+  termsMissing,
+  useLoans,
+} from '@/lib/loans';
+import { isOwnerLoanDebt } from '@/lib/owner-ledger';
 import type { Loan } from '@/lib/types';
 
 const COLORS = ['#3182F6', '#00B956', '#F472B6', '#FF8A1F', '#8B5CF6', '#14B8A6'];
@@ -121,14 +129,15 @@ export default function LoansPage() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <p
-                        className="truncate"
+                        className="flex items-center gap-1.5"
                         style={{
                           color: 'var(--color-text-1)',
                           fontSize: 'var(--text-base)',
                           fontWeight: 700,
                         }}
                       >
-                        {l.name}
+                        <span className="truncate">{l.name}</span>
+                        {!isOwnerLoanDebt(l) && termsMissing(l) && <MissingChip />}
                       </p>
                       <p
                         className="truncate"
@@ -311,10 +320,11 @@ function LoanEditor({
   return (
     <Sheet open onClose={onCancel} keep={draft !== loan}>
       <h2
-        className="mb-4"
+        className="mb-4 flex items-center gap-2"
         style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
       >
         {isNew ? '대출 추가' : '대출 편집'}
+        {!isNew && !isOwnerLoanDebt(draft) && termsMissing(draft) && <MissingChip />}
       </h2>
 
       <Field label="아이콘">
@@ -438,7 +448,7 @@ function LoanEditor({
         </div>
       </Field>
 
-      {every > 1 && (
+      {every > 1 ? (
         <Field label="다음 납부일">
           <DateInput
             value={draft.paymentAnchor ?? ''}
@@ -450,6 +460,35 @@ function LoanEditor({
                 paymentDay: v ? parseLocalDay(v).getDate() : draft.paymentDay,
               })
             }
+          />
+        </Field>
+      ) : (
+        // The schedule needs the day even when payments are not posted automatically.
+        <Field label="납부일 (1-31)">
+          <input
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={31}
+            value={draft.paymentDay ?? ''}
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                // Empty stays empty while typing — snapping to 1 made "5" impossible to enter.
+                paymentDay:
+                  e.target.value === ''
+                    ? undefined
+                    : Math.min(31, Math.max(1, Number(e.target.value) || 1)),
+              })
+            }
+            placeholder="예) 25"
+            className="tnum h-12 w-full rounded-xl px-4 outline-none"
+            style={{
+              background: 'var(--color-gray-100)',
+              color: 'var(--color-text-1)',
+              fontSize: 'var(--text-base)',
+              fontWeight: 500,
+            }}
           />
         </Field>
       )}
@@ -522,34 +561,6 @@ function LoanEditor({
 
       {draft.autoPayment && (
         <>
-          <Field label={every > 1 ? '납부일 (1-31)' : '결제일 (1-31)'}>
-            <input
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={31}
-              value={draft.paymentDay ?? ''}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  // Empty stays empty while typing — snapping to 1 made "5" impossible to enter.
-                  paymentDay:
-                    e.target.value === ''
-                      ? undefined
-                      : Math.min(31, Math.max(1, Number(e.target.value) || 1)),
-                })
-              }
-              placeholder="예) 25"
-              className="tnum h-12 w-full rounded-xl px-4 outline-none"
-              style={{
-                background: 'var(--color-gray-100)',
-                color: 'var(--color-text-1)',
-                fontSize: 'var(--text-base)',
-                fontWeight: 500,
-              }}
-            />
-          </Field>
-
           <Field label="출금 계좌">
             <div className="flex gap-2 overflow-x-auto pb-1">
               {accounts.length === 0 ? (
@@ -578,6 +589,8 @@ function LoanEditor({
           </Field>
         </>
       )}
+
+      {!isOwnerLoanDebt(draft) && <ScheduleTable loan={draft} />}
 
       <div className="mt-4 flex gap-2">
         {onDelete && (
@@ -624,6 +637,94 @@ function LoanEditor({
         </button>
       </div>
     </Sheet>
+  );
+}
+
+/** Rate 0 or no payment day: the schedule and the wallet's figures are not worked out. */
+function MissingChip() {
+  return (
+    <span
+      className="shrink-0 rounded-full px-2 py-0.5"
+      style={{
+        background: 'var(--color-gray-100)',
+        color: 'var(--color-text-2)',
+        fontSize: 10,
+        fontWeight: 800,
+      }}
+    >
+      조건 미입력
+    </span>
+  );
+}
+
+const SHOWN = 12;
+const shortDate = (d: Date) =>
+  `${String(d.getFullYear()).slice(2)}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
+
+/** 상환 일정 from the terms as edited: 날짜 · 이자 · 원금 · 잔액, the first 12 and then all. */
+function ScheduleTable({ loan }: { loan: Loan }) {
+  const [all, setAll] = useState(false);
+  const missing = termsMissing(loan);
+  const rows = useMemo(() => (missing ? [] : schedule(loan)), [loan, missing]);
+  if (missing || rows.length === 0) return null;
+  const ends = rows[rows.length - 1].balance <= 0;
+  const interest = rows.reduce((s, r) => s + r.interest, 0);
+  const shown = all ? rows : rows.slice(0, SHOWN);
+  const cell = 'tnum text-right';
+  return (
+    <div className="mb-3">
+      <div className="mb-1.5 flex items-baseline justify-between">
+        <span style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}>
+          상환 일정
+        </span>
+        <span
+          className="tnum"
+          style={{ color: 'var(--color-text-3)', fontSize: 11, fontWeight: 600 }}
+        >
+          {ends ? `${rows.length}회 · 이자 ${fmt(interest)}원` : '완납 —'}
+        </span>
+      </div>
+      <div className="rounded-xl px-3 py-2" style={{ background: 'var(--color-gray-100)' }}>
+        <div
+          className="grid grid-cols-[auto_1fr_1fr_1fr] gap-x-3 pb-1.5"
+          style={{ color: 'var(--color-text-3)', fontSize: 11, fontWeight: 700 }}
+        >
+          <span>날짜</span>
+          <span className="text-right">이자</span>
+          <span className="text-right">원금</span>
+          <span className="text-right">잔액</span>
+        </div>
+        {shown.map((r) => (
+          <div
+            key={r.date.getTime()}
+            className="grid grid-cols-[auto_1fr_1fr_1fr] gap-x-3 py-1"
+            style={{
+              borderTop: '1px solid var(--color-divider)',
+              color: 'var(--color-text-1)',
+              fontSize: 12,
+              fontWeight: 600,
+            }}
+          >
+            <span className="tnum" style={{ color: 'var(--color-text-2)' }}>
+              {shortDate(r.date)}
+            </span>
+            <span className={cell}>{fmt(r.interest)}</span>
+            <span className={cell}>{fmt(r.principal)}</span>
+            <span className={cell}>{fmt(r.balance)}</span>
+          </div>
+        ))}
+      </div>
+      {rows.length > SHOWN && (
+        <button
+          type="button"
+          onClick={() => setAll(!all)}
+          className="tap mt-1.5 w-full rounded-xl py-2.5"
+          style={{ color: 'var(--color-primary)', fontSize: 13, fontWeight: 700 }}
+        >
+          {all ? '접기' : `전체 ${rows.length}회`}
+        </button>
+      )}
+    </div>
   );
 }
 

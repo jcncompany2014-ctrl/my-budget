@@ -1,3 +1,4 @@
+import { parseLocalDay } from '@/lib/dates';
 import type { Account, Transaction } from '@/lib/types';
 
 /**
@@ -9,7 +10,14 @@ import type { Account, Transaction } from '@/lib/types';
  * one. `cycleStartDay` is the day a new usage period begins; each payment
  * covers the period that closed most recently before it.
  *
- * Instalments are not modelled — what is outstanding is treated as due.
+ * 할부: a row with `installment` is billed in equal parts, one per payment.
+ * The row's date decides the payment its first part falls on; `paidBefore`
+ * parts had been billed before the row was recorded, so the first part still
+ * owed falls on that payment instead. The card's balance carries everything
+ * still owed, but a bill only takes the parts due on its day.
+ *
+ * A bill the card company announced itself (결제예정금액) wins over the
+ * computed one when its date is within 3 days of the payment day.
  */
 
 /** The issuers' usual table: the period closes 13 days before the payment day. */
@@ -23,6 +31,14 @@ const clamp = (year: number, month: number, day: number) =>
 /** `day` of the given month at local midnight, clamped to the month's length. */
 const dayOf = (year: number, month: number, day: number) =>
   new Date(year, month, clamp(year, month, day), 0, 0, 0, 0);
+
+const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+
+/** Months since year 0 — one number per payment month. */
+const monthIndex = (d: Date) => d.getFullYear() * 12 + d.getMonth();
+
+const cycleStartOf = (card: Account) =>
+  card.cycleStartDay ?? defaultCycleStart(card.billingDay ?? 14);
 
 /** The billing date of the month `monthsFromNow` away, at 09:00 like the other auto rows. */
 export function payDateOf(billingDay: number, now: Date, monthsFromNow: number): Date {
@@ -45,6 +61,80 @@ export function cycleBoundary(payDate: Date, cycleStartDay: number): Date {
   return thisMonth.getTime() <= payDay.getTime() ? thisMonth : dayOf(y, m - 1, cycleStartDay);
 }
 
+/**
+ * The payment month (year × 12 + month) whose bill covers a charge made at
+ * `at`: the first payment whose usage period closes after it.
+ */
+export function billMonthOf(card: Account, at: Date): number {
+  const billingDay = card.billingDay ?? 14;
+  const start = cycleStartOf(card);
+  for (let k = 0; k < 3; k++) {
+    const pay = dayOf(at.getFullYear(), at.getMonth() + k, billingDay);
+    if (at.getTime() < cycleBoundary(pay, start).getTime()) return monthIndex(pay);
+  }
+  // A usage period never closes more than two months after a charge.
+  return monthIndex(at) + 3;
+}
+
+type Plan = {
+  months: number;
+  /** Parts billed before the row was recorded. */
+  paid: number;
+  /** The whole purchase, positive. */
+  total: number;
+  /** Payment month of the first part still owed. */
+  first: number;
+};
+
+/** A 할부 row's billing plan, or null for a charge billed at once. */
+function planOf(card: Account, t: Transaction): Plan | null {
+  const inst = t.installment;
+  if (!inst || t.amount >= 0 || t.transferPairId) return null;
+  const months = Math.floor(inst.months);
+  if (!(months > 1)) return null;
+  const at = new Date(t.date);
+  if (Number.isNaN(at.getTime())) return null;
+  const paid = Math.min(months, Math.max(0, Math.floor(inst.paidBefore ?? 0)));
+  return { months, paid, total: -t.amount, first: billMonthOf(card, at) };
+}
+
+/** Parts 0…k−1 in won, rounded so all the parts add up to the purchase exactly. */
+const upTo = (p: Plan, k: number) =>
+  Math.round((p.total * Math.min(p.months, Math.max(0, k))) / p.months);
+
+/** How many parts have been billed once the payment of month `m` is made. */
+const billedThrough = (p: Plan, m: number) =>
+  Math.min(p.months, Math.max(p.paid, p.paid + m - p.first + 1));
+
+export type InstallmentProgress = {
+  months: number;
+  /** Parts not yet paid, counting the one on the next payment. */
+  left: number;
+  /** One part, in won (the last may differ by a won). */
+  part: number;
+  /** Won still to be billed from the next payment on. */
+  leftAmount: number;
+};
+
+/** Where a 할부 row stands against the card's next payment; null for other rows. */
+export function installmentProgress(
+  card: Account,
+  t: Transaction,
+  now: Date = new Date(),
+): InstallmentProgress | null {
+  if (!hasBilling(card)) return null;
+  const plan = planOf(card, t);
+  if (!plan) return null;
+  const bill = nextPayDate(card, now);
+  const before = billedThrough(plan, monthIndex(bill) - 1);
+  return {
+    months: plan.months,
+    left: plan.months - before,
+    part: Math.round(plan.total / plan.months),
+    leftAmount: plan.total - upTo(plan, before),
+  };
+}
+
 export type CardBill = {
   /** When the money leaves the paying account. */
   payDate: Date;
@@ -54,59 +144,116 @@ export type CardBill = {
   amount: number;
   /** The usage period has closed — the amount is final. */
   closed: boolean;
+  /** 할부 parts still to be billed after this payment. */
+  installmentLeft: number;
+  /** The amount (and date) are the ones the card company announced. */
+  announced: boolean;
 };
 
 export const hasBilling = (a: Account) =>
   a.type === 'card' && !!a.billingDay && a.billingDay >= 1 && a.billingDay <= 31;
 
-/** Net charges on the card from `from` on (refunds reduce it; payments to the card don't count). */
-function chargesSince(card: Account, txs: Transaction[], from: Date): number {
-  const iso = from.toISOString();
-  let sum = 0;
+/** The announced due day when it is within 3 days of `payDate`, else null. */
+function announcedDue(card: Account, payDate: Date): Date | null {
+  const a = card.announcedBill;
+  if (!a || typeof a.due !== 'string' || !Number.isFinite(a.amount)) return null;
+  const due = /^\d{4}-\d{1,2}-\d{1,2}$/.test(a.due) ? parseLocalDay(a.due) : new Date(a.due);
+  if (Number.isNaN(due.getTime())) return null;
+  const gap = Math.round((startOfDay(due).getTime() - startOfDay(payDate).getTime()) / 86_400_000);
+  return Math.abs(gap) <= 3 ? startOfDay(due) : null;
+}
+
+/** What the card company said the payment on (about) `payDate` will take, else null. */
+export function announcedAmount(card: Account, payDate: Date): number | null {
+  if (!announcedDue(card, payDate)) return null;
+  return Math.max(0, Math.round(card.announcedBill?.amount ?? 0));
+}
+
+/**
+ * The bill as the ledger has it: what is outstanding, less what was charged
+ * after the usage period closed, less the 할부 parts due on later payments.
+ */
+function computeBill(
+  card: Account,
+  txs: readonly Transaction[],
+  payDate: Date,
+  now: Date,
+): { amount: number; installmentLeft: number } {
+  const outstanding = Math.max(0, -card.balance);
+  const boundary = cycleBoundary(payDate, cycleStartOf(card));
+  // Until the period closes everything outstanding is in it; after that, what
+  // was charged since belongs to the next bill.
+  const closed = now.getTime() >= boundary.getTime();
+  const iso = boundary.toISOString();
+  const month = monthIndex(payDate);
+  let since = 0;
+  let later = 0;
   for (const t of txs) {
-    if (t.acc !== card.id || t.transferPairId || t.date < iso) continue;
-    sum -= t.amount;
+    // Payments to the card are not charges.
+    if (t.acc !== card.id || t.transferPairId) continue;
+    const plan = planOf(card, t);
+    if (plan) {
+      later += plan.total - upTo(plan, billedThrough(plan, month));
+      continue;
+    }
+    // Refunds reduce what was charged since; they never raise the bill.
+    if (closed && t.date >= iso) since -= t.amount;
   }
-  return sum;
+  return {
+    amount: Math.max(0, outstanding - Math.max(0, since) - later),
+    installmentLeft: later,
+  };
 }
 
 /** What the payment on `payDate` takes, given the card's balance and ledger as they stand. */
-export function billAmount(card: Account, txs: Transaction[], payDate: Date, now: Date): number {
-  const outstanding = Math.max(0, -card.balance);
-  const boundary = cycleBoundary(
-    payDate,
-    card.cycleStartDay ?? defaultCycleStart(card.billingDay ?? 14),
-  );
-  // Until the period closes everything outstanding is in it; after that, what
-  // was charged since belongs to the next bill.
-  if (now.getTime() < boundary.getTime()) return outstanding;
-  return Math.max(0, outstanding - Math.max(0, chargesSince(card, txs, boundary)));
+export function billAmount(
+  card: Account,
+  txs: readonly Transaction[],
+  payDate: Date,
+  now: Date,
+): number {
+  return announcedAmount(card, payDate) ?? computeBill(card, txs, payDate, now).amount;
+}
+
+/** The payment day of the next bill not yet settled (this month's, else next month's). */
+function nextPayDate(card: Account, now: Date): Date {
+  const billingDay = card.billingDay ?? 14;
+  const today = startOfDay(now);
+  const settled = card.billingPostedThrough ? new Date(card.billingPostedThrough).getTime() : 0;
+  const payDate = payDateOf(billingDay, now, 0);
+  // A due day the card company moved (a holiday) keeps this month's bill open until then.
+  const moved = announcedDue(card, payDate);
+  const lastDay = moved && moved > startOfDay(payDate) ? moved : startOfDay(payDate);
+  // This month's day has gone by, or its payment has already been posted.
+  if (lastDay.getTime() < today.getTime() || payDate.getTime() <= settled) {
+    return payDateOf(billingDay, now, 1);
+  }
+  return payDate;
 }
 
 /** The card's next payment, or null when the card has no payment day. */
 export function nextBill(
   card: Account,
-  txs: Transaction[],
+  txs: readonly Transaction[],
   now: Date = new Date(),
 ): CardBill | null {
   if (!hasBilling(card)) return null;
-  const billingDay = card.billingDay as number;
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const settled = card.billingPostedThrough ? new Date(card.billingPostedThrough).getTime() : 0;
-
-  let payDate = payDateOf(billingDay, now, 0);
-  const payDay = new Date(payDate.getFullYear(), payDate.getMonth(), payDate.getDate());
-  // This month's day has gone by, or its payment has already been posted.
-  if (payDay.getTime() < today.getTime() || payDate.getTime() <= settled) {
-    payDate = payDateOf(billingDay, now, 1);
+  const today = startOfDay(now);
+  let payDate = nextPayDate(card, now);
+  const boundary = cycleBoundary(payDate, cycleStartOf(card));
+  const computed = computeBill(card, txs, payDate, now);
+  const moved = announcedDue(card, payDate);
+  const announced = moved ? announcedAmount(card, payDate) : null;
+  if (moved && moved.getTime() >= today.getTime()) {
+    payDate = new Date(moved.getFullYear(), moved.getMonth(), moved.getDate(), 9, 0, 0, 0);
   }
-  const boundary = cycleBoundary(payDate, card.cycleStartDay ?? defaultCycleStart(billingDay));
-  const until = new Date(payDate.getFullYear(), payDate.getMonth(), payDate.getDate());
   return {
     payDate,
-    daysUntil: Math.round((until.getTime() - today.getTime()) / 86_400_000),
-    amount: billAmount(card, txs, payDate, now),
-    closed: now.getTime() >= boundary.getTime(),
+    daysUntil: Math.round((startOfDay(payDate).getTime() - today.getTime()) / 86_400_000),
+    amount: announced ?? computed.amount,
+    closed: announced !== null || now.getTime() >= boundary.getTime(),
+    installmentLeft: computed.installmentLeft,
+    announced: announced !== null,
   };
 }
 
