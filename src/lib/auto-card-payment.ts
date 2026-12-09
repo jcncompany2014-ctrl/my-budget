@@ -1,12 +1,14 @@
 'use client';
 
 import { billAmount, hasBilling, payDateOf } from '@/lib/card-billing';
-import { balanceDeltas } from '@/lib/integrity';
+import { allTransactions, commitGenerated } from '@/lib/storage';
 import { KEYS } from '@/lib/storage-keys';
 import { readStorageValue, writeStorageValue } from '@/lib/store-factory';
 import type { Account, Transaction } from '@/lib/types';
 
 const isOn = (a: Account) => hasBilling(a) && !!a.autoBilling && !!a.billingAccountId;
+
+type Due = { card: Account; payDate: Date; id: string };
 
 /**
  * 카드대금 자동 결제. On a card's payment day the bill for the usage period
@@ -19,21 +21,22 @@ const isOn = (a: Account) => hasBilling(a) && !!a.autoBilling && !!a.billingAcco
  * time with auto payment on is only stamped; payment days from then on post.
  * Switching it off drops the cursor. After a long absence only the latest
  * payment day is settled, with the bill as it stands now.
+ *
+ * What is due is worked out from the cards and their cursors first; on most
+ * launches nothing is, and the ledger is not read. Rows go through the parsed
+ * ledger the screens share (commitGenerated: rows first, then their balances
+ * in one write), and the cursors are written last — a run cut short in between
+ * finds its rows by id and never pays a bill twice.
  */
 export function ensureAutoCardPayment() {
   if (typeof window === 'undefined') return;
 
   const accounts = readStorageValue<Account[]>(KEYS.accounts, []);
-  if (!accounts.some((a) => a.type === 'card' && (a.autoBilling || a.billingPostedThrough))) return;
-
   const now = new Date();
   const stamp = now.toISOString();
-  const txs = readStorageValue<Transaction[]>(KEYS.transactions, []);
-  const existingIds = new Set(txs.map((t) => t.id));
 
-  const newTxs: Transaction[] = [];
   const cursor = new Map<string, string | undefined>();
-
+  const due: Due[] = [];
   for (const card of accounts) {
     if (card.type !== 'card') continue;
     if (!isOn(card)) {
@@ -50,16 +53,49 @@ export function ensureAutoCardPayment() {
     if (payDate > now) payDate = payDateOf(card.billingDay as number, now, -1);
     if (payDate > now || payDate.getTime() <= settled) continue;
     cursor.set(card.id, stamp);
+    due.push({
+      card,
+      payDate,
+      id: `cardpay-${payDate.getFullYear()}-${payDate.getMonth()}-${card.id}`,
+    });
+  }
+  if (cursor.size === 0) return;
 
+  const rows = due.length > 0 ? billRows(due, accounts, now) : [];
+  commitGenerated(rows);
+
+  // On top of the balances the rows just moved.
+  const latest = rows.length > 0 ? readStorageValue<Account[]>(KEYS.accounts, []) : accounts;
+  writeStorageValue(
+    KEYS.accounts,
+    latest.map((a) => {
+      if (!cursor.has(a.id)) return a;
+      const next = { ...a };
+      const value = cursor.get(a.id);
+      if (value) next.billingPostedThrough = value;
+      else delete next.billingPostedThrough;
+      return next;
+    }),
+  );
+}
+
+/** The transfer pair paying each due bill, skipping one already in the ledger. */
+function billRows(due: Due[], accounts: Account[], now: Date): Transaction[] {
+  const ledger = allTransactions();
+  const wanted = new Set(due.map((d) => d.id));
+  const existing = new Set<string>();
+  for (const t of ledger) if (wanted.has(t.id)) existing.add(t.id);
+
+  const rows: Transaction[] = [];
+  for (const { card, payDate, id } of due) {
     const from = accounts.find((a) => a.id === card.billingAccountId && a.id !== card.id);
-    const id = `cardpay-${payDate.getFullYear()}-${payDate.getMonth()}-${card.id}`;
-    if (!from || existingIds.has(id)) continue;
-    const amount = billAmount(card, txs, payDate, now);
+    if (!from || existing.has(id)) continue;
+    const amount = billAmount(card, ledger, payDate, now);
     if (amount <= 0) continue;
 
     const date = payDate.toISOString();
     const memo = '카드대금 (자동)';
-    newTxs.push(
+    rows.push(
       {
         id,
         date,
@@ -90,27 +126,5 @@ export function ensureAutoCardPayment() {
       },
     );
   }
-
-  // Rows first: a failed save must not leave a balance moved by a row that is gone.
-  if (newTxs.length > 0) writeStorageValue(KEYS.transactions, [...newTxs, ...txs]);
-  if (newTxs.length === 0 && cursor.size === 0) return;
-
-  // Then one accounts write: the balances the rows move, and the cursors.
-  const deltas = balanceDeltas(newTxs);
-  const latest = readStorageValue<Account[]>(KEYS.accounts, []);
-  writeStorageValue(
-    KEYS.accounts,
-    latest.map((a) => {
-      const d = deltas.get(a.id);
-      if (!d && !cursor.has(a.id)) return a;
-      const next = { ...a };
-      if (d) next.balance = Math.round((a.balance + d) * 100) / 100;
-      if (cursor.has(a.id)) {
-        const value = cursor.get(a.id);
-        if (value) next.billingPostedThrough = value;
-        else delete next.billingPostedThrough;
-      }
-      return next;
-    }),
-  );
+  return rows;
 }

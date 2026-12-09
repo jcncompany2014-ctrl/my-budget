@@ -223,19 +223,35 @@ export async function fetchInboxBackend(): Promise<{ configured: boolean } | nul
 const fetchedFx: Record<string, number> = {};
 
 async function prefetchFx(currencies: string[]) {
-  const need = currencies.filter((c) => fxRateToKRW(c) === null && !fetchedFx[c]);
+  if (currencies.length === 0) return;
+  const { fxIdOf, latestQuoteTs } = await import('@/lib/quotes');
+  // A cached rate serves while it is under a day old; missing or older, the
+  // day's rate is fetched for these notices.
+  const maxAgeMs = 24 * 3_600_000;
+  const now = Date.now();
+  const need: [currency: string, id: string][] = [];
+  for (const c of currencies) {
+    const id = fxIdOf(c);
+    if (!id) continue;
+    if (fxRateToKRW(c) !== null && now - latestQuoteTs([id]) < maxAgeMs) {
+      // Fresh in the cache: a rate fetched here earlier must not stand in for it.
+      delete fetchedFx[c];
+      continue;
+    }
+    need.push([c, id]);
+  }
   if (need.length === 0) return;
   try {
-    const ids = need.map((c) => `yahoo:${c}KRW=X`).join(',');
+    const ids = [...new Set(need.map(([, id]) => id))].join(',');
     const r = await fetch(`/api/quotes?ids=${encodeURIComponent(ids)}`, { cache: 'no-store' });
     if (!r.ok) return;
-    const j = (await r.json()) as { quotes: Record<string, { price?: number }> };
-    for (const c of need) {
-      const price = j.quotes[`yahoo:${c}KRW=X`]?.price;
+    const j = (await r.json()) as { quotes?: Record<string, { price?: number }> };
+    for (const [c, id] of need) {
+      const price = j.quotes?.[id]?.price;
       if (price) fetchedFx[c] = price;
     }
   } catch {
-    /* falls back to the estimate table */
+    /* falls back to the cached rate, then the estimate table */
   }
 }
 

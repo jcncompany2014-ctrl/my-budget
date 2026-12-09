@@ -171,18 +171,23 @@ export function cycleLabel(item: Pick<RecurringItem, 'day' | 'everyMonths' | 'mo
  * Occurrences the generator still has to settle: this month and the two
  * before it (a long absence is not backfilled further), at or before `now`,
  * after the item's cursor `settledMs`, while the item was running. Oldest first.
+ * `aheadMs` also takes the ones coming within that long after `now` — a card
+ * charge can land a few days before its day.
  */
 export function dueOccurrences(
   item: Pick<RecurringItem, 'day' | 'everyMonths' | 'month' | 'until' | 'cancelledAt'>,
   now: Date,
   settledMs: number,
   monthsBack = 2,
+  aheadMs = 0,
 ): Date[] {
   const out: Date[] = [];
-  for (let k = monthsBack; k >= 0; k--) {
+  const until = now.getTime() + Math.max(0, aheadMs);
+  // Next month's day only when looking ahead (e.g. the 1st, seen from the 30th).
+  for (let k = monthsBack; k >= (aheadMs > 0 ? -1 : 0); k--) {
     const d = occurrenceIn(item.day, now.getFullYear(), now.getMonth() - k);
     if (!runsInMonth(item, d.getMonth())) continue;
-    if (d.getTime() > now.getTime() || d.getTime() <= settledMs) continue;
+    if (d.getTime() > until || d.getTime() <= settledMs) continue;
     if (!isActiveAt(item, d)) continue;
     out.push(d);
   }

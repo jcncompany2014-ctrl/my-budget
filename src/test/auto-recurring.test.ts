@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ensureAutoRecurring } from '@/lib/auto-recurring';
 import { isExpense, isIncome } from '@/lib/format';
 import {
   cycleLabel,
@@ -7,12 +6,24 @@ import {
   dueOccurrences,
   isSubscription,
   modeOf,
+  nextOccurrence,
   recurringTotals,
   usdLabel,
   yearlyKRW,
 } from '@/lib/recurring';
 import { KEYS } from '@/lib/storage-keys';
 import type { Account, RecurringItem, Transaction } from '@/lib/types';
+
+// The generator reads and writes rows through the transactions singleton, which
+// caches the ledger per module instance. Each test loads fresh modules after the
+// page exists, as the app does; a row arriving mid-test goes through that ledger.
+let ensureAutoRecurring: () => void;
+let storage: typeof import('@/lib/storage');
+async function loadModules() {
+  vi.resetModules();
+  ({ ensureAutoRecurring } = await import('@/lib/auto-recurring'));
+  storage = await import('@/lib/storage');
+}
 
 const account = (id: string, balance: number, extra: Partial<Account> = {}): Account => ({
   id,
@@ -36,6 +47,7 @@ const item = (extra: Partial<RecurringItem> = {}): RecurringItem => ({
   ...extra,
 });
 
+/** Stored before the generator first reads the ledger. */
 function seed(items: RecurringItem[], accounts: Account[], tx?: Transaction[]) {
   window.localStorage.setItem(KEYS.recurring, JSON.stringify(items));
   window.localStorage.setItem(KEYS.accounts, JSON.stringify(accounts));
@@ -44,7 +56,8 @@ function seed(items: RecurringItem[], accounts: Account[], tx?: Transaction[]) {
 const read = <T>(key: string): T => JSON.parse(window.localStorage.getItem(key) ?? '[]') as T;
 const txs = () => read<Transaction[]>(KEYS.transactions);
 const balance = (id: string) => read<Account[]>(KEYS.accounts).find((a) => a.id === id)?.balance;
-const cursor = () => read<RecurringItem[]>(KEYS.recurring)[0].postedThrough;
+const items = () => read<RecurringItem[]>(KEYS.recurring);
+const cursor = (id = 'r1') => items().find((r) => r.id === id)?.postedThrough;
 const notice = (over: Partial<Transaction>): Transaction => ({
   id: `ntf-${Math.random()}`,
   date: new Date(2026, 11, 1, 8, 0).toISOString(),
@@ -137,11 +150,29 @@ describe('recurring helpers', () => {
       new Date(2026, 10, 14, 9),
     ]);
   });
+
+  it('looking ahead takes the days coming within that window, into next month too', () => {
+    const threeDays = 3 * 86_400_000;
+    const settled = new Date(2026, 11, 1, 9).getTime();
+    // The 1st, seen from the 30th.
+    expect(
+      dueOccurrences(item({ day: 1 }), new Date(2026, 11, 30, 12), settled, 2, threeDays),
+    ).toEqual([new Date(2027, 0, 1, 9)]);
+    // Not further than the window.
+    expect(
+      dueOccurrences(item({ day: 1 }), new Date(2026, 11, 27, 12), settled, 2, threeDays),
+    ).toEqual([]);
+    // The 31st in February is the 28th.
+    expect(
+      dueOccurrences(item({ day: 31 }), new Date(2027, 1, 26, 10), settled, 2, threeDays),
+    ).toEqual([new Date(2026, 11, 31, 9), new Date(2027, 0, 31, 9), new Date(2027, 1, 28, 9)]);
+  });
 });
 
 describe('ensureAutoRecurring', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.useFakeTimers();
+    await loadModules();
   });
 
   it('does not backfill months before the item was created', () => {
@@ -202,11 +233,29 @@ describe('ensureAutoRecurring', () => {
     );
     vi.setSystemTime(new Date(2026, 11, 1, 10, 0, 0));
     ensureAutoRecurring();
-    window.localStorage.setItem(KEYS.transactions, '[]');
+    storage.removeTransaction('recur-2026-11-r1');
+    expect(balance('main')).toBe(100_000);
 
     vi.setSystemTime(new Date(2026, 11, 2, 10, 0, 0));
     ensureAutoRecurring();
     expect(txs()).toHaveLength(0);
+    expect(balance('main')).toBe(100_000);
+  });
+
+  it('running twice in a row, or on a second launch the same day, posts nothing twice', async () => {
+    seed(
+      [item({ postedThrough: new Date(2026, 10, 14).toISOString() })],
+      [account('main', 100_000)],
+    );
+    vi.setSystemTime(new Date(2026, 11, 1, 10, 0, 0));
+    ensureAutoRecurring();
+    ensureAutoRecurring();
+    // A second launch: the modules (and the ledger copy) start over.
+    await loadModules();
+    vi.setSystemTime(new Date(2026, 11, 1, 21, 0, 0));
+    ensureAutoRecurring();
+    expect(txs().map((t) => t.id)).toEqual(['recur-2026-11-r1']);
+    expect(balance('main')).toBe(83_000);
   });
 
   it('keeps catching up items saved before postedThrough existed', () => {
@@ -215,7 +264,7 @@ describe('ensureAutoRecurring', () => {
     ensureAutoRecurring();
     // Sep / Oct / Nov — the 3-month window.
     expect(txs()).toHaveLength(3);
-    expect(read<RecurringItem[]>(KEYS.recurring)[0].postedThrough).toBeDefined();
+    expect(cursor()).toBeDefined();
   });
 
   it('a row already posted under its id is not posted again, and the cursor catches up', () => {
@@ -237,11 +286,31 @@ describe('ensureAutoRecurring', () => {
     expect(balance('main')).toBe(100_000);
     expect(cursor()).toBe(new Date(2026, 11, 1, 10, 0, 0).toISOString());
   });
+
+  it('a day past the end of a short month posts on its last day, at 09:00', () => {
+    seed(
+      [item({ day: 31, postedThrough: new Date(2027, 0, 31, 10).toISOString() })],
+      [account('main', 100_000)],
+    );
+    vi.setSystemTime(new Date(2027, 1, 28, 8, 0, 0));
+    ensureAutoRecurring();
+    expect(txs()).toHaveLength(0);
+
+    vi.setSystemTime(new Date(2027, 1, 28, 10, 0, 0));
+    ensureAutoRecurring();
+    expect(txs()).toEqual([
+      expect.objectContaining({
+        id: 'recur-2027-1-r1',
+        date: new Date(2027, 1, 28, 9, 0, 0).toISOString(),
+      }),
+    ]);
+  });
 });
 
 describe('정기결제 v2', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.useFakeTimers();
+    await loadModules();
   });
 
   it('a yearly item posts in its own month only', () => {
@@ -316,14 +385,14 @@ describe('정기결제 v2', () => {
     expect(cursor()).toBe(new Date(2026, 10, 14).toISOString());
 
     // The notice arrives (a dollar-ish price move of a few % still counts).
-    window.localStorage.setItem(
-      KEYS.transactions,
-      JSON.stringify([notice({ amount: -17_400, date: new Date(2026, 11, 1, 11).toISOString() })]),
-    );
+    storage.addTransactions([
+      notice({ amount: -17_400, date: new Date(2026, 11, 1, 11).toISOString() }),
+    ]);
     vi.setSystemTime(new Date(2026, 11, 1, 12, 0, 0));
     ensureAutoRecurring();
     expect(txs()).toHaveLength(1);
-    expect(balance('card')).toBe(0);
+    // Only the notice moved the card.
+    expect(balance('card')).toBe(-17_400);
     expect(cursor()).toBe(due.toISOString());
   });
 
@@ -338,8 +407,10 @@ describe('정기결제 v2', () => {
     expect(cursor()).toBe(new Date(2026, 10, 14).toISOString());
 
     vi.setSystemTime(new Date(2026, 11, 4, 10, 0, 0));
-    // Settled from the dates alone — the ledger is not even read.
-    expect(readsDuring(ensureAutoRecurring)).not.toContain(KEYS.transactions);
+    // Settled from the dates alone — neither the accounts nor the ledger are looked at.
+    const reads = readsDuring(ensureAutoRecurring);
+    expect(reads).not.toContain(KEYS.accounts);
+    expect(reads).not.toContain(KEYS.transactions);
     expect(cursor()).toBe(new Date(2026, 11, 1, 9, 0, 0).toISOString());
     expect(txs()).toHaveLength(0);
   });
@@ -356,21 +427,25 @@ describe('정기결제 v2', () => {
     expect(cursor()).toBe(new Date(2026, 10, 14).toISOString());
   });
 
+  const anyAccount = [
+    account('main', 1_000_000, { main: true }),
+    account('card', -17_000, { type: 'card' }),
+    account('biz-card', 0, { type: 'card', scope: 'business' }),
+  ];
+
   it('with no account set, a notice on any account of its ledger settles it', () => {
-    const items = [item({ postedThrough: new Date(2026, 10, 14).toISOString() })];
-    const accounts = [
-      account('main', 1_000_000, { main: true }),
-      account('card', -17_000, { type: 'card' }),
-      account('biz-card', 0, { type: 'card', scope: 'business' }),
-    ];
-    seed(items, accounts, [notice({})]);
+    seed([item({ postedThrough: new Date(2026, 10, 14).toISOString() })], anyAccount, [notice({})]);
     vi.setSystemTime(new Date(2026, 11, 1, 10, 0, 0));
     ensureAutoRecurring();
     expect(txs()).toHaveLength(1);
     expect(balance('main')).toBe(1_000_000);
+  });
 
-    // On the business card it is some other charge: posted.
-    seed(items, accounts, [notice({ acc: 'biz-card', scope: 'business' })]);
+  it('a notice of the same price in the other ledger is some other charge: posted', () => {
+    seed([item({ postedThrough: new Date(2026, 10, 14).toISOString() })], anyAccount, [
+      notice({ acc: 'biz-card', scope: 'business' }),
+    ]);
+    vi.setSystemTime(new Date(2026, 11, 1, 10, 0, 0));
     ensureAutoRecurring();
     expect(txs().filter((t) => t.recurring)).toHaveLength(1);
     expect(balance('main')).toBe(983_000);
@@ -391,7 +466,16 @@ describe('정기결제 v2', () => {
 
   it('returns before reading the ledger or the accounts when nothing is due', () => {
     seed(
-      [item({ day: 20, postedThrough: new Date(2026, 10, 20, 10).toISOString() })],
+      [
+        item({ day: 20, postedThrough: new Date(2026, 10, 20, 10).toISOString() }),
+        // A card day more than three days off is not looked for yet.
+        item({
+          id: 'c',
+          day: 12,
+          mode: 'card',
+          postedThrough: new Date(2026, 10, 12, 10).toISOString(),
+        }),
+      ],
       [account('main', 100_000)],
       [],
     );
@@ -400,6 +484,128 @@ describe('정기결제 v2', () => {
     expect(reads).not.toContain(KEYS.transactions);
     expect(reads).not.toContain(KEYS.accounts);
     expect(writesDuring(ensureAutoRecurring)).toEqual([]);
+  });
+});
+
+describe('카드 결제: the cursor follows the charge', () => {
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    await loadModules();
+  });
+
+  const cardItem = (extra: Partial<RecurringItem> = {}) =>
+    item({
+      day: 14,
+      mode: 'card',
+      acc: 'card',
+      postedThrough: new Date(2026, 10, 14, 9).toISOString(),
+      ...extra,
+    });
+  const accounts = [
+    account('main', 1_000_000, { main: true }),
+    account('card', 0, { type: 'card' }),
+  ];
+
+  it('a charge that comes early settles its day early, and only that day', () => {
+    seed([cardItem()], accounts, []);
+    const day = new Date(2026, 11, 14, 9, 0, 0);
+
+    // Two days before: nothing yet — still expected on the 14th.
+    vi.setSystemTime(new Date(2026, 11, 12, 10, 0, 0));
+    ensureAutoRecurring();
+    expect(cursor()).toBe(new Date(2026, 10, 14, 9).toISOString());
+
+    storage.addTransactions([notice({ date: new Date(2026, 11, 12, 19).toISOString() })]);
+    vi.setSystemTime(new Date(2026, 11, 12, 20, 0, 0));
+    ensureAutoRecurring();
+    expect(cursor()).toBe(day.toISOString());
+    // The home allowance stops setting it aside: the next one is January's.
+    const [settled] = items();
+    expect(nextOccurrence(settled, new Date(2026, 11, 12, 20))).toEqual(new Date(2027, 0, 14, 9));
+
+    // The day itself and the days after leave it alone.
+    for (const at of [new Date(2026, 11, 14, 10), new Date(2026, 11, 16, 10)]) {
+      vi.setSystemTime(at);
+      ensureAutoRecurring();
+      expect(cursor()).toBe(day.toISOString());
+    }
+    expect(txs()).toHaveLength(1);
+
+    // January waits for January's charge.
+    vi.setSystemTime(new Date(2027, 0, 14, 10, 0, 0));
+    ensureAutoRecurring();
+    expect(cursor()).toBe(day.toISOString());
+  });
+
+  it('one charge settles one day: two subscriptions at the same price wait for their own', async () => {
+    const melon = cardItem({ id: 'melon', name: '멜론', amount: 14_900 });
+    const youtube = cardItem({
+      id: 'yt',
+      name: '유튜브 프리미엄',
+      amount: 14_900,
+      day: 15,
+      postedThrough: new Date(2026, 10, 15, 9).toISOString(),
+    });
+    seed([melon, youtube], accounts, [
+      notice({
+        id: 'ntf-melon',
+        merchant: '멜론',
+        amount: -14_900,
+        date: new Date(2026, 11, 14, 8).toISOString(),
+      }),
+    ]);
+
+    vi.setSystemTime(new Date(2026, 11, 14, 10, 0, 0));
+    ensureAutoRecurring();
+    expect(cursor('melon')).toBe(new Date(2026, 11, 14, 9).toISOString());
+    expect(cursor('yt')).toBe(new Date(2026, 10, 15, 9).toISOString());
+
+    // Later runs — this launch or the next — don't hand 멜론's charge to 유튜브 either.
+    ensureAutoRecurring();
+    await loadModules();
+    vi.setSystemTime(new Date(2026, 11, 15, 8, 0, 0));
+    ensureAutoRecurring();
+    expect(cursor('yt')).toBe(new Date(2026, 10, 15, 9).toISOString());
+
+    storage.addTransactions([
+      notice({
+        id: 'ntf-yt',
+        merchant: 'YouTube Premium',
+        amount: -14_900,
+        date: new Date(2026, 11, 15, 9, 30).toISOString(),
+      }),
+    ]);
+    vi.setSystemTime(new Date(2026, 11, 15, 10, 0, 0));
+    ensureAutoRecurring();
+    expect(cursor('yt')).toBe(new Date(2026, 11, 15, 9).toISOString());
+    expect(cursor('melon')).toBe(new Date(2026, 11, 14, 9).toISOString());
+    expect(txs().filter((t) => t.recurring)).toHaveLength(0);
+  });
+
+  it('the cursor never passes a day whose charge is still awaited', () => {
+    // Back from a trip: November's day is long past, December's charge not in yet.
+    seed(
+      [cardItem({ day: 1, postedThrough: new Date(2026, 9, 1, 9).toISOString() })],
+      accounts,
+      [],
+    );
+    vi.setSystemTime(new Date(2026, 11, 2, 10, 0, 0));
+    ensureAutoRecurring();
+    expect(cursor()).toBe(new Date(2026, 10, 1, 9).toISOString());
+
+    storage.addTransactions([notice({ date: new Date(2026, 11, 2, 11).toISOString() })]);
+    vi.setSystemTime(new Date(2026, 11, 2, 12, 0, 0));
+    ensureAutoRecurring();
+    expect(cursor()).toBe(new Date(2026, 11, 1, 9).toISOString());
+  });
+
+  it('the 31st settles on the month’s last day, early charge included', () => {
+    seed([cardItem({ day: 31, postedThrough: new Date(2027, 0, 31, 9).toISOString() })], accounts, [
+      notice({ date: new Date(2027, 1, 26, 9).toISOString() }),
+    ]);
+    vi.setSystemTime(new Date(2027, 1, 26, 10, 0, 0));
+    ensureAutoRecurring();
+    expect(cursor()).toBe(new Date(2027, 1, 28, 9).toISOString());
   });
 });
 
@@ -416,16 +622,16 @@ describe('through the ledger the screens share', () => {
       [account('main', 100_000)],
       [notice({ id: 'old', amount: -5000, cat: 'food', merchant: '김밥', acc: 'main' })],
     );
-    const storage = await import('@/lib/storage');
+    const shared = await import('@/lib/storage');
     const gen = await import('@/lib/auto-recurring');
-    expect(storage.allTransactions()).toHaveLength(1); // the screens' copy, already parsed
+    expect(shared.allTransactions()).toHaveLength(1); // the screens' copy, already parsed
 
     vi.setSystemTime(new Date(2026, 11, 1, 10, 0, 0));
     const keys = writesDuring(gen.ensureAutoRecurring).filter((k) =>
       [KEYS.transactions, KEYS.accounts, KEYS.recurring].includes(k as never),
     );
     expect(keys).toEqual([KEYS.transactions, KEYS.accounts, KEYS.recurring]);
-    expect(storage.allTransactions().map((t) => t.id)).toEqual(['recur-2026-11-r1', 'old']);
+    expect(shared.allTransactions().map((t) => t.id)).toEqual(['recur-2026-11-r1', 'old']);
     expect(txs().map((t) => t.id)).toEqual(['recur-2026-11-r1', 'old']);
     expect(balance('main')).toBe(83_000);
   });

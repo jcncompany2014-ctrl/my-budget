@@ -57,8 +57,11 @@ function duePayments(loans: Loan[], now: Date, lastRun: number): Due[] {
  * effects, so the principal is taken off the loan here, once.
  *
  * Idempotent: each (loan id, year, month) combo creates at most one payment,
- * keyed by `loan-{year}-{month}-{loanId}`. If the user changes paymentDay
- * later, already-processed months are not retried.
+ * keyed by `loan-{year}-{month}-{loanId}` (and `…-p` for its principal). A
+ * payment already in the ledger under those ids — a run cut short before its
+ * cursor, or a payment synced from another device — is not posted again, and
+ * its cursor still moves, so the ledger is not searched for it on every launch.
+ * If the user changes paymentDay later, already-processed months are not retried.
  */
 export function ensureAutoLoanPayment() {
   if (typeof window === 'undefined') return;
@@ -72,22 +75,32 @@ export function ensureAutoLoanPayment() {
   const due = duePayments(loans, now, lastRun);
   if (due.length === 0) return;
 
-  const accounts = readStorageValue<Account[]>(KEYS.accounts, []);
-  if (accounts.length === 0) return;
-  const wanted = new Set(due.map((d) => d.id));
-  const existing = new Set<string>();
-  for (const t of allTransactions()) if (wanted.has(t.id)) existing.add(t.id);
-
   // Copies, so a later month sees the remaining an earlier one lowered.
   const updated = loans.map((l) => ({ ...l }));
   const byId = new Map(updated.map((l) => [l.id, l]));
-  const rows: Transaction[] = [];
-  const posted = new Set<string>();
+  // A loan whose account is gone waits (unposted, cursor kept) until it is linked again.
+  const accountIds = new Set(readStorageValue<Account[]>(KEYS.accounts, []).map((a) => a.id));
+  const payable = due.filter((d) => accountIds.has(byId.get(d.loanId)?.linkedAccountId ?? ''));
+  if (payable.length === 0) return;
 
-  for (const d of due) {
+  const wanted = new Set(payable.flatMap((d) => [d.id, `${d.id}-p`]));
+  const existing = new Set<string>();
+  for (const t of allTransactions()) if (wanted.has(t.id)) existing.add(t.id);
+
+  const rows: Transaction[] = [];
+  // Loans whose cursor moves: a payment posted now, or one already in the ledger.
+  const settled = new Set<string>();
+
+  for (const d of payable) {
     const loan = byId.get(d.loanId);
-    if (!loan || loan.remaining <= 0 || existing.has(d.id)) continue;
-    if (!accounts.some((a) => a.id === loan.linkedAccountId)) continue;
+    if (!loan) continue;
+    if (existing.has(d.id) || existing.has(`${d.id}-p`)) {
+      settled.add(loan.id);
+      continue;
+    }
+    // Paid off by an earlier month of this run.
+    if (loan.remaining <= 0) continue;
+    settled.add(loan.id);
 
     const { interest, principal } = loanPayment(loan, d.date);
     if (interest + principal <= 0) continue;
@@ -115,17 +128,16 @@ export function ensureAutoLoanPayment() {
     }
 
     loan.remaining = Math.max(0, loan.remaining - principal);
-    posted.add(loan.id);
   }
 
-  if (rows.length === 0) return;
+  if (settled.size === 0) return;
 
   // Rows (and their balances) first, then the loans' cursor and remaining balance.
   commitGenerated(rows);
   const stamp = now.toISOString();
   writeStorageValue(
     KEYS.loans,
-    updated.map((l) => (posted.has(l.id) ? { ...l, postedThrough: stamp } : l)),
+    updated.map((l) => (settled.has(l.id) ? { ...l, postedThrough: stamp } : l)),
   );
   window.localStorage.setItem(LAST_RUN_KEY, stamp);
 }
