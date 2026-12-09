@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { daysUntilKey, todayKey } from '@/lib/dates';
 import { fmt } from '@/lib/format';
 import { netWorthSeries, useNetWorthHistory } from '@/lib/net-worth-history';
@@ -13,9 +13,10 @@ const H = 44;
  * Net worth over the last 90 days as a sparkline, with the change since the
  * oldest day in view. Renders nothing until there is an earlier day to compare
  * with. The line ends at `current` (the live figure), not at today's stored
- * value, so it always agrees with the headline number above it.
+ * value, so it always agrees with the headline number above it. Memoized: the
+ * headline redraws on every quote that moves, the line only when its figure did.
  */
-export default function NetWorthTrend({ scope, current }: { scope: Scope; current: number }) {
+export default memo(function NetWorthTrend({ scope, current }: { scope: Scope; current: number }) {
   const { value: history } = useNetWorthHistory();
   const today = todayKey();
   const past = useMemo(
@@ -63,4 +64,4 @@ export default function NetWorthTrend({ scope, current }: { scope: Scope; curren
       </svg>
     </div>
   );
-}
+});

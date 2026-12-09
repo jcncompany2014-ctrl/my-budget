@@ -1,6 +1,7 @@
 'use client';
 
 import { ArrowLeftRight } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import DatePickerSection from '@/components/DatePickerSection';
@@ -12,17 +13,33 @@ import Money from '@/components/Money';
 import { useToast } from '@/components/Toast';
 import Sheet from '@/components/ui/Sheet';
 import { useAllAccounts } from '@/lib/accounts';
-import { lastTransferTarget } from '@/lib/default-account';
 import { fmt } from '@/lib/format';
-import { addTransactions, useAllTransactions } from '@/lib/storage';
-import { buildTransferLegs } from '@/lib/transfers';
+import { useLoans } from '@/lib/loans';
+import { defaultTransferTarget, lendsByDefault, plainTransferAccounts } from '@/lib/owner-ledger';
+import { addTransactions, allTransactions, useAllTransactions } from '@/lib/storage';
+import {
+  buildTransferLegs,
+  findDepositAccount,
+  newDepositAccount,
+  stampAt,
+  TRANSFER_KIND_LABEL,
+  type TransferKind,
+  transferKind,
+} from '@/lib/transfers';
 import type { Account } from '@/lib/types';
+import { lendToBusiness } from '@/lib/use-reimburse';
+
+/** Stands in for the 임차보증금 account until the first deposit creates it. */
+const NEW_DEPOSIT_ID = '__new-deposit__';
+
+const isCashLike = (a: Account) => a.type === 'bank' || a.type === 'cash';
 
 export default function TransferPage() {
   const router = useRouter();
   const toast = useToast();
   const { mode } = useMode();
-  const { accounts } = useAllAccounts();
+  const { accounts, add: addAccount, remove: removeAccount } = useAllAccounts();
+  const { items: loans } = useLoans();
   const { tx: history, remove } = useAllTransactions();
 
   const [amount, setAmount] = useState('');
@@ -31,9 +48,15 @@ export default function TransferPage() {
   const [toTouched, setToTouched] = useState(false);
   const [memo, setMemo] = useState('');
   const [date, setDate] = useState<Date>(() => new Date());
+  // Untouched, the transfer is stamped when it is saved — not when the screen opened.
+  const [dateTouched, setDateTouched] = useState(false);
+  // Personal → business cash: 대여 or 출자 as picked; unpicked, what the last
+  // such move was (lendsByDefault).
+  const [lendPick, setLendPick] = useState<boolean | null>(null);
 
   // Starts filled in: money leaves the main account of the ledger on screen,
-  // and goes where it went the last time it left that account.
+  // and goes where it went the last time it left that account (after a 대여,
+  // the business account — never the 사업자 대여금 alone).
   useEffect(() => {
     if (fromId || accounts.length === 0) return;
     const mine = accounts.filter((a) => a.scope === mode && a.type !== 'receivable');
@@ -42,27 +65,107 @@ export default function TransferPage() {
   }, [accounts, mode, fromId]);
   useEffect(() => {
     if (toTouched || !fromId) return;
-    setToId(lastTransferTarget(history, accounts, fromId));
+    setToId(defaultTransferTarget(history, accounts, fromId));
   }, [fromId, toTouched, history, accounts]);
 
-  const fromAcc = accounts.find((a) => a.id === fromId);
-  const toAcc = accounts.find((a) => a.id === toId);
-  const isCross = fromAcc && toAcc && fromAcc.scope !== toAcc.scope;
+  // The 임차보증금 account exists only once a deposit has been paid; until then
+  // the 보증금 shortcut points at a stand-in that the transfer creates.
+  const deposit = findDepositAccount(accounts);
+  const standIn = useMemo(() => newDepositAccount(NEW_DEPOSIT_ID), []);
+  // Never the 사업자 대여금: it moves by 대여 (below) or 대여금 돌려받기 (/reimburse).
+  const open = useMemo(() => plainTransferAccounts(accounts), [accounts]);
+  const lentKept = open.length < accounts.length;
+  const pickable = useMemo(
+    () => (toId === NEW_DEPOSIT_ID || fromId === NEW_DEPOSIT_ID ? [...open, standIn] : open),
+    [open, standIn, toId, fromId],
+  );
+  const fromAcc = pickable.find((a) => a.id === fromId);
+  const toAcc = pickable.find((a) => a.id === toId);
+  const byAccounts: TransferKind = fromAcc && toAcc ? transferKind(fromAcc, toAcc) : 'plain';
+  const canLend =
+    byAccounts === 'capital' && !!fromAcc && !!toAcc && isCashLike(fromAcc) && isCashLike(toAcc);
+  const lendDefault = useMemo(
+    () => canLend && lendPick === null && lendsByDefault(history, accounts, loans),
+    [canLend, lendPick, history, accounts, loans],
+  );
+  const kind: TransferKind = canLend && (lendPick ?? lendDefault) ? 'lend' : byAccounts;
 
-  const valid = !!fromAcc && !!toAcc && fromAcc.id !== toAcc.id && Number(amount) > 0;
+  const valid =
+    !!fromAcc &&
+    !!toAcc &&
+    fromAcc.id !== toAcc.id &&
+    fromAcc.id !== NEW_DEPOSIT_ID &&
+    Number(amount) > 0;
+
+  // Shortcuts for the money between the owner and the business.
+  const mainOf = (scope: Account['scope']) => {
+    const cash = accounts.filter((a) => a.scope === scope && isCashLike(a));
+    return cash.find((a) => a.main) ?? cash[0];
+  };
+  const myMain = mainOf('personal');
+  const bizMain = mainOf('business');
+  const presets: { kind: TransferKind; from?: Account; to?: Account }[] = [
+    { kind: 'capital', from: myMain, to: bizMain },
+    { kind: 'lend', from: myMain, to: bizMain },
+    { kind: 'draw', from: bizMain, to: myMain },
+    { kind: 'deposit', from: bizMain, to: deposit ?? standIn },
+  ];
+  const applyPreset = (p: (typeof presets)[number]) => {
+    if (!p.from || !p.to) return;
+    setToTouched(true);
+    setFromId(p.from.id);
+    setToId(p.to.id);
+    if (p.kind === 'lend' || p.kind === 'capital') setLendPick(p.kind === 'lend');
+  };
+  const lend = presets.find((p) => p.kind === 'lend');
+  const onLend = lend?.from && lend.to ? () => applyPreset(lend) : undefined;
 
   const submit = () => {
     if (!valid || !fromAcc || !toAcc) return;
+    const when = stampAt(date, dateTouched).toISOString();
+    if (kind === 'lend') {
+      // 대여: the 사업자 대여금 and the 대표 차입금 grow with it (created the first time).
+      const r = lendToBusiness({
+        amount: Number(amount),
+        personal: fromAcc,
+        business: toAcc,
+        date: when,
+        memo: memo.trim(),
+      });
+      if (!r) return;
+      toast.show(`${TRANSFER_KIND_LABEL.lend} · ${toAcc.name}(으)로 ${fmt(r.amount)}원`, {
+        variant: 'success',
+        durationMs: 4500,
+        action: {
+          label: '되돌리기',
+          onClick: () => {
+            r.undo();
+            toast.show('취소됨', 'info');
+          },
+        },
+      });
+      router.back();
+      return;
+    }
+    // The first deposit creates the 임차보증금 account (before the rows, so its balance moves).
+    let target = toAcc;
+    let created: Account | null = null;
+    if (toAcc.id === NEW_DEPOSIT_ID) {
+      created = newDepositAccount();
+      addAccount(created);
+      target = created;
+    }
     const legs = buildTransferLegs({
       fromAcc,
-      toAcc,
+      toAcc: target,
       amount: Number(amount),
-      date: date.toISOString(),
+      date: when,
       memo: memo.trim(),
     });
     // One write for both legs — never a transfer with only one side saved.
     addTransactions(legs);
-    toast.show(`${toAcc.name}(으)로 ${fmt(Number(amount))}원`, {
+    const label = kind === 'plain' ? '' : `${TRANSFER_KIND_LABEL[kind]} · `;
+    toast.show(`${label}${target.name}(으)로 ${fmt(Number(amount))}원`, {
       variant: 'success',
       durationMs: 4500,
       action: {
@@ -70,6 +173,10 @@ export default function TransferPage() {
         onClick: () => {
           // Removing one leg takes its pair with it.
           remove(legs[0].id);
+          // …and an account this transfer created goes too, if nothing else uses it.
+          if (created && !allTransactions().some((t) => t.acc === created?.id)) {
+            removeAccount(created.id);
+          }
           toast.show('취소됨', 'info');
         },
       },
@@ -82,11 +189,6 @@ export default function TransferPage() {
     setFromId(toId);
     setToId(fromId);
   };
-
-  const crossLabel = useMemo(() => {
-    if (!fromAcc || !toAcc || fromAcc.scope === toAcc.scope) return '';
-    return fromAcc.scope === 'business' ? '사장 인출' : '자본 투입';
-  }, [fromAcc, toAcc]);
 
   return (
     <div className="flex min-h-dvh flex-col" style={{ background: 'var(--color-card)' }}>
@@ -119,40 +221,90 @@ export default function TransferPage() {
           )}
         </p>
         {/* Fixed height so the keypad does not jump when the tag appears. */}
-        <p className="mt-1 h-5">
-          {isCross && (
-            <span
-              className="rounded-full px-2 py-0.5"
-              style={{
-                background: 'var(--color-primary-soft)',
-                color: 'var(--color-primary)',
-                fontSize: 'var(--text-xxs)',
-                fontWeight: 700,
-              }}
-            >
-              {crossLabel}
-            </span>
-          )}
+        <p className="mt-1 flex h-5 items-center justify-center gap-1">
+          {canLend
+            ? (['lend', 'capital'] as const).map((k) => {
+                const on = kind === k;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setLendPick(k === 'lend')}
+                    className="tap rounded-full px-2 py-0.5"
+                    style={{
+                      background: on ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                      color: on ? 'var(--color-primary)' : 'var(--color-text-3)',
+                      fontSize: 'var(--text-xxs)',
+                      fontWeight: 700,
+                    }}
+                  >
+                    {TRANSFER_KIND_LABEL[k]}
+                  </button>
+                );
+              })
+            : kind !== 'plain' && (
+                <span
+                  className="rounded-full px-2 py-0.5"
+                  style={{
+                    background: 'var(--color-primary-soft)',
+                    color: 'var(--color-primary)',
+                    fontSize: 'var(--text-xxs)',
+                    fontWeight: 700,
+                  }}
+                >
+                  {TRANSFER_KIND_LABEL[kind]}
+                </span>
+              )}
         </p>
       </section>
+
+      {bizMain && (
+        <section className="no-scrollbar flex gap-1.5 overflow-x-auto px-4 pb-2">
+          {presets.map((p) => {
+            const on = kind === p.kind;
+            return (
+              <button
+                key={p.kind}
+                type="button"
+                disabled={!p.from || !p.to}
+                onClick={() => applyPreset(p)}
+                className="tap shrink-0 rounded-full px-3 py-1.5 disabled:opacity-40"
+                style={{
+                  background: on ? 'var(--color-primary)' : 'var(--color-gray-100)',
+                  color: on ? '#fff' : 'var(--color-text-2)',
+                  fontSize: 'var(--text-xs)',
+                  fontWeight: 700,
+                }}
+              >
+                {TRANSFER_KIND_LABEL[p.kind]}
+              </button>
+            );
+          })}
+        </section>
+      )}
 
       <section className="relative grid grid-cols-2 gap-2 px-4 pb-2">
         <AccountPicker
           label="보낼 계좌"
-          accounts={accounts}
+          accounts={pickable}
           selectedId={fromId}
           onSelect={setFromId}
           excludeId={toId}
+          lentKept={lentKept}
+          onLend={onLend}
         />
         <AccountPicker
           label="받을 계좌"
-          accounts={accounts}
+          accounts={pickable}
           selectedId={toId}
           onSelect={(id) => {
             setToTouched(true);
             setToId(id);
           }}
           excludeId={fromId}
+          lentKept={lentKept}
+          onLend={onLend}
         />
         <button
           type="button"
@@ -171,7 +323,14 @@ export default function TransferPage() {
       </section>
 
       <section className="flex flex-col gap-2 px-4 pb-2">
-        <DatePickerSection date={date} onChange={setDate} bare />
+        <DatePickerSection
+          date={date}
+          onChange={(d) => {
+            setDate(d);
+            setDateTouched(true);
+          }}
+          bare
+        />
         <input
           value={memo}
           onChange={(e) => setMemo(e.target.value)}
@@ -223,12 +382,18 @@ function AccountPicker({
   selectedId,
   onSelect,
   excludeId,
+  lentKept,
+  onLend,
 }: {
   label: string;
   accounts: Account[];
   selectedId: string;
   onSelect: (id: string) => void;
   excludeId?: string;
+  /** A 사업자 대여금 exists, left out of `accounts`: say where it moves instead. */
+  lentKept?: boolean;
+  /** Sets up a 대여 (undefined without both main accounts). */
+  onLend?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const selected = accounts.find((a) => a.id === selectedId);
@@ -266,8 +431,9 @@ function AccountPicker({
               className="tnum mt-0.5"
               style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
             >
-              {fmt(Math.abs(selected.balance))}원 ·{' '}
-              {selected.scope === 'business' ? '사업' : '개인'}
+              {selected.id === NEW_DEPOSIT_ID
+                ? '새 계좌 · 사업'
+                : `${fmt(Math.abs(selected.balance))}원 · ${selected.scope === 'business' ? '사업' : '개인'}`}
             </p>
           </>
         ) : (
@@ -308,6 +474,38 @@ function AccountPicker({
             }}
             selectedId={selectedId}
           />
+          {lentKept && (
+            <p
+              className="mt-2 text-center"
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+            >
+              사업자 대여금은{' '}
+              {onLend ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    onLend();
+                  }}
+                  className="tap"
+                  style={{ color: 'var(--color-primary)', fontWeight: 700 }}
+                >
+                  대여
+                </button>
+              ) : (
+                '대여'
+              )}
+              {' · '}
+              <Link
+                href="/reimburse"
+                className="tap"
+                style={{ color: 'var(--color-primary)', fontWeight: 700 }}
+              >
+                대여금 돌려받기
+              </Link>
+              로 기록해요
+            </p>
+          )}
           <button
             type="button"
             onClick={() => setOpen(false)}

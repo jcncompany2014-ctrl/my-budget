@@ -12,6 +12,10 @@ import { del, get, list, put } from '@vercel/blob';
  * part is what lets the server tell "this device saving again" from "a second
  * copy of the app (an old browser tab, another phone) about to write its own
  * ledger over the newest backup" — see `newerElsewhere`.
+ *
+ * A file is kept exactly as the app sent it: gzip or plain JSON. Its encoding
+ * is recorded as the blob's content type and served back with the file, so a
+ * restore knows how to open it (the first bytes tell it as well).
  */
 
 export type BackupMeta = {
@@ -24,11 +28,21 @@ export type BackupMeta = {
   at: string;
 };
 
+export type BackupEncoding = 'gzip' | 'json';
+
+export type StoredBackup = { bytes: Uint8Array<ArrayBuffer>; encoding: BackupEncoding };
+
 export type BackupStore = {
-  save(box: string, day: string, device: string, body: string): Promise<void>;
+  save(
+    box: string,
+    day: string,
+    device: string,
+    bytes: Uint8Array<ArrayBuffer>,
+    encoding: BackupEncoding,
+  ): Promise<void>;
   /** Most recently stored first. */
   list(box: string): Promise<BackupMeta[]>;
-  read(box: string, id: string): Promise<string | null>;
+  read(box: string, id: string): Promise<StoredBackup | null>;
   clear(box: string): Promise<void>;
 };
 
@@ -39,6 +53,52 @@ export const BACKUP_ID = /^\d{4}-\d{2}-\d{2}\.[a-z0-9]{6,16}$/;
 
 const prefix = (box: string) => `backup/${box}/`;
 const path = (box: string, id: string) => `${prefix(box)}${id}.json`;
+
+const CONTENT_TYPE: Record<BackupEncoding, string> = {
+  gzip: 'application/gzip',
+  json: 'application/json',
+};
+
+export const isGzipBytes = (b: Uint8Array) => b.length >= 2 && b[0] === 0x1f && b[1] === 0x8b;
+
+/** The encoding of a stored file: its recorded content type, else its first bytes. */
+export function encodingOf(
+  contentType: string | null | undefined,
+  bytes: Uint8Array,
+): BackupEncoding {
+  if (contentType?.includes('gzip')) return 'gzip';
+  return isGzipBytes(bytes) ? 'gzip' : 'json';
+}
+
+/**
+ * Whether a body is worth storing as a backup: a JSON object, or a gzip file
+ * whose content starts like one. Only the first chunk is decompressed.
+ */
+export async function looksLikeBackup(
+  bytes: Uint8Array<ArrayBuffer>,
+  encoding: BackupEncoding,
+): Promise<boolean> {
+  if (encoding === 'json') return bytes[0] === 0x7b; // '{'
+  if (!isGzipBytes(bytes) || typeof DecompressionStream === 'undefined') return false;
+  try {
+    const reader = new Blob([bytes])
+      .stream()
+      .pipeThrough(new DecompressionStream('gzip'))
+      .getReader();
+    try {
+      for (let i = 0; i < 8; i++) {
+        const { value, done } = await reader.read();
+        if (done) return false;
+        if (value && value.length > 0) return value[0] === 0x7b;
+      }
+      return false;
+    } finally {
+      reader.cancel().catch(() => {});
+    }
+  } catch {
+    return false;
+  }
+}
 
 function metaOf(pathname: string, size: number, at: Date | string): BackupMeta | null {
   const id = pathname.slice(pathname.lastIndexOf('/') + 1, -'.json'.length);
@@ -80,13 +140,13 @@ async function listBlobs(box: string): Promise<BackupMeta[]> {
 }
 
 const blobStore: BackupStore = {
-  async save(box, day, device, body) {
+  async save(box, day, device, bytes, encoding) {
     const id = `${day}.${device}`;
-    await put(path(box, id), body, {
+    await put(path(box, id), Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), {
       access: 'private',
       addRandomSuffix: false,
       allowOverwrite: true,
-      contentType: 'application/json',
+      contentType: CONTENT_TYPE[encoding],
     });
     // The file just written is never among the ones dropped, even if the
     // listing has not caught up with it yet.
@@ -95,9 +155,11 @@ const blobStore: BackupStore = {
   },
   list: listBlobs,
   async read(box, id) {
-    const r = await get(path(box, id), { access: 'private' });
+    // From storage, not a cached copy: the day's file is overwritten all day.
+    const r = await get(path(box, id), { access: 'private', useCache: false });
     if (!r || r.statusCode !== 200) return null;
-    return new Response(r.stream).text();
+    const bytes = new Uint8Array(await new Response(r.stream).arrayBuffer());
+    return { bytes, encoding: encodingOf(r.blob.contentType, bytes) };
   },
   async clear(box) {
     const all = await listBlobs(box);
@@ -105,20 +167,21 @@ const blobStore: BackupStore = {
   },
 };
 
-// Dev-only fallback, like the notification queue's.
-type Kept = { body: string; at: string };
-const mem = ((globalThis as { __backups?: Map<string, Map<string, Kept>> }).__backups ??=
+// Dev-only fallback, like the notification queue's. (Its own global: files kept
+// by an earlier dev build in another shape are not read back as these.)
+type Kept = { bytes: Uint8Array<ArrayBuffer>; encoding: BackupEncoding; at: string };
+const mem = ((globalThis as { __backupFiles?: Map<string, Map<string, Kept>> }).__backupFiles ??=
   new Map());
 const memList = (box: string): BackupMeta[] =>
   [...(mem.get(box) ?? new Map<string, Kept>())]
-    .map(([id, v]) => metaOf(`${id}.json`, v.body.length, v.at))
+    .map(([id, v]) => metaOf(`${id}.json`, v.bytes.byteLength, v.at))
     .filter((m): m is BackupMeta => m !== null)
     .sort(newestFirst);
 const memoryStore: BackupStore = {
-  async save(box, day, device, body) {
+  async save(box, day, device, bytes, encoding) {
     const files = mem.get(box) ?? new Map<string, Kept>();
     const id = `${day}.${device}`;
-    files.set(id, { body, at: new Date().toISOString() });
+    files.set(id, { bytes, encoding, at: new Date().toISOString() });
     mem.set(box, files);
     for (const old of memList(box)
       .filter((b) => b.id !== id)
@@ -130,7 +193,8 @@ const memoryStore: BackupStore = {
     return memList(box);
   },
   async read(box, id) {
-    return mem.get(box)?.get(id)?.body ?? null;
+    const kept = mem.get(box)?.get(id);
+    return kept ? { bytes: kept.bytes, encoding: kept.encoding } : null;
   },
   async clear(box) {
     mem.delete(box);

@@ -4,19 +4,21 @@ import Link from 'next/link';
 import { useMemo } from 'react';
 import { useMode } from '@/components/ModeProvider';
 import { useAccounts } from '@/lib/accounts';
+import { pnlByMonth } from '@/lib/biz-pnl';
 import { useCreditLines } from '@/lib/credit-lines';
 import { fmtShort } from '@/lib/format';
 import { useInvestments } from '@/lib/investments';
 import { useLoans } from '@/lib/loans';
-import { computeNetWorth } from '@/lib/net-worth';
+import { computeNetWorth, equipmentValue } from '@/lib/net-worth';
 import { useRecordNetWorth } from '@/lib/net-worth-history';
-import { FX_IDS, type QuoteId, useQuotes } from '@/lib/quotes';
+import { useHoldingQuotes } from '@/lib/quotes';
+import { useAllTransactions } from '@/lib/storage';
 import { useReimburseDue } from '@/lib/use-reimburse';
 
 /**
  * Home tile: net worth of the current ledger — the same figure the 자산 tab
- * shows. Subscribes to quotes itself so a price tick re-renders this tile,
- * not the whole home page.
+ * shows. Subscribes to quotes itself (and only to the rates of currencies
+ * actually held) so a price tick re-renders this tile, not the whole home page.
  */
 export default function NetWorthCard() {
   const { mode } = useMode();
@@ -26,14 +28,15 @@ export default function NetWorthCard() {
   const { items: creditLines, ready: creditLinesReady } = useCreditLines();
 
   const mine = useMemo(() => investments.filter((i) => i.scope === mode), [investments, mode]);
-  const liveIds = useMemo<QuoteId[]>(() => {
-    const ids = new Set<QuoteId>(FX_IDS);
-    for (const i of mine) if (i.autoQuote && i.quoteId) ids.add(i.quoteId as QuoteId);
-    return Array.from(ids);
-  }, [mine]);
-  const { quotes } = useQuotes(liveIds);
+  const { quotes } = useHoldingQuotes(mine);
 
   const reimburseDue = useReimburseDue();
+  // The business's 설비 at book value, as the 자산 tab counts it.
+  const { tx } = useAllTransactions();
+  const equipment = useMemo(
+    () => (mode === 'business' ? equipmentValue(pnlByMonth(tx), new Date()) : 0),
+    [tx, mode],
+  );
   const nw = computeNetWorth({
     accounts,
     investments: mine,
@@ -42,14 +45,26 @@ export default function NetWorthCard() {
     quotes,
     owedToMe: mode === 'personal' ? reimburseDue : 0,
     owedToOwner: mode === 'business' ? reimburseDue : 0,
+    equipment,
   });
-  const debt = nw.loanDebt + nw.creditLineUsed - nw.cardDebt + nw.ownerPayable;
+  // What is owed on cards — a card in credit after a refund does not shrink the debt.
+  const cardOwed = useMemo(
+    () => accounts.reduce((s, a) => (a.type === 'card' && a.balance < 0 ? s - a.balance : s), 0),
+    [accounts],
+  );
+  const debt = nw.loanDebt + nw.creditLineUsed + cardOwed + nw.ownerPayable;
   const empty = accounts.length === 0 && mine.length === 0 && debt === 0;
-  // The home screen is where the app opens, so this is where the daily value is kept.
+  // The home screen is where the app opens, so this is where the daily value is
+  // kept — never one worked out while a holding's exchange rate is missing.
   useRecordNetWorth(
     mode,
     nw.net,
-    accountsReady && investmentsReady && loansReady && creditLinesReady && !empty,
+    accountsReady &&
+      investmentsReady &&
+      loansReady &&
+      creditLinesReady &&
+      !empty &&
+      nw.fxWaiting === 0,
   );
 
   return (
@@ -75,17 +90,19 @@ export default function NetWorthCard() {
       <p
         className="tnum truncate"
         style={{
-          color: empty ? 'var(--color-primary)' : 'var(--color-text-3)',
+          color: 'var(--color-text-3)',
           fontSize: 'var(--text-xxs)',
           marginTop: 4,
           fontWeight: 600,
         }}
       >
         {empty
-          ? '계좌 추가'
-          : debt > 0
-            ? `부채 ${fmtShort(debt)}원 포함`
-            : `계좌 ${accounts.length}개`}
+          ? '계좌 없음'
+          : nw.fxWaiting > 0
+            ? '환율 대기'
+            : debt > 0
+              ? `부채 ${fmtShort(debt)}원 포함`
+              : `계좌 ${accounts.length}개`}
       </p>
     </Link>
   );

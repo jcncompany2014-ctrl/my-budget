@@ -15,12 +15,22 @@ export type CardNotice = {
   amount: number;
   currency: string;
   merchant: string;
-  /** Canonical issuer, e.g. '신한카드'. */
+  /** Canonical issuer, e.g. '신한카드' — or the bank, for a bank's own notice. */
   issuer?: string;
-  /** Card digits as printed — may contain '*' for masked positions (NH: 1*2*). */
+  /**
+   * Card digits as printed — may contain '*' for masked positions (NH: 1*2*).
+   * For a bank's own notice: the last digits of the account number it prints.
+   */
   last4?: string;
   /** The text calls it a 체크 card: the money leaves a bank account. */
   debit?: boolean;
+  /**
+   * 'bank': the bank's own notice about its account ("[KB] … 123***456 출금
+   * 12,500") — no card in it, so never a credit card's charge.
+   */
+  sender?: 'bank';
+  /** Bank notices: the account number as printed, masked ("123***456"). */
+  account?: string;
   /** Months; undefined = 일시불. */
   installment?: number;
   /** Transaction time printed in the text (local time). */
@@ -30,31 +40,63 @@ export type CardNotice = {
   fx?: { amount: number; currency: string };
 };
 
+/** A card company announcing the coming bill ("12/01 결제예정금액 2,337,650원") — not a payment. */
+export type CardBill = {
+  issuer?: string;
+  last4?: string;
+  /** Won. */
+  amount: number;
+  /** Payment day, 'YYYY-MM-DD' — the year inferred from when the notice arrived. */
+  due: string;
+};
+
 /**
- * Why a text is not a payment: a refused approval, an advertisement, a bill or
- * statement notice, a bank transfer or deposit, an amount with nothing saying
- * it was paid, or no amount at all.
+ * Why a text is not a payment: a refused approval, an advertisement, a card
+ * bill announcement, another bill or statement notice, a bank transfer or
+ * deposit, an amount with nothing saying it was paid, or no amount at all.
  */
 export type SkipReason =
   | 'declined'
   | 'ad'
+  | 'bill'
   | 'notice'
   | 'transfer'
   | 'not-transaction'
   | 'no-amount';
 
-export type ParseResult = { ok: true; notice: CardNotice } | { ok: false; reason: SkipReason };
+export type ParseResult =
+  | { ok: true; notice: CardNotice }
+  | { ok: false; reason: 'bill'; bill: CardBill }
+  | { ok: false; reason: Exclude<SkipReason, 'bill'> };
 
 const DECLINED =
   /승인\s?거절|거절|승인\s?실패|결제\s?실패|한도\s?초과|잔액\s?부족|비밀번호\s?(?:오류|불일치)/;
 const AD = /\(광고\)|\[광고\]/;
 const NOT_TX =
-  /결제\s?예정|청구\s?(?:금액|예정)|명세서|이용\s?대금|납부\s?(?:금액|예정|안내)|출금\s?예정|\d{1,2}월\s?(?:이용|사용|결제)\s?금액|혜택|이벤트|쿠폰/;
+  /결제\s?예정|청구\s?(?:금액|예정)|명세서|이용\s?대금|납부\s?(?:금액|예정|안내|하실)|출금\s?예정|결제\s?하실|결제일(?![시자])|\d{1,2}월\s?(?:이용|사용|결제)\s?금액|혜택|이벤트|쿠폰/;
+/** Wording of a bill announced ahead of its payment day ("결제예정금액", "결제일 12/01"). */
+const BILL_RE =
+  /결제\s?예정|청구\s?(?:금액|예정)|결제\s?하실|납부\s?(?:예정|하실|금액)|이용\s?대금|출금\s?예정|결제일(?![시자])/;
 /** Wording only an actual payment alert uses — overrides a stray 혜택/이벤트 footer. */
 const STRONG_TX = /승인|결제했|결제\s?완료|결제되었|사용했|사용하셨/;
 const TRANSFER = /이체|송금|보냈어요|받았어요|입금/;
 const TX_HINT = /승인|결제|사용|이용|출금|구매|지출|paid|payment|purchase/i;
 const CANCEL = /취소|환불/;
+/** A word that is itself a cancellation status ("출금취소", "환불됐어요"), not part of a name. */
+const CANCEL_WORD =
+  /^(?:해외|국내|국외|체크|신용|부분|전체|출금|카드)?(?:승인|결제|사용|이용|매출|구매|거래)?(?:취소|환불)(?:완료|승인|처리|접수|요청|금액|내역|알림|안내|건|분|됨|된|돼요|됐어요|됐습니다|되었어요|되었습니다|했어요|했습니다|하였습니다|합니다|됩니다)?[.!]*$/;
+
+/**
+ * Whether the notice is a 승인취소 / 환불: a cancel word anywhere but in the
+ * shop's name — "환불원정대" or "취소불가호텔" is an approval at that shop. When
+ * the name can't be found as printed, any cancel word counts.
+ */
+function isCancel(s: string, merchant: string | undefined): boolean {
+  const at = merchant ? s.indexOf(merchant) : -1;
+  if (!merchant || at < 0) return CANCEL.test(s);
+  if (CANCEL.test(`${s.slice(0, at)}\n${s.slice(at + merchant.length)}`)) return true;
+  return merchant.split(' ').some((w) => CANCEL_WORD.test(w));
+}
 
 const NUM = String.raw`\d{1,3}(?:,\d{3})+|\d+`;
 const DEC = String.raw`\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?`;
@@ -168,6 +210,53 @@ export function issuerKind(issuer: string): 'card' | 'bank' | 'pay' {
   return issuer.endsWith('카드') ? 'card' : 'bank';
 }
 
+/**
+ * A bank's own SMS opens with its name in brackets — "[KB]11/17 16:04 123***456
+ * 출금 …", "[신한은행]", "[NH농협]". The whole tag must be the bank's name.
+ */
+const BANK_TAGS: Array<[RegExp, string]> = [
+  [/^(?:KB\s?국민\s?은행|KB\s?국민|KB|국민\s?은행|국민)$/i, 'KB국민은행'],
+  [/^(?:신한\s?은행|신한)$/, '신한은행'],
+  [/^(?:우리\s?은행|우리)$/, '우리은행'],
+  [/^(?:하나\s?은행|하나)$/, '하나은행'],
+  [/^(?:NH\s?농협\s?은행|NH\s?농협|NH|농협\s?은행|농협)$/i, 'NH농협은행'],
+  [/^(?:IBK\s?기업\s?은행|IBK\s?기업|IBK|기업\s?은행|기업)$/i, 'IBK기업은행'],
+  [/^(?:카카오\s?뱅크|카뱅)$/, '카카오뱅크'],
+  [/^토스\s?뱅크$/, '토스뱅크'],
+  [/^(?:케이|K)\s?뱅크$/i, '케이뱅크'],
+  [/^(?:SC\s?제일\s?은행|SC\s?제일)$/i, 'SC제일은행'],
+  [/^(?:Sh\s?수협\s?은행|수협\s?은행|수협)$/i, 'Sh수협은행'],
+  [/^(?:한국\s?씨티\s?은행|씨티\s?은행|씨티)$/, '한국씨티은행'],
+  [/^(?:iM\s?뱅크|DGB\s?대구\s?은행|대구\s?은행|DGB)$/i, 'iM뱅크'],
+  [/^(?:BNK\s?)?부산\s?은행$/i, 'BNK부산은행'],
+  [/^(?:BNK\s?)?경남\s?은행$/i, 'BNK경남은행'],
+  [/^광주\s?은행$/, '광주은행'],
+  [/^전북\s?은행$/, '전북은행'],
+  [/^제주\s?은행$/, '제주은행'],
+  [/^우체국$/, '우체국'],
+  [/^(?:MG\s?새마을\s?금고|새마을\s?금고)$/i, 'MG새마을금고'],
+  [/^신협$/, '신협'],
+];
+const LEADING_TAG_RE = /^\[([^\]\n]{1,14})\]/;
+/** A masked account number as banks print it: "123***456", "110-***-123456", "***1234". */
+const ACCOUNT_RE = /\d[\d-]*\*{2,}[\d*-]*\d|\*{2,}\d{3,}/;
+const BANK_MOVE = /출금|입금|이체/;
+const CARD_WORD = /카드|체크/;
+
+/** The bank a text's leading "[…]" tag names, if it is one. */
+function leadingBankTag(s: string): { bank: string; end: number } | undefined {
+  const m = s.match(LEADING_TAG_RE);
+  if (!m) return undefined;
+  const name = m[1].trim();
+  const bank = BANK_TAGS.find(([re]) => re.test(name))?.[1];
+  return bank ? { bank, end: m[0].length } : undefined;
+}
+
+/** The digits after the masked part of an account number ("110-***-123456" → "123456"). */
+export function accountTail(printed: string): string {
+  return printed.slice(printed.lastIndexOf('*') + 1).replace(/\D/g, '');
+}
+
 const HOLDER_RE = /(^|[\s(])([가-힣][*＊][가-힣*]?|[가-힣]{2}[*＊])(\s?님)?(?=$|[\s()])/gm;
 const PAREN_DIGITS_RE = /\(\s?([\d*]{4})\s?\)/;
 const INSTALLMENT_RE = /\(?\s?(일시불|(\d{1,2})\s?개월(?:\s?할부)?|할부\s?(\d{1,2})\s?개월)\s?\)?/;
@@ -182,7 +271,8 @@ const STOP_TOKEN = new RegExp(
     '^(?:',
     '(?:해외|국내|국외|체크|신용)?(?:승인|결제|사용|이용|매출|구매)(?:취소|완료|승인|알림|내역|금액|일시)?',
     '|취소(?:승인|완료)?|환불|완료|일시불|할부|누적|총누적|잔액|체크카드|신용카드|체크|신용|카드',
-    '|국내|해외|국외|일반|님|원|출금|지출|알림|안내|금액|가맹점|가맹점명|사용처|결제처|일시|거래|내역',
+    '|국내|해외|국외|일반|님|원|(?:스마트|인터넷|모바일|대체)?출금(?:취소)?|지출|알림|안내|금액',
+    '|가맹점|가맹점명|사용처|결제처|일시|거래|내역',
     '|결제(?:했어요|했습니다|되었습니다|됐어요)|사용(?:했어요|하셨습니다|되었습니다)',
     '|승인(?:되었습니다|됐어요)|[을를이가은는의에]',
     ')$',
@@ -329,13 +419,159 @@ function isMerchantLike(s: string): boolean {
   );
 }
 
+type CardFound = {
+  issuer?: string;
+  last4?: string;
+  /** "체크" right by the issuer word. */
+  debit: boolean;
+  span?: Span;
+};
+
+/** The first card issuer named with 카드/체크 or its digits ("신한카드(1234)", "삼성1234"). */
+function findCardIssuer(s: string): CardFound {
+  for (const m of s.matchAll(ISSUER_RE)) {
+    const [, word, cardWord, pDigits, bareDigits] = m;
+    const digits = pDigits ?? bareDigits;
+    if (!cardWord && !digits) continue; // "삼성서울병원", "롯데마트" …
+    const idx = m.index ?? 0;
+    const prev = s[idx - 1];
+    if (prev && /[A-Za-z가-힣]/.test(prev)) continue; // must start a word
+    return {
+      issuer: ISSUER_WORDS.find(([w]) => new RegExp(`^${w}$`).test(word))?.[1],
+      last4: digits,
+      debit: !!cardWord && /체크/.test(cardWord),
+      span: { start: idx, end: idx + m[0].length },
+    };
+  }
+  return { debit: false };
+}
+
+/** Year for a printed month/day: the one that puts it nearest just after the notice arrived. */
+function dueYear(month: number, day: number, now: Date): number {
+  const target = now.getTime() + 15 * 86_400_000;
+  let best = now.getFullYear();
+  let gap = Number.POSITIVE_INFINITY;
+  for (const y of [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1]) {
+    const g = Math.abs(new Date(y, month - 1, day).getTime() - target);
+    if (g < gap) {
+      gap = g;
+      best = y;
+    }
+  }
+  return best;
+}
+
+const DUE_CTX =
+  /결제일|결제\s?예정|결제\s?하실|납부일|납부\s?예정|출금일|출금\s?예정|청구일|이체\s?예정/;
+const DATE_FULL_RE = /(?<![\d.])(\d{4}|\d{2})[./-](\d{1,2})[./-](\d{1,2})(?![\d%])/g;
+// Not a rate ("연 1.5%") and not part of a longer number.
+const DATE_MD_RE = /(?<![\d./-])(\d{1,2})[./](\d{1,2})(?![\d./%])/g;
+const DATE_KO_RE = /(\d{1,2})월\s?(\d{1,2})일/g;
+
+/**
+ * The payment day a bill notice names: a date next to 결제일 / 결제예정 / 출금예정
+ * wins, a date "기준" (as of) never counts, otherwise the latest one.
+ */
+function billDue(s: string, now: Date): string | undefined {
+  const found: Array<{ date: Date; keyed: boolean; start: number; end: number }> = [];
+  const add = (start: number, end: number, y: number | undefined, mo: number, d: number) => {
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) return;
+    if (found.some((f) => start < f.end && end > f.start)) return;
+    const after = s.slice(end, end + 10);
+    if (/^\s?(?:\([월화수목금토일]\)\s?)?(?:기준|현재)/.test(after)) return;
+    const year = y ?? dueYear(mo, d, now);
+    const date = new Date(year, mo - 1, d);
+    if (date.getMonth() !== mo - 1) return; // 2/31
+    const keyed = DUE_CTX.test(s.slice(Math.max(0, start - 10), start)) || DUE_CTX.test(after);
+    found.push({ date, keyed, start, end });
+  };
+  for (const m of s.matchAll(DATE_FULL_RE)) {
+    const idx = m.index ?? 0;
+    const y = Number(m[1]);
+    add(idx, idx + m[0].length, y < 100 ? 2000 + y : y, Number(m[2]), Number(m[3]));
+  }
+  for (const m of s.matchAll(DATE_MD_RE)) {
+    const idx = m.index ?? 0;
+    add(idx, idx + m[0].length, undefined, Number(m[1]), Number(m[2]));
+  }
+  for (const m of s.matchAll(DATE_KO_RE)) {
+    const idx = m.index ?? 0;
+    add(idx, idx + m[0].length, undefined, Number(m[1]), Number(m[2]));
+  }
+  if (found.length === 0) return undefined;
+  const pick =
+    found.find((f) => f.keyed) ??
+    found.reduce((a, b) => (b.date.getTime() > a.date.getTime() ? b : a));
+  const d = pick.date;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Words before an amount that make it something other than the bill itself. */
+const NOT_BILL_AMOUNT = /한도|잔액|잔여|포인트|적립|할인|캐시백|최소|가능|혜택|이자|수수료/;
+const BILL_AMOUNT = /결제\s?예정|청구|결제\s?하실|결제\s?금액|납부|이용\s?대금|합계|총|출금\s?예정/;
+
+/** The bill's total: the amount the bill wording names, else the largest one. */
+function billAmount(s: string): number | undefined {
+  let keyed: number | undefined;
+  let largest = 0;
+  const consider = (idx: number, value: number) => {
+    const before = s.slice(Math.max(0, idx - 12), idx);
+    if (!(value > 0) || NOT_BILL_AMOUNT.test(before)) return;
+    if (keyed === undefined && BILL_AMOUNT.test(before)) keyed = value;
+    if (value > largest) largest = value;
+  };
+  for (const m of s.matchAll(KRW_RE)) {
+    const idx = m.index ?? 0;
+    if (m[2] !== undefined && !unitBelongs(s, idx, m[0], m[2])) continue;
+    consider(idx, toNumber(m[1] ?? m[2]));
+  }
+  if (keyed === undefined && largest === 0) {
+    for (const m of s.matchAll(COMMA_NUM_RE)) consider(m.index ?? 0, toNumber(m[0]));
+  }
+  return keyed ?? (largest > 0 ? largest : undefined);
+}
+
+/** A card company's bill announcement, when the text is one: the card, the total and its day. */
+function readBill(s: string, now: Date): CardBill | null {
+  let { issuer, last4 } = findCardIssuer(s);
+  if (!issuer) {
+    for (const [re, name] of BRANDS) {
+      if (re.test(s) && issuerKind(name) === 'card') {
+        issuer = name;
+        break;
+      }
+    }
+  }
+  // A bank's "출금예정" for a loan or a saving, a phone bill: not a card's bill.
+  if (!CARD_WORD.test(s) && (!issuer || issuerKind(issuer) !== 'card')) return null;
+  if (issuer && issuerKind(issuer) === 'pay') return null;
+  const amount = billAmount(s);
+  const due = billDue(s, now);
+  if (!amount || !due) return null;
+  if (!last4) last4 = s.match(PAREN_DIGITS_RE)?.[1];
+  return { issuer, last4, amount, due };
+}
+
 export function parseCardNotification(raw: string, now: Date = new Date()): ParseResult {
   const s = normalize(raw);
   if (!s) return { ok: false, reason: 'no-amount' };
   if (DECLINED.test(s)) return { ok: false, reason: 'declined' };
   if (AD.test(s)) return { ok: false, reason: 'ad' };
-  if (NOT_TX.test(s) && !STRONG_TX.test(s)) return { ok: false, reason: 'notice' };
+  if (NOT_TX.test(s) && !STRONG_TX.test(s)) {
+    const bill = BILL_RE.test(s) ? readBill(s, now) : null;
+    return bill ? { ok: false, reason: 'bill', bill } : { ok: false, reason: 'notice' };
+  }
   if (TRANSFER.test(s) && !/승인|결제|사용/.test(s)) return { ok: false, reason: 'transfer' };
+
+  // A bank's own notice about its account: no card in it, so it is never a credit card's.
+  const tag = leadingBankTag(s);
+  const bankOnly =
+    (tag !== undefined || ACCOUNT_RE.test(s)) && BANK_MOVE.test(s) && !CARD_WORD.test(s);
+  // The bank saying a card company took its bill ("[KB] … 123***456 출금 1,234,567
+  // 현대카드"): money moving to the card, already counted purchase by purchase.
+  if (tag && ACCOUNT_RE.test(s) && /출금/.test(s) && /카드/.test(s) && !/체크|승인/.test(s)) {
+    return { ok: false, reason: 'transfer' };
+  }
 
   const spans: Span[] = [];
 
@@ -393,37 +629,56 @@ export function parseCardNotification(raw: string, now: Date = new Date()): Pars
   // ── Issuer + card digits ──
   let issuer: string | undefined;
   let last4: string | undefined;
+  let account: string | undefined;
   // "신한체크(1234)" says so itself; a shop called "체크인제주호텔" does not.
   let debit = /체크\s?(?:카드|승인|결제|출금)/.test(s);
-  for (const m of s.matchAll(ISSUER_RE)) {
-    const [, word, cardWord, pDigits, bareDigits] = m;
-    const digits = pDigits ?? bareDigits;
-    if (!cardWord && !digits) continue; // "삼성서울병원", "롯데마트" …
-    const idx = m.index ?? 0;
-    const prev = s[idx - 1];
-    if (prev && /[A-Za-z가-힣]/.test(prev)) continue; // must start a word
-    issuer = ISSUER_WORDS.find(([w]) => new RegExp(`^${w}$`).test(word))?.[1];
-    if (cardWord && /체크/.test(cardWord)) debit = true;
-    if (digits) last4 = digits;
-    spans.push({ start: idx, end: idx + m[0].length });
-    break;
-  }
-  const cardIssuer = issuer !== undefined;
-  for (const [re, name] of BRANDS) {
-    const m = s.match(re);
-    if (m?.index === undefined || (cardIssuer && m.index > 2)) continue;
-    if (!cardIssuer) issuer ??= name;
-    spans.push({ start: m.index, end: m.index + m[0].length });
-  }
-  if (!last4) {
-    const m = s.match(PAREN_DIGITS_RE) ?? s.match(/(?:승인|취소)\s?([\d*]{4})(?!\d)/);
-    if (m?.index !== undefined) {
-      last4 = m[1];
-      const offset = m[0].indexOf(m[1]);
-      spans.push({
-        start: m.index + (m[0].startsWith('(') ? 0 : offset),
-        end: m.index + m[0].length,
-      });
+  if (bankOnly) {
+    // The bank is the sender and the account its number names is where the money left.
+    issuer = tag?.bank;
+    debit = true;
+    if (tag) spans.push({ start: 0, end: tag.end });
+    const acct = s.match(ACCOUNT_RE);
+    if (acct?.index !== undefined) {
+      account = acct[0];
+      last4 = accountTail(acct[0]).slice(-4) || undefined;
+      spans.push({ start: acct.index, end: acct.index + acct[0].length });
+    }
+    for (const [re, name] of BRANDS) {
+      const m = s.match(re);
+      if (m?.index === undefined) continue;
+      if (!issuer && issuerKind(name) === 'bank') issuer = name;
+      spans.push({ start: m.index, end: m.index + m[0].length });
+    }
+  } else {
+    const card = findCardIssuer(s);
+    if (card.span) {
+      issuer = card.issuer;
+      last4 = card.last4;
+      if (card.debit) debit = true;
+      spans.push(card.span);
+    }
+    const cardIssuer = issuer !== undefined;
+    for (const [re, name] of BRANDS) {
+      const m = s.match(re);
+      if (m?.index === undefined || (cardIssuer && m.index > 2)) continue;
+      if (!cardIssuer) issuer ??= name;
+      spans.push({ start: m.index, end: m.index + m[0].length });
+    }
+    // "[KB] … 체크카드 …": the bank's own 체크 notice — the money left that bank.
+    if (!issuer && tag) {
+      issuer = tag.bank;
+      spans.push({ start: 0, end: tag.end });
+    }
+    if (!last4) {
+      const m = s.match(PAREN_DIGITS_RE) ?? s.match(/(?:승인|취소)\s?([\d*]{4})(?!\d)/);
+      if (m?.index !== undefined) {
+        last4 = m[1];
+        const offset = m[0].indexOf(m[1]);
+        spans.push({
+          start: m.index + (m[0].startsWith('(') ? 0 : offset),
+          end: m.index + m[0].length,
+        });
+      }
     }
   }
 
@@ -481,7 +736,8 @@ export function parseCardNotification(raw: string, now: Date = new Date()): Pars
       }
     }
   }
-  const merchant = picked ?? (issuer ? `${issuer} 결제` : '카드 결제');
+  const merchant =
+    picked ?? (bankOnly ? `${issuer ?? '은행'} 출금` : issuer ? `${issuer} 결제` : '카드 결제');
 
   const hinted = TX_HINT.test(s) || issuer !== undefined || /₩|KRW/.test(s) || fx !== undefined;
   if (!hinted) return { ok: false, reason: 'not-transaction' };
@@ -490,13 +746,15 @@ export function parseCardNotification(raw: string, now: Date = new Date()): Pars
   return {
     ok: true,
     notice: {
-      kind: CANCEL.test(s) ? 'cancel' : 'approval',
+      kind: isCancel(s, picked) ? 'cancel' : 'approval',
       amount: useKrw ? (krw as number) : (fx as { amount: number }).amount,
       currency: useKrw ? 'KRW' : (fx as { currency: string }).currency,
       merchant,
       issuer,
       last4,
       debit: debit || undefined,
+      sender: bankOnly ? 'bank' : undefined,
+      account,
       installment,
       date: when?.date,
       overseas: fx !== undefined || /해외|국외/.test(s),
@@ -515,4 +773,9 @@ export function noticeSummary(n: CardNotice): string {
           maximumFractionDigits: 2,
         })}`;
   return `${n.kind === 'cancel' ? '취소 ' : ''}${amount} · ${n.merchant}`;
+}
+
+/** "현대카드 12/01 결제예정 2,337,650원" — the import log and the Shortcut reply. */
+export function billSummary(b: CardBill): string {
+  return `${b.issuer ?? '카드'} ${b.due.slice(5, 7)}/${b.due.slice(8, 10)} 결제예정 ${b.amount.toLocaleString('ko-KR')}원`;
 }

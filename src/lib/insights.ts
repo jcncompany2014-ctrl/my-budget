@@ -1,174 +1,82 @@
 'use client';
 
-import { localDayKey, todayKey } from '@/lib/dates';
-import { isExpense, spendByCategory } from '@/lib/format';
-import type { Transaction } from '@/lib/types';
+import { nextBill } from '@/lib/card-billing';
+import { isIncomeCategory } from '@/lib/categories';
+import { localDayKey } from '@/lib/dates';
+import { expandByCategory, isExpense, isSpendingCategory } from '@/lib/format';
+import { dayAgg, type LedgerIndex, monthAgg, monthKeyOffset } from '@/lib/ledger-index';
+import { nextLoanDue, principalCategory } from '@/lib/loans';
+import { chargeKRW, isActiveAt, occurrenceIn, runsInMonth } from '@/lib/recurring';
+import type { Account, Loan, RecurringItem, Scope, Transaction } from '@/lib/types';
+
+/* ─── Anomalies ───────────────────────────────────────────────────────── */
+
+export type Anomaly = { cat: string; current: number; avg: number; deltaPct: number };
 
 /**
- * Anomaly: returns categories whose current month spending is significantly
- * higher than the trailing 3-month average.
+ * `months`: spending per category for 3, 2 and 1 months ago, then this month.
+ * A category is flagged when this month is ≥30% above its average over the
+ * past months the ledger actually covers — dividing one month of history by 3
+ * made a quieter month read as "+50% above usual".
  */
-export function detectAnomalies(tx: Transaction[]) {
-  const now = new Date();
-  const thisMonth = now.getFullYear() * 12 + now.getMonth();
-  const totals = new Map<string, number[]>(); // cat → spending per month, last 4 months
-  const active = [false, false, false]; // which of the 3 past months have any spending at all
-
-  for (const t of tx) {
-    if (!isExpense(t)) continue;
-    const d = new Date(t.date);
-    const i = thisMonth - (d.getFullYear() * 12 + d.getMonth());
-    if (i < 0 || i > 3) continue;
-    const arr = totals.get(t.cat) ?? [0, 0, 0, 0];
-    arr[3 - i] += Math.abs(t.amount);
-    totals.set(t.cat, arr);
-    if (i > 0) active[3 - i] = true;
+function anomaliesFrom(months: readonly ReadonlyMap<string, number>[]): Anomaly[] {
+  const past = months.slice(0, 3);
+  const covered = past.filter((m) => m.size > 0).length;
+  if (covered === 0) return [];
+  const cats = new Set<string>();
+  for (const m of months) for (const cat of m.keys()) cats.add(cat);
+  const out: Anomaly[] = [];
+  for (const cat of cats) {
+    const current = months[3]?.get(cat) ?? 0;
+    const avg = past.reduce((s, m) => s + (m.get(cat) ?? 0), 0) / covered;
+    if (avg < 10_000) continue; // tiny categories
+    const deltaPct = Math.round(((current - avg) / avg) * 100);
+    if (deltaPct >= 30 && current > 0) out.push({ cat, current, avg, deltaPct });
   }
-  // Average over the months the ledger actually covers — dividing one month of
-  // history by 3 made a quieter month read as "+50% above usual".
-  const months = active.filter(Boolean).length;
-  if (months === 0) return [];
-
-  const anomalies: { cat: string; current: number; avg: number; deltaPct: number }[] = [];
-  totals.forEach((arr, cat) => {
-    const current = arr[3] ?? 0;
-    const past = arr.slice(0, 3);
-    const avg = past.reduce((s, v) => s + v, 0) / months;
-    if (avg < 10000) return; // ignore tiny categories
-    const delta = current - avg;
-    const deltaPct = Math.round((delta / avg) * 100);
-    if (deltaPct >= 30 && current > 0) {
-      anomalies.push({ cat, current, avg, deltaPct });
-    }
-  });
-  return anomalies.sort((a, b) => b.deltaPct - a.deltaPct).slice(0, 3);
+  return out.sort((a, b) => b.deltaPct - a.deltaPct).slice(0, 3);
 }
 
 /**
- * Single-transaction outlier detection.
- *
- * Per-category mean + stddev over the trailing 60 days; flags any tx where
- * |amount| is more than `threshold` standard deviations above the mean.
- * Only categories with at least `minSamples` recent transactions qualify so
- * a brand-new category doesn't read as outlier-by-default.
- *
- * Returns the most extreme outlier (highest z-score) only — UI surfaces it
- * one-at-a-time so the alert stays meaningful.
+ * Categories whose spending this month is well above the trailing average —
+ * splits under their own categories — read from the ledger index, no pass
+ * over the rows.
  */
-export function detectOutlierTransaction(
-  tx: Transaction[],
-  opts: { threshold?: number; minSamples?: number; windowDays?: number } = {},
-): { tx: Transaction; zScore: number; catAvg: number } | null {
-  const threshold = opts.threshold ?? 3;
-  const minSamples = opts.minSamples ?? 5;
-  const windowDays = opts.windowDays ?? 60;
-
-  const cutoff = Date.now() - windowDays * 86400000;
-  const recent = tx.filter(
-    (t) => new Date(t.date).getTime() >= cutoff && isExpense(t) && Math.abs(t.amount) > 0,
+export function anomaliesFromIndex(
+  idx: LedgerIndex,
+  scope: Scope,
+  now: Date = new Date(),
+): Anomaly[] {
+  return anomaliesFrom(
+    [-3, -2, -1, 0].map((k) => monthAgg(idx, scope, monthKeyOffset(k, now)).byCat),
   );
-
-  const byCat = new Map<string, Transaction[]>();
-  for (const t of recent) {
-    if (!byCat.has(t.cat)) byCat.set(t.cat, []);
-    byCat.get(t.cat)?.push(t);
-  }
-
-  let best: { tx: Transaction; zScore: number; catAvg: number } | null = null;
-  byCat.forEach((txs) => {
-    if (txs.length < minSamples) return;
-    const amounts = txs.map((t) => Math.abs(t.amount));
-    const mean = amounts.reduce((s, a) => s + a, 0) / amounts.length;
-    const variance = amounts.reduce((s, a) => s + (a - mean) ** 2, 0) / amounts.length;
-    const std = Math.sqrt(variance);
-    if (std < 1) return; // tiny variance — every tx looks the same; not informative
-    for (const t of txs) {
-      const z = (Math.abs(t.amount) - mean) / std;
-      if (z >= threshold && (!best || z > best.zScore)) {
-        best = { tx: t, zScore: z, catAvg: mean };
-      }
-    }
-  });
-  return best;
 }
 
-/**
- * Returns category buckets that crossed thresholds against budget map.
- * Threshold pct triggers (80, 100).
- */
-export function budgetAlerts(tx: Transaction[], budgets: Record<string, { limit: number }>) {
-  const monthKey = todayKey().slice(0, 7);
-  const monthExpense = spendByCategory(tx.filter((t) => localDayKey(t.date).startsWith(monthKey)));
-  const alerts: {
-    cat: string;
-    pct: number;
-    used: number;
-    limit: number;
-    level: 'warn' | 'over';
-  }[] = [];
-  Object.entries(budgets).forEach(([cat, b]) => {
-    if (b.limit <= 0) return;
-    const used = monthExpense.get(cat) ?? 0;
-    const pct = Math.round((used / b.limit) * 100);
-    if (pct >= 100) alerts.push({ cat, pct, used, limit: b.limit, level: 'over' });
-    else if (pct >= 80) alerts.push({ cat, pct, used, limit: b.limit, level: 'warn' });
-  });
-  return alerts;
-}
+/* ─── Stats aggregates (all from the ledger index) ───────────────────── */
 
-/**
- * Weekly summary: this week-to-date vs the SAME elapsed span of last week.
- *
- * Monday-start week (Korean convention). Comparing a partial week against a
- * full previous week made every Monday read as "-90% vs 지난주"; now Wednesday
- * 3pm compares against last Monday → last Wednesday 3pm.
- */
-export function weeklyDigest(tx: Transaction[], now: Date = new Date()) {
-  const startOfWeek = new Date(now);
-  startOfWeek.setHours(0, 0, 0, 0);
-  const dow = (startOfWeek.getDay() + 6) % 7; // Mon=0 … Sun=6
-  startOfWeek.setDate(startOfWeek.getDate() - dow);
-  const lastWeekStart = new Date(startOfWeek);
-  lastWeekStart.setDate(startOfWeek.getDate() - 7);
-  const lastWeekSameSpanEnd = new Date(now);
-  lastWeekSameSpanEnd.setDate(now.getDate() - 7);
-  const thisWeek = sumExpense(tx, startOfWeek, new Date(now.getTime() + 1));
-  const lastWeek = sumExpense(tx, lastWeekStart, lastWeekSameSpanEnd);
-  const lastWeekFull = sumExpense(tx, lastWeekStart, startOfWeek);
-  const delta = lastWeek > 0 ? Math.round(((thisWeek - lastWeek) / lastWeek) * 100) : 0;
-  return { thisWeek, lastWeek, lastWeekFull, delta };
-}
+const dayKeyOf = (year: number, month: number, day: number) =>
+  localDayKey(new Date(year, month, day));
 
 /**
  * Month-to-date pace vs the same day-of-month last month (Copilot-style).
  * Returns cumulative daily series for both months for charting.
  */
-export function monthPace(tx: Transaction[], now: Date = new Date()) {
+export function monthPace(idx: LedgerIndex, scope: Scope, now: Date = new Date()) {
+  const year = now.getFullYear();
+  const month = now.getMonth();
   const today = now.getDate();
-  const daysThis = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  const lastRef = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const daysLast = new Date(now.getFullYear(), now.getMonth(), 0).getDate();
-  const thisDaily = new Array<number>(daysThis).fill(0);
-  const lastDaily = new Array<number>(daysLast).fill(0);
-  for (const t of tx) {
-    if (!isExpense(t)) continue;
-    const d = new Date(t.date);
-    const amt = Math.abs(t.amount);
-    if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()) {
-      if (d.getDate() <= today) thisDaily[d.getDate() - 1] += amt;
-    } else if (d.getFullYear() === lastRef.getFullYear() && d.getMonth() === lastRef.getMonth()) {
-      lastDaily[d.getDate() - 1] += amt;
-    }
-  }
-  const cumulative = (arr: number[]) => {
+  const daysThis = new Date(year, month + 1, 0).getDate();
+  const daysLast = new Date(year, month, 0).getDate();
+  const cumulative = (m: number, days: number) => {
+    const out: number[] = [];
     let s = 0;
-    return arr.map((v) => {
-      s += v;
-      return s;
-    });
+    for (let d = 1; d <= days; d++) {
+      s += dayAgg(idx, scope, dayKeyOf(year, m, d)).expense;
+      out.push(s);
+    }
+    return out;
   };
-  const thisCum = cumulative(thisDaily).slice(0, today);
-  const lastCum = cumulative(lastDaily);
+  const thisCum = cumulative(month, today);
+  const lastCum = cumulative(month - 1, daysLast);
   const thisToDate = thisCum[today - 1] ?? 0;
   const lastAtSameDay = lastCum[Math.min(today, daysLast) - 1] ?? 0;
   const lastTotal = lastCum[daysLast - 1] ?? 0;
@@ -190,13 +98,59 @@ export function monthPace(tx: Transaction[], now: Date = new Date()) {
   };
 }
 
-function sumExpense(tx: Transaction[], from: Date, to: Date) {
-  return tx
-    .filter((t) => {
-      const d = new Date(t.date);
-      return d >= from && d < to && isExpense(t);
-    })
-    .reduce((s, t) => s + Math.abs(t.amount), 0);
+export type WeekBar = { label: string; expense: number };
+export type MonthBar = { ym: string; label: string; expense: number; inflow: number };
+
+/** Spending per Monday-start week, oldest first: … '2주 전', '지난 주', '이번 주'. */
+export function weekBars(idx: LedgerIndex, scope: Scope, now: Date = new Date(), count = 4) {
+  const back = (now.getDay() + 6) % 7; // Mon=0 … Sun=6
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back);
+  const out: WeekBar[] = [];
+  for (let i = count - 1; i >= 0; i--) {
+    let expense = 0;
+    for (let d = 0; d < 7; d++) {
+      expense += dayAgg(
+        idx,
+        scope,
+        dayKeyOf(monday.getFullYear(), monday.getMonth(), monday.getDate() - 7 * i + d),
+      ).expense;
+    }
+    out.push({ label: i === 0 ? '이번 주' : i === 1 ? '지난 주' : `${i}주 전`, expense });
+  }
+  return out;
+}
+
+/** The last `count` months, oldest first; `inflow` includes 대표 보수 for the personal ledger. */
+export function monthBars(
+  idx: LedgerIndex,
+  scope: Scope,
+  now: Date = new Date(),
+  count = 6,
+): MonthBar[] {
+  return Array.from({ length: count }, (_, k) => {
+    const ym = monthKeyOffset(k - (count - 1), now);
+    const m = monthAgg(idx, scope, ym);
+    return { ym, label: `${Number(ym.slice(5))}월`, expense: m.expense, inflow: m.inflow };
+  });
+}
+
+/** Spending per category, largest first. */
+export function categoryShares(
+  byCat: ReadonlyMap<string, number>,
+): { cat: string; value: number }[] {
+  return [...byCat]
+    .filter(([, v]) => v > 0)
+    .map(([cat, value]) => ({ cat, value }))
+    .sort((a, b) => b.value - a.value);
+}
+
+/** What the stats screen charts — weeks, six months, this month's categories — from one index. */
+export function statsAggregate(idx: LedgerIndex, scope: Scope, now: Date = new Date()) {
+  return {
+    weeks: weekBars(idx, scope, now),
+    months: monthBars(idx, scope, now),
+    categories: categoryShares(monthAgg(idx, scope, monthKeyOffset(0, now)).byCat),
+  };
 }
 
 /* ─── Pattern detection (Insights 2.0) ────────────────────────────── */
@@ -232,9 +186,15 @@ export type SpendingPattern =
  *   • A weekday bias — "매주 월요일 커피 많이"
  *   • Weekend vs weekday spending delta (only if >25% difference)
  *   • A category trend — "지난 3개월 식비 N% 증가"
+ *
+ * A split row counts each part under its own category.
  */
-export function detectPatterns(tx: Transaction[]): SpendingPattern[] {
-  const cutoff = Date.now() - 90 * 86400000;
+export function detectPatterns(
+  tx: readonly Transaction[],
+  now: Date = new Date(),
+): SpendingPattern[] {
+  const nowMs = now.getTime();
+  const cutoff = nowMs - 90 * 86400000;
   const recent = tx.filter((t) => isExpense(t) && new Date(t.date).getTime() >= cutoff);
   if (recent.length < 10) return [];
 
@@ -245,16 +205,17 @@ export function detectPatterns(tx: Transaction[]): SpendingPattern[] {
   const weekdayTotals = new Array<number>(7).fill(0);
   const catTotals = new Map<string, number>();
   const sampleCounts = new Map<string, number>();
-  recent.forEach((t) => {
-    const d = new Date(t.date);
-    const w = d.getDay();
-    const amt = Math.abs(t.amount);
-    const key = `${w}:${t.cat}`;
-    buckets.set(key, (buckets.get(key) ?? 0) + amt);
-    sampleCounts.set(key, (sampleCounts.get(key) ?? 0) + 1);
-    weekdayTotals[w] += amt;
-    catTotals.set(t.cat, (catTotals.get(t.cat) ?? 0) + amt);
-  });
+  for (const t of recent) {
+    const w = new Date(t.date).getDay();
+    weekdayTotals[w] += Math.abs(t.amount);
+    for (const part of expandByCategory(t)) {
+      const amt = Math.abs(part.amount);
+      const key = `${w}:${part.cat}`;
+      buckets.set(key, (buckets.get(key) ?? 0) + amt);
+      sampleCounts.set(key, (sampleCounts.get(key) ?? 0) + 1);
+      catTotals.set(part.cat, (catTotals.get(part.cat) ?? 0) + amt);
+    }
+  }
 
   // For each (weekday, cat) bucket, compare to that category's spending on other weekdays
   let bestBias: SpendingPattern | null = null;
@@ -265,11 +226,9 @@ export function detectPatterns(tx: Transaction[]): SpendingPattern[] {
     if (sample < 3) return; // need enough recurrence
     const catTotal = catTotals.get(cat) ?? 0;
     const otherDaysAmt = catTotal - amtOnWeekday;
-    const otherDaysCount = 7 - 1;
-    const otherAvg = otherDaysAmt / otherDaysCount;
-    const weekdayAvg = amtOnWeekday; // all on one weekday, so avg = total
+    const otherAvg = otherDaysAmt / 6;
     if (otherAvg < 1000) return;
-    const ratio = weekdayAvg / otherAvg;
+    const ratio = amtOnWeekday / otherAvg;
     if (ratio < 1.6) return;
     if (!bestBias || (bestBias.kind === 'weekday-category' && ratio > bestBias.ratio)) {
       bestBias = { kind: 'weekday-category', weekday: w, cat, ratio, sample };
@@ -288,7 +247,7 @@ export function detectPatterns(tx: Transaction[]): SpendingPattern[] {
   windowStart.setHours(0, 0, 0, 0);
   let weekendDays = 0;
   let weekdayDays = 0;
-  for (const d = new Date(windowStart); d.getTime() <= Date.now(); d.setDate(d.getDate() + 1)) {
+  for (const d = new Date(windowStart); d.getTime() <= nowMs; d.setDate(d.getDate() + 1)) {
     const w = d.getDay();
     if (w === 0 || w === 6) weekendDays += 1;
     else weekdayDays += 1;
@@ -306,21 +265,21 @@ export function detectPatterns(tx: Transaction[]): SpendingPattern[] {
   /* 3. Category trend (90d / 3 months) */
   // Split into 3 ~30-day buckets and compare first vs last
   const bucket = [new Map<string, number>(), new Map<string, number>(), new Map<string, number>()];
-  recent.forEach((t) => {
-    const age = Date.now() - new Date(t.date).getTime();
-    const bucketIdx = Math.min(2, Math.max(0, 2 - Math.floor(age / (30 * 86400000))));
-    const m = bucket[bucketIdx];
-    m.set(t.cat, (m.get(t.cat) ?? 0) + Math.abs(t.amount));
-  });
+  for (const t of recent) {
+    const age = nowMs - new Date(t.date).getTime();
+    const m = bucket[Math.min(2, Math.max(0, 2 - Math.floor(age / (30 * 86400000))))];
+    for (const part of expandByCategory(t)) {
+      m.set(part.cat, (m.get(part.cat) ?? 0) + Math.abs(part.amount));
+    }
+  }
 
   let bestTrend: SpendingPattern | null = null;
   catTotals.forEach((total, cat) => {
     if (total < 30000) return;
     const first = bucket[0].get(cat) ?? 0;
     const last = bucket[2].get(cat) ?? 0;
-    const base = first || 1;
     if (first < 10000) return; // need baseline
-    const deltaPct = Math.round(((last - first) / base) * 100);
+    const deltaPct = Math.round(((last - first) / first) * 100);
     if (Math.abs(deltaPct) < 30) return;
     if (!bestTrend || Math.abs(deltaPct) > Math.abs((bestTrend as { deltaPct: number }).deltaPct)) {
       bestTrend = {
@@ -338,3 +297,115 @@ export function detectPatterns(tx: Transaction[]): SpendingPattern[] {
 }
 
 export const WEEKDAY_LABEL = (w: number) => WEEKDAY_NAMES[w] ?? '?';
+
+/* ─── Scheduled money (calendar) ─────────────────────────────────────── */
+
+export type Scheduled = {
+  id: string;
+  name: string;
+  /** Signed like a row: money out is negative. */
+  amount: number;
+  cat: string;
+  kind: 'recurring' | 'loan' | 'card';
+  /**
+   * What it adds to 지출 once recorded, positive: 0 for card bills (their
+   * charges were counted when made) and transfers into my own accounts (저축).
+   */
+  spend: number;
+};
+
+/**
+ * What is due from today through `until`, per local day: 정기결제 the app
+ * posts or a card pays (not ones bundled into another bill), loan payments
+ * with a payment day, and each card's next bill (the amount the card company
+ * announced for that day when it did). Nothing already posted, cancelled or
+ * ended is listed.
+ */
+export function scheduledByDay(args: {
+  recurring: readonly RecurringItem[];
+  loans: readonly Loan[];
+  accounts: readonly Account[];
+  /** The full ledger — a card bill depends on its charges. */
+  tx: readonly Transaction[];
+  scope: Scope;
+  now: Date;
+  until: Date;
+  usdKrw?: number | null;
+}): Map<string, Scheduled[]> {
+  const { recurring, loans, accounts, tx, scope, now, until, usdKrw } = args;
+  const out = new Map<string, Scheduled[]>();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const end = until.getTime();
+  const put = (date: Date, item: Scheduled) => {
+    const key = localDayKey(date);
+    const list = out.get(key);
+    if (list) list.push(item);
+    else out.set(key, [item]);
+  };
+
+  for (const r of recurring) {
+    if (r.scope !== scope || (r.mode ?? 'post') === 'none') continue;
+    const posted = r.postedThrough ? Date.parse(r.postedThrough) : 0;
+    for (let k = 0; k < 14; k++) {
+      const d = occurrenceIn(r.day, now.getFullYear(), now.getMonth() + k);
+      if (d.getTime() > end) break;
+      if (!runsInMonth(r, d.getMonth()) || d < startOfToday || d.getTime() <= posted) continue;
+      if (!isActiveAt(r, d)) break;
+      const krw = chargeKRW(r, usdKrw);
+      if (!(krw > 0)) continue;
+      put(d, {
+        id: `r-${r.id}-${localDayKey(d)}`,
+        name: r.name,
+        amount: isIncomeCategory(r.cat) ? krw : -krw,
+        cat: r.cat,
+        kind: 'recurring',
+        spend: !r.toAcc && !isIncomeCategory(r.cat) && isSpendingCategory(r.cat) ? krw : 0,
+      });
+    }
+  }
+
+  for (const l of loans) {
+    if (l.scope !== scope) continue;
+    let at = now;
+    for (let i = 0; i < 3; i++) {
+      const due = nextLoanDue(l, at);
+      if (!due || due.date.getTime() > end) break;
+      const amount = due.interest + due.principal;
+      if (amount > 0) {
+        put(due.date, {
+          id: `l-${l.id}-${localDayKey(due.date)}`,
+          name: l.name,
+          amount: -amount,
+          cat: 'loan_payment',
+          kind: 'loan',
+          spend:
+            due.interest + (isSpendingCategory(principalCategory(l.scope)) ? due.principal : 0),
+        });
+      }
+      at = new Date(due.date.getFullYear(), due.date.getMonth(), due.date.getDate() + 1);
+    }
+  }
+
+  for (const a of accounts) {
+    if (a.scope !== scope) continue;
+    const bill = nextBill(a, tx as Transaction[], now);
+    if (!bill || bill.payDate.getTime() > end) continue;
+    const announced =
+      a.announcedBill && a.announcedBill.due === localDayKey(bill.payDate)
+        ? a.announcedBill.amount
+        : null;
+    const amount = announced ?? bill.amount;
+    if (!(amount > 0)) continue;
+    put(bill.payDate, {
+      id: `c-${a.id}`,
+      name: `${a.name} 카드값`,
+      amount: -amount,
+      cat: 'transfer',
+      kind: 'card',
+      spend: 0,
+    });
+  }
+
+  for (const list of out.values()) list.sort((a, b) => a.amount - b.amount);
+  return out;
+}

@@ -3,32 +3,65 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
+import MerchantAvatar from '@/components/icons/MerchantAvatar';
+import { useMode } from '@/components/ModeProvider';
 import { SkeletonHome } from '@/components/Skeleton';
 import TopBar from '@/components/TopBar';
 import TxRow from '@/components/TxRow';
-import { fmt, fmtShort, isExpense, isIncome } from '@/lib/format';
-import { useTransactions } from '@/lib/storage';
+import { useAllAccounts } from '@/lib/accounts';
+import { localDayKey, todayKey } from '@/lib/dates';
+import { fmt, fmtShort, isIncome, isPersonalInflow } from '@/lib/format';
+import { type Scheduled, scheduledByDay } from '@/lib/insights';
+import { type DayAgg, dayAgg, ledgerIndex, monthAgg } from '@/lib/ledger-index';
+import { useLoans } from '@/lib/loans';
+import { fxRateToKRW } from '@/lib/quotes';
+import { useAllRecurring } from '@/lib/recurring';
+import { useAllTransactions } from '@/lib/storage';
+import type { Transaction } from '@/lib/types';
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
-// Local YYYY-MM-DD — never round-trip dates through toISOString() for day keys
-// because that's UTC and shifts a KST midnight back to the previous day's
-// 15:00 UTC, producing an off-by-one in the day key.
-const ymd = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/** How far ahead the calendar goes: next month, where 예정 still means something. */
+const MAX_AHEAD = 1;
 
 // Month and day in view. The page remounts when a row is opened and closed;
 // this keeps the user's place across that. `undefined` = not chosen yet.
-const view: { offset: number; day: string | null | undefined } = { offset: 0, day: undefined };
+// `base` is the month the place was kept in.
+const view: { base: string; offset: number; day: string | null | undefined } = {
+  base: '',
+  offset: 0,
+  day: undefined,
+};
+
+/** The kept place — unless it was kept in another month: then this month, and today. */
+function keptView(today: string) {
+  const ym = today.slice(0, 7);
+  if (view.base !== ym) {
+    view.base = ym;
+    view.offset = 0;
+    view.day = undefined;
+  }
+  return view;
+}
+
+/** A day's totals and rows; `inflow` is money in as the month's totals count it. */
+type DayEntry = { agg: DayAgg; rows: Transaction[]; inflow: number };
 
 export default function CalendarPage() {
   const router = useRouter();
-  const { tx, ready } = useTransactions();
-  const [offset, setOffsetState] = useState(view.offset);
+  const { mode } = useMode();
+  const { tx: allTx, ready } = useAllTransactions();
+  const { items: recurring } = useAllRecurring();
+  const { items: loans } = useLoans();
+  const { accounts } = useAllAccounts();
+  // A string, not a Date: the memos below follow the day, not every render.
+  const today = todayKey();
+  const [offset, setOffsetState] = useState(() => keptView(today).offset);
   // Today is open by default so the day's transactions show without a tap.
-  const [selectedDay, setSelectedDayState] = useState<string | null>(() =>
-    view.day !== undefined ? view.day : ymd(new Date()),
-  );
+  const [selectedDay, setSelectedDayState] = useState<string | null>(() => {
+    const kept = keptView(today);
+    return kept.day !== undefined ? kept.day : today;
+  });
   const setOffset = (fn: (o: number) => number) => {
     view.offset = fn(view.offset);
     setOffsetState(view.offset);
@@ -43,21 +76,17 @@ export default function CalendarPage() {
     d.setMonth(d.getMonth() + offset, 1);
     d.setHours(0, 0, 0, 0);
     return d;
-  }, [offset]);
-
-  const monthLabel = `${month.getFullYear()}년 ${month.getMonth() + 1}월`;
+  }, [offset, today]);
+  const ym = localDayKey(month).slice(0, 7);
 
   const cells = useMemo(() => {
-    const firstDay = new Date(month);
-    const startWeekday = firstDay.getDay();
+    const startWeekday = month.getDay();
     const lastDay = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
     const rows: { day: number | null; key: string | null }[][] = [];
     let row: { day: number | null; key: string | null }[] = [];
-
     for (let i = 0; i < startWeekday; i++) row.push({ day: null, key: null });
     for (let d = 1; d <= lastDay; d++) {
-      const date = new Date(month.getFullYear(), month.getMonth(), d);
-      row.push({ day: d, key: ymd(date) });
+      row.push({ day: d, key: localDayKey(new Date(month.getFullYear(), month.getMonth(), d)) });
       if (row.length === 7) {
         rows.push(row);
         row = [];
@@ -65,56 +94,68 @@ export default function CalendarPage() {
     }
     while (row.length > 0 && row.length < 7) row.push({ day: null, key: null });
     if (row.length > 0) rows.push(row);
-
     return rows;
   }, [month]);
 
-  const totalsByDay = useMemo(() => {
-    const map = new Map<string, { expense: number; income: number; count: number }>();
-    tx.forEach((t) => {
-      // Bucket by LOCAL day so a KST 02:00 transaction on the 30th lands in
-      // the 30th's bucket, not the 29th's (its UTC slice would say 29).
-      const k = ymd(new Date(t.date));
-      if (!map.has(k)) map.set(k, { expense: 0, income: 0, count: 0 });
-      const v = map.get(k)!;
-      if (isExpense(t)) v.expense += Math.abs(t.amount);
-      else if (isIncome(t)) v.income += t.amount;
-      v.count += 1;
-    });
+  // One pass per ledger change: each day's totals (ledger index), its rows and
+  // its money in — personal counts 대표 보수, as home and 결산 do (monthAgg.inflow).
+  const idx = useMemo(() => ledgerIndex(allTx), [allTx]);
+  const byDay = useMemo(() => {
+    const moneyIn = mode === 'personal' ? isPersonalInflow : isIncome;
+    const map = new Map<string, DayEntry>();
+    for (const t of allTx) {
+      if ((t.scope ?? 'personal') !== mode) continue;
+      const k = localDayKey(t.date);
+      let e = map.get(k);
+      if (e) e.rows.push(t);
+      else {
+        e = { agg: dayAgg(idx, mode, k), rows: [t], inflow: 0 };
+        map.set(k, e);
+      }
+      if (moneyIn(t)) e.inflow += t.amount;
+    }
     return map;
-  }, [tx]);
+  }, [allTx, idx, mode]);
 
-  const monthExpense = useMemo(() => {
-    return tx
-      .filter((t) => {
-        const d = new Date(t.date);
-        return d.getFullYear() === month.getFullYear() && d.getMonth() === month.getMonth();
-      })
-      .filter(isExpense)
-      .reduce((s, t) => s + Math.abs(t.amount), 0);
-  }, [tx, month]);
+  // What is due from today to the end of next month.
+  const scheduled = useMemo(() => {
+    const now = new Date();
+    return scheduledByDay({
+      recurring,
+      loans,
+      accounts,
+      tx: allTx,
+      scope: mode,
+      now,
+      until: new Date(now.getFullYear(), now.getMonth() + 1 + MAX_AHEAD, 0, 23, 59, 59, 999),
+      usdKrw: fxRateToKRW('USD'),
+    });
+  }, [recurring, loans, accounts, allTx, mode, today]);
 
-  const monthIncome = useMemo(() => {
-    return tx
-      .filter((t) => {
-        const d = new Date(t.date);
-        return d.getFullYear() === month.getFullYear() && d.getMonth() === month.getMonth();
-      })
-      .filter(isIncome)
-      .reduce((s, t) => s + t.amount, 0);
-  }, [tx, month]);
+  const monthTotals = monthAgg(idx, mode, ym);
+  const monthScheduled = useMemo(() => {
+    let out = 0;
+    for (const [k, list] of scheduled) {
+      if (!k.startsWith(ym)) continue;
+      for (const s of list) out += s.spend;
+    }
+    return out;
+  }, [scheduled, ym]);
 
-  const dayTx = selectedDay
-    ? tx
-        .filter((t) => ymd(new Date(t.date)) === selectedDay)
-        .sort((a, b) => b.date.localeCompare(a.date))
-    : [];
+  const dayRows = useMemo(
+    () =>
+      selectedDay
+        ? [...(byDay.get(selectedDay)?.rows ?? [])].sort((a, b) => b.date.localeCompare(a.date))
+        : [],
+    [byDay, selectedDay],
+  );
+  const daySchedule = selectedDay ? (scheduled.get(selectedDay) ?? []) : [];
 
   if (!ready) {
     return <SkeletonHome />;
   }
 
-  const todayKey = ymd(new Date());
+  const monthLabel = `${month.getFullYear()}년 ${month.getMonth() + 1}월`;
 
   return (
     <>
@@ -137,8 +178,9 @@ export default function CalendarPage() {
         <button
           type="button"
           onClick={() => {
+            // Landing back on the current month reopens today.
+            setSelectedDay(offset === 1 ? today : null);
             setOffset((o) => o - 1);
-            setSelectedDay(null);
           }}
           className="tap flex h-10 w-10 items-center justify-center rounded-full"
           aria-label="이전 달"
@@ -159,11 +201,10 @@ export default function CalendarPage() {
         <button
           type="button"
           onClick={() => {
-            // Landing back on the current month reopens today.
-            setSelectedDay(offset === -1 ? ymd(new Date()) : null);
-            setOffset((o) => Math.min(0, o + 1));
+            setSelectedDay(offset === -1 ? today : null);
+            setOffset((o) => Math.min(MAX_AHEAD, o + 1));
           }}
-          disabled={offset >= 0}
+          disabled={offset >= MAX_AHEAD}
           className="tap flex h-10 w-10 items-center justify-center rounded-full disabled:opacity-30"
           aria-label="다음 달"
         >
@@ -189,18 +230,23 @@ export default function CalendarPage() {
             className="tnum mt-0.5 text-sm font-extrabold"
             style={{ color: 'var(--color-danger)' }}
           >
-            -{fmt(monthExpense)}원
+            -{fmt(monthTotals.expense)}원
           </p>
+          {monthScheduled > 0 && (
+            <p className="tnum text-[11px] font-semibold" style={{ color: 'var(--color-text-3)' }}>
+              예정 -{fmtShort(monthScheduled)}원
+            </p>
+          )}
         </div>
         <div className="rounded-2xl p-3" style={{ background: 'var(--color-card)' }}>
           <p className="text-[11px] font-medium" style={{ color: 'var(--color-text-3)' }}>
-            수입
+            {mode === 'personal' ? '들어온 돈' : '수입'}
           </p>
           <p
             className="tnum mt-0.5 text-sm font-extrabold"
             style={{ color: 'var(--color-primary)' }}
           >
-            +{fmt(monthIncome)}원
+            +{fmt(monthTotals.inflow)}원
           </p>
         </div>
       </section>
@@ -236,9 +282,15 @@ export default function CalendarPage() {
                   if (!cell.day || !cell.key) {
                     return <div key={ci} />;
                   }
-                  const data = totalsByDay.get(cell.key);
+                  const entry = byDay.get(cell.key);
+                  const data = entry?.agg;
+                  const due = scheduled.get(cell.key);
+                  const dueOut = due
+                    ? due.reduce((s, x) => (x.amount < 0 ? s - x.amount : s), 0)
+                    : 0;
                   const isSelected = selectedDay === cell.key;
-                  const isToday = cell.key === todayKey;
+                  const isToday = cell.key === today;
+                  const onTint = 'rgba(255,255,255,0.95)';
                   return (
                     <button
                       key={ci}
@@ -255,7 +307,7 @@ export default function CalendarPage() {
                       }}
                     >
                       <span
-                        className={`text-xs font-bold ${isSelected ? 'text-white' : ''}`}
+                        className="text-xs font-bold"
                         style={{
                           color: isSelected
                             ? '#fff'
@@ -270,34 +322,34 @@ export default function CalendarPage() {
                       >
                         {cell.day}
                       </span>
-                      {data && (
-                        <div className="mt-0.5 flex flex-col items-center gap-0.5 text-[10px] leading-tight">
-                          {data.expense > 0 && (
-                            <span
-                              className="tnum font-bold"
-                              style={{
-                                color: isSelected
-                                  ? 'rgba(255,255,255,0.95)'
-                                  : 'var(--color-danger)',
-                              }}
-                            >
-                              -{fmtShort(data.expense)}
-                            </span>
-                          )}
-                          {data.income > 0 && (
-                            <span
-                              className="tnum font-bold"
-                              style={{
-                                color: isSelected
-                                  ? 'rgba(255,255,255,0.95)'
-                                  : 'var(--color-primary)',
-                              }}
-                            >
-                              +{fmtShort(data.income)}
-                            </span>
-                          )}
-                        </div>
-                      )}
+                      <div className="mt-0.5 flex flex-col items-center gap-0.5 text-[10px] leading-tight">
+                        {data && data.expense > 0 && (
+                          <span
+                            className="tnum font-bold"
+                            style={{ color: isSelected ? onTint : 'var(--color-danger)' }}
+                          >
+                            -{fmtShort(data.expense)}
+                          </span>
+                        )}
+                        {entry && entry.inflow > 0 && (
+                          <span
+                            className="tnum font-bold"
+                            style={{ color: isSelected ? onTint : 'var(--color-primary)' }}
+                          >
+                            +{fmtShort(entry.inflow)}
+                          </span>
+                        )}
+                        {dueOut > 0 && (
+                          <span
+                            className="tnum font-semibold"
+                            style={{
+                              color: isSelected ? 'rgba(255,255,255,0.75)' : 'var(--color-text-4)',
+                            }}
+                          >
+                            -{fmtShort(dueOut)}
+                          </span>
+                        )}
+                      </div>
                     </button>
                   );
                 })}
@@ -307,7 +359,7 @@ export default function CalendarPage() {
         </div>
       </section>
 
-      {/* Selected day list */}
+      {/* Selected day: 예정 first, then what happened */}
       {selectedDay && (
         <section className="px-5 pb-6">
           <div className="mb-2 flex items-baseline justify-between">
@@ -322,7 +374,7 @@ export default function CalendarPage() {
             </h2>
             <div className="flex items-center gap-2">
               <span className="text-xs" style={{ color: 'var(--color-text-3)' }}>
-                {dayTx.length}건
+                {dayRows.length}건
               </span>
               <Link
                 href={`/add?type=expense&date=${selectedDay}`}
@@ -333,26 +385,67 @@ export default function CalendarPage() {
               </Link>
             </div>
           </div>
-          {dayTx.length === 0 ? (
-            // One line, not the full illustration: most days of a month are empty.
-            <p
-              className="rounded-2xl px-4 py-3.5 text-sm"
-              style={{ background: 'var(--color-card)', color: 'var(--color-text-3)' }}
+          {daySchedule.length > 0 && (
+            <div
+              className="mb-2 overflow-hidden rounded-2xl"
+              style={{ background: 'var(--color-card)' }}
             >
-              거래가 없어요
-            </p>
+              {daySchedule.map((s, i) => (
+                <ScheduledRow key={s.id} item={s} last={i === daySchedule.length - 1} />
+              ))}
+            </div>
+          )}
+          {dayRows.length === 0 ? (
+            daySchedule.length === 0 && (
+              // One line, not the full illustration: most days of a month are empty.
+              <p
+                className="rounded-2xl px-4 py-3.5 text-sm"
+                style={{ background: 'var(--color-card)', color: 'var(--color-text-3)' }}
+              >
+                거래가 없어요
+              </p>
+            )
           ) : (
             <div
               className="overflow-hidden rounded-2xl"
               style={{ background: 'var(--color-card)' }}
             >
-              {dayTx.map((t, i) => (
-                <TxRow key={t.id} tx={t} showTime showAccount borderBottom={i < dayTx.length - 1} />
+              {dayRows.map((t, i) => (
+                <TxRow
+                  key={t.id}
+                  tx={t}
+                  showTime
+                  showAccount
+                  borderBottom={i < dayRows.length - 1}
+                />
               ))}
             </div>
           )}
         </section>
       )}
     </>
+  );
+}
+
+function ScheduledRow({ item, last }: { item: Scheduled; last: boolean }) {
+  return (
+    <div
+      className="flex items-center gap-3 px-4 py-3"
+      style={{ borderBottom: last ? 'none' : '1px solid var(--color-divider)', opacity: 0.85 }}
+    >
+      <MerchantAvatar merchant={item.name} catId={item.cat} size={32} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-semibold" style={{ color: 'var(--color-text-2)' }}>
+          {item.name}
+        </p>
+        <p className="text-[11px] font-semibold" style={{ color: 'var(--color-text-3)' }}>
+          예정
+        </p>
+      </div>
+      <span className="tnum text-sm font-bold" style={{ color: 'var(--color-text-3)' }}>
+        {item.amount > 0 ? '+' : '-'}
+        {fmt(item.amount)}원
+      </span>
+    </div>
   );
 }

@@ -1,23 +1,44 @@
 'use client';
 
 import { KEYS } from '@/lib/storage-keys';
-import { createValueStore } from '@/lib/store-factory';
-
-export type TaxpayerType = 'general' | 'simplified';
-
-export const useTaxpayerType = createValueStore<TaxpayerType>(KEYS.taxpayerType, 'general');
+import { createValueStore, readStorageValue } from '@/lib/store-factory';
+import { SIMPLIFIED_INPUT_RATE, SIMPLIFIED_VALUE_ADDED, vatOf } from '@/lib/vat';
 
 /**
- * Calculate VAT estimate based on taxpayer type.
- * - 일반과세자: 매출세액(매출의 1/11) − 매입세액(매입의 1/11)
- * - 간이과세자: 매출 × 부가가치율 × 10% (업종별 부가가치율 평균 ~15%)
+ * 과세 유형 — the one place it is kept. (BusinessProfile.taxClass is an old
+ * copy that nothing reads any more.)
+ */
+export type TaxpayerType = 'general' | 'simplified';
+
+export const TAXPAYER_LABEL: Record<TaxpayerType, string> = {
+  general: '일반과세자',
+  simplified: '간이과세자',
+};
+
+const valid = (v: unknown): TaxpayerType | null =>
+  v === 'general' || v === 'simplified' ? v : null;
+
+export const useTaxpayerType = createValueStore<TaxpayerType>(KEYS.taxpayerType, 'general', {
+  validate: valid,
+});
+
+/** Current type for non-React callers. */
+export function readTaxpayerType(): TaxpayerType {
+  return valid(readStorageValue<unknown>(KEYS.taxpayerType, null)) ?? 'general';
+}
+
+/**
+ * VAT to pay on `revenue` and deductible `purchase` (both VAT included),
+ * floored at zero. Kept for older callers — the 세금 screen uses the signed
+ * estimate in lib/vat.ts, which also shows a refund.
  */
 export function estimateVAT(revenue: number, purchase: number, type: TaxpayerType) {
   if (type === 'simplified') {
-    const vatRate = 0.015; // 매출 × 약 1.5% (15% × 10%)
-    return Math.max(0, Math.round(revenue * vatRate));
+    return Math.max(
+      0,
+      Math.round(revenue * SIMPLIFIED_VALUE_ADDED * 0.1) -
+        Math.round(Math.max(0, purchase) * SIMPLIFIED_INPUT_RATE),
+    );
   }
-  const output = Math.round(revenue / 11);
-  const input = Math.round(purchase / 11);
-  return Math.max(0, output - input);
+  return Math.max(0, vatOf(revenue) - vatOf(purchase));
 }

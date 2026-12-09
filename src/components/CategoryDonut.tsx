@@ -18,10 +18,36 @@ type Props = {
   total: number;
   size?: number;
   thickness?: number;
+  /**
+   * Center caption when no slice is picked: what the total is ('이번 달 지출',
+   * '이번 달 매출' …). Required — a default once captioned revenue as spending.
+   */
+  label: string;
+  /**
+   * The picked slice, when the parent keeps it (to light up its list row too).
+   * Left out, the donut keeps its own.
+   */
+  active?: number | null;
+  onActiveChange?: (index: number | null) => void;
 };
 
-export default function CategoryDonut({ data, total, size = 220, thickness = 28 }: Props) {
-  const [active, setActive] = useState<number | null>(null);
+export default function CategoryDonut({
+  data,
+  total,
+  size = 220,
+  thickness = 28,
+  label,
+  active: activeProp,
+  onActiveChange,
+}: Props) {
+  const [own, setOwn] = useState<number | null>(null);
+  const controlled = activeProp !== undefined;
+  const active = controlled ? activeProp : own;
+  const setActive = (next: number | null | ((cur: number | null) => number | null)) => {
+    const value = typeof next === 'function' ? next(active) : next;
+    if (!controlled) setOwn(value);
+    onActiveChange?.(value);
+  };
 
   const radius = (size - thickness) / 2;
   const center = size / 2;
@@ -49,13 +75,6 @@ export default function CategoryDonut({ data, total, size = 220, thickness = 28 
   return (
     <div className="relative" style={{ width: size, height: size }}>
       <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }}>
-        <defs>
-          {/* Subtle inner glow that brightens when a slice is active */}
-          <filter id="donut-glow" x="-20%" y="-20%" width="140%" height="140%">
-            <feGaussianBlur stdDeviation="2" />
-          </filter>
-        </defs>
-
         {/* Track */}
         <circle
           cx={center}
@@ -85,8 +104,14 @@ export default function CategoryDonut({ data, total, size = 220, thickness = 28 
                 transition: 'stroke-width 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 200ms ease',
               }}
               onClick={() => setActive(active === s.index ? null : s.index)}
-              onMouseEnter={() => setActive(s.index)}
-              onMouseLeave={() => setActive((cur) => (cur === s.index ? null : cur))}
+              // Hover is for a mouse only: a tap's emulated hover would pick the slice
+              // and its click would drop it again.
+              onPointerEnter={(e) => {
+                if (e.pointerType === 'mouse') setActive(s.index);
+              }}
+              onPointerLeave={(e) => {
+                if (e.pointerType === 'mouse') setActive((cur) => (cur === s.index ? null : cur));
+              }}
             />
           );
         })}
@@ -99,7 +124,11 @@ export default function CategoryDonut({ data, total, size = 220, thickness = 28 
         {activeSlice ? (
           <>
             {activeSlice.catId ? (
-              <CategoryIcon catId={activeSlice.catId} size={36} style={{ marginBottom: 8 }} />
+              <CategoryIcon
+                catId={activeSlice.catId}
+                size={size >= 200 ? 36 : 28}
+                style={{ marginBottom: size >= 200 ? 8 : 4 }}
+              />
             ) : activeSlice.emoji ? (
               <p style={{ fontSize: 24, lineHeight: 1, marginBottom: 6 }}>{activeSlice.emoji}</p>
             ) : null}
@@ -117,7 +146,7 @@ export default function CategoryDonut({ data, total, size = 220, thickness = 28 
               className="tnum mt-0.5 tracking-tight"
               style={{
                 color: activeSlice.color,
-                fontSize: 22,
+                fontSize: Math.round(size * 0.1),
                 fontWeight: 900,
                 letterSpacing: '-0.025em',
               }}
@@ -145,13 +174,13 @@ export default function CategoryDonut({ data, total, size = 220, thickness = 28 
                 letterSpacing: '0.04em',
               }}
             >
-              이번 달 지출
+              {label}
             </p>
             <p
               className="tnum mt-1 tracking-tight"
               style={{
                 color: 'var(--color-text-1)',
-                fontSize: 26,
+                fontSize: Math.round(size * 0.118),
                 fontWeight: 900,
                 letterSpacing: '-0.03em',
               }}

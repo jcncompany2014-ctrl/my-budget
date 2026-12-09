@@ -5,13 +5,54 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import EmptyState from '@/components/ui/EmptyState';
-import { applyRepair, checkDataIntegrity, type IntegrityReport } from '@/lib/data-check';
+import {
+  applyRepair,
+  applyRepairs,
+  checkDataIntegrity,
+  type IntegrityIssue,
+  type IntegrityReport,
+} from '@/lib/data-check';
+import { KEYS } from '@/lib/storage-keys';
+import { readStorageValue } from '@/lib/store-factory';
+import type { Account } from '@/lib/types';
+
+/** 으로 or 로 after a name — 로 after a vowel or ㄹ. */
+function ro(word: string): string {
+  const code = word.charCodeAt(word.length - 1) - 0xac00;
+  if (!(code >= 0 && code <= 11171)) return '(으)로';
+  const final = code % 28;
+  return final === 0 || final === 8 ? '로' : '으로';
+}
+
+/** What '전부 자동 수정' is about to do, for its confirm. */
+function describeRepairs(issues: readonly IntegrityIssue[]): string {
+  const names = new Map(readStorageValue<Account[]>(KEYS.accounts, []).map((a) => [a.id, a.name]));
+  const moves = new Map<string, number>();
+  let cats = 0;
+  let pairs = 0;
+  for (const { repair: r } of issues) {
+    if (!r) continue;
+    if (r.type === 'reassign_account') moves.set(r.toAccId, (moves.get(r.toAccId) ?? 0) + 1);
+    else if (r.type === 'reassign_category') cats++;
+    else pairs++;
+  }
+  const parts = [...moves].map(([id, n]) => {
+    const name = names.get(id) ?? '주 계좌';
+    return `거래 ${n}건을 ${name}${ro(name)} 옮겨요. 잔액은 그대로예요.`;
+  });
+  if (cats > 0) parts.push(`${cats}건은 카테고리를 기타로 바꿔요.`);
+  if (pairs > 0) parts.push(`짝 없는 이체 ${pairs}건은 일반 거래로 바꿔요.`);
+  return parts.join(' ');
+}
 
 export default function DataCheckPage() {
   const router = useRouter();
   const toast = useToast();
   const [report, setReport] = useState<IntegrityReport | null>(null);
+  // The confirm's text while '전부 자동 수정' waits for a yes.
+  const [confirmAll, setConfirmAll] = useState<string | null>(null);
 
   const run = useCallback(() => {
     setReport(checkDataIntegrity());
@@ -37,19 +78,19 @@ export default function DataCheckPage() {
   };
 
   const repairAll = () => {
+    setConfirmAll(null);
     if (!report) return;
-    let n = 0;
-    for (const issue of report.issues) {
-      if (issue.repair && applyRepair(issue)) n++;
-    }
+    const n = applyRepairs(report.issues);
     toast.show(`${n}건 자동 수정 완료`, 'success');
     setTimeout(run, 50);
   };
 
+  const fixable = report ? report.issues.filter((i) => i.repair).length : 0;
+
   return (
     <>
       <TopBar
-        title="데이터 무결성"
+        title="데이터 점검"
         right={
           <button
             type="button"
@@ -100,10 +141,10 @@ export default function DataCheckPage() {
               >
                 다시 검사
               </button>
-              {report.issues.some((i) => i.repair) && (
+              {fixable > 0 && (
                 <button
                   type="button"
-                  onClick={repairAll}
+                  onClick={() => setConfirmAll(describeRepairs(report.issues))}
                   className="tap h-10 flex-1 rounded-xl text-sm font-bold"
                   style={{ background: 'var(--color-primary)', color: '#fff' }}
                 >
@@ -121,10 +162,19 @@ export default function DataCheckPage() {
             icon={CheckCircle2}
             iconColor="var(--color-primary)"
             title="모든 데이터가 정상이에요"
-            hint="누락된 계좌·카테고리 참조 없음, 이체 짝 모두 매칭, 잔액 표류 없음"
+            hint="계좌·카테고리 참조와 이체 짝 모두 정상"
           />
         </section>
       )}
+
+      <ConfirmDialog
+        open={confirmAll !== null}
+        title={`${fixable}건을 고칠까요?`}
+        description={confirmAll ?? undefined}
+        confirmLabel="수정"
+        onCancel={() => setConfirmAll(null)}
+        onConfirm={repairAll}
+      />
 
       {report && report.issues.length > 0 && (
         <section className="px-5 pb-10 pt-2">

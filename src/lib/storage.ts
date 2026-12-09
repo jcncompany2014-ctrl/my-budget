@@ -2,18 +2,27 @@
 
 import { useMemo, useSyncExternalStore } from 'react';
 import { useMode } from '@/components/ModeProvider';
-import { applyTxToAccounts, reverseTxFromAccounts, transferPairIds } from '@/lib/integrity';
+import {
+  applyBalanceDeltas,
+  applyTxToAccounts,
+  balanceDeltas,
+  isHistoryOnly,
+  reverseTxFromAccounts,
+} from '@/lib/integrity';
 import { setStoredItem } from '@/lib/safe-storage';
 import { SEED_TRANSACTIONS } from '@/lib/seed';
 import { KEYS } from '@/lib/storage-keys';
 import { subscribeToKey, useHydrated } from '@/lib/store-factory';
-import { movePrincipal, settle, unsettle } from '@/lib/tx-effects';
+import { linkKey, movePrincipal, settle, shiftPrincipal, unsettle } from '@/lib/tx-effects';
 import type { Transaction } from '@/lib/types';
 
 const KEY = KEYS.transactions;
 
+/** Every row in one of the two ledgers: a scope that is neither (missing, mistyped) reads as mine. */
 function normalize(list: Transaction[]): Transaction[] {
-  return list.map((t) => (t.scope ? t : { ...t, scope: 'personal' }));
+  return list.map((t) =>
+    t.scope === 'personal' || t.scope === 'business' ? t : { ...t, scope: 'personal' },
+  );
 }
 
 // ─── Module-level singleton ───
@@ -85,38 +94,36 @@ export function addTransactions(list: Transaction[]) {
 }
 
 /**
- * Remove a transaction. If it's a transfer leg, the paired leg is removed too.
- * Returns the removed transaction(s) for undo support.
+ * `targets` and every row linked to one of them (tx-effects' linkKey): a
+ * transfer's other leg, and the other ledger's side of a 대여금 돌려받기 or
+ * 대여 — taken along only by a row that moved money: a history-only row
+ * (a remote edit removing it "keeping balances") leaves the other ledger as it
+ * is. One pass over the ledger.
  */
-export function removeTransaction(id: string): Transaction[] {
-  const cur = getCachedTx();
-  const target = cur.find((t) => t.id === id);
-  if (!target) return [];
-  const idsToRemove = target.transferPairId ? transferPairIds(target, cur) : [id];
-  const removed = cur.filter((t) => idsToRemove.includes(t.id));
-  commitTx(
-    unsettle(
-      cur.filter((t) => !idsToRemove.includes(t.id)),
-      removed,
-    ),
-  );
-  removed.forEach((t) => reverseTxFromAccounts(t));
-  movePrincipal(removed, 1);
-  return removed;
+function withLinked(targets: readonly Transaction[], cur: readonly Transaction[]): Set<string> {
+  const ids = new Set(targets.map((t) => t.id));
+  const pairs = new Set<string>();
+  const moves = new Set<string>();
+  for (const t of targets) {
+    if (t.transferPairId) pairs.add(t.transferPairId);
+    const key = linkKey(t);
+    if (key && !isHistoryOnly(t)) moves.add(key);
+  }
+  if (pairs.size === 0 && moves.size === 0) return ids;
+  for (const t of cur) {
+    if (t.transferPairId && pairs.has(t.transferPairId)) ids.add(t.id);
+    else if (moves.size > 0) {
+      const key = linkKey(t);
+      if (key && moves.has(key)) ids.add(t.id);
+    }
+  }
+  return ids;
 }
 
-/** Remove several transactions (and the other leg of any transfer among them) in one write. */
-export function removeTransactions(ids: string[]): Transaction[] {
-  const cur = getCachedTx();
-  const byId = new Map(cur.map((t) => [t.id, t]));
-  const drop = new Set<string>();
-  for (const id of ids) {
-    const t = byId.get(id);
-    if (!t) continue;
-    for (const leg of t.transferPairId ? transferPairIds(t, cur) : [id]) drop.add(leg);
-  }
-  if (drop.size === 0) return [];
+/** Take `drop` out in one write, with everything they did to balances, 정산 flags and loans. */
+function removeRows(cur: Transaction[], drop: Set<string>): Transaction[] {
   const removed = cur.filter((t) => drop.has(t.id));
+  if (removed.length === 0) return [];
   commitTx(
     unsettle(
       cur.filter((t) => !drop.has(t.id)),
@@ -129,9 +136,31 @@ export function removeTransactions(ids: string[]): Transaction[] {
 }
 
 /**
+ * Remove a transaction. A transfer leg takes its pair with it, and one side of
+ * a 대여금 돌려받기 or 대여 the other ledger's side. Returns the removed
+ * transaction(s) for undo support.
+ */
+export function removeTransaction(id: string): Transaction[] {
+  const cur = getCachedTx();
+  const target = cur.find((t) => t.id === id);
+  if (!target) return [];
+  return removeRows(cur, withLinked([target], cur));
+}
+
+/** Remove several transactions (and the rows linked to any of them) in one write. */
+export function removeTransactions(ids: string[]): Transaction[] {
+  const cur = getCachedTx();
+  const wanted = new Set(ids);
+  const targets = cur.filter((t) => wanted.has(t.id));
+  if (targets.length === 0) return [];
+  return removeRows(cur, withLinked(targets, cur));
+}
+
+/**
  * Edit a transaction. A transfer is two rows: amount, date and memo stay
  * identical on both legs (the amount with opposite sign), so editing one side
- * cannot leave money unaccounted for.
+ * cannot leave money unaccounted for. A 대여금 돌려받기 or 대여 is three: the
+ * other ledger's row takes the same amount (its own sign) and date.
  */
 export function updateTransaction(id: string, patch: Partial<Transaction>) {
   updateTransactions([[id, patch]]);
@@ -144,6 +173,21 @@ export function updateTransaction(id: string, patch: Partial<Transaction>) {
 export function updateTransactions(edits: Array<[id: string, patch: Partial<Transaction>]>) {
   const cur = getCachedTx();
   const byId = new Map(cur.map((t) => [t.id, t]));
+  // Rows by link key, built the first time an edited row has one.
+  let linked: Map<string, Transaction[]> | null = null;
+  const linkedTo = (key: string) => {
+    if (!linked) {
+      linked = new Map();
+      for (const t of cur) {
+        const k = linkKey(t);
+        if (!k) continue;
+        const list = linked.get(k);
+        if (list) list.push(t);
+        else linked.set(k, [t]);
+      }
+    }
+    return linked.get(key) ?? [];
+  };
   const edited = new Map<string, Transaction>();
   const changes: [Transaction, Transaction][] = [];
   const apply = (row: Transaction, patch: Partial<Transaction>) => {
@@ -155,30 +199,42 @@ export function updateTransactions(edits: Array<[id: string, patch: Partial<Tran
   for (const [id, patch] of edits) {
     const target = byId.get(id);
     if (!target) continue;
+    const before = edited.get(id) ?? target;
     apply(target, patch);
-    const pair = target.transferPairId
-      ? cur.find((t) => t.id !== id && t.transferPairId === target.transferPairId)
-      : undefined;
-    if (!pair) continue;
-    const mirrored: Partial<Transaction> = {};
-    if (patch.amount !== undefined) mirrored.amount = -patch.amount;
-    if (patch.date !== undefined) mirrored.date = patch.date;
-    if (patch.memo !== undefined) mirrored.memo = patch.memo;
-    if (patch.acc !== undefined) mirrored.transferTo = patch.acc;
-    if (Object.keys(mirrored).length > 0) apply(pair, mirrored);
+    const key = linkKey(target);
+    if (!key) continue;
+    for (const other of linkedTo(key)) {
+      if (other.id === id) continue;
+      const pair = !!target.transferPairId && other.transferPairId === target.transferPairId;
+      const mirrored: Partial<Transaction> = {};
+      if (patch.amount !== undefined) {
+        if (pair) mirrored.amount = -patch.amount;
+        else {
+          // The other ledger's row: the same amount with its own sign — flipped
+          // only if this edit flipped the direction of the move.
+          const flipped = Math.sign(patch.amount) !== Math.sign(before.amount);
+          const sign = Math.sign((edited.get(other.id) ?? other).amount) || 1;
+          mirrored.amount = (flipped ? -sign : sign) * Math.abs(patch.amount);
+        }
+      }
+      if (patch.date !== undefined) mirrored.date = patch.date;
+      if (pair && patch.memo !== undefined) mirrored.memo = patch.memo;
+      if (pair && patch.acc !== undefined) mirrored.transferTo = patch.acc;
+      if (Object.keys(mirrored).length > 0) apply(other, mirrored);
+    }
   }
   if (changes.length === 0) return;
   commitTx(cur.map((t) => edited.get(t.id) ?? t));
+  const repriced: [Transaction, 1 | -1][] = [];
   for (const [old, now] of changes) {
     if (now.amount !== old.amount || now.acc !== old.acc) {
       reverseTxFromAccounts(old);
       applyTxToAccounts(now);
     }
-    if (now.amount !== old.amount) {
-      movePrincipal([old], 1);
-      movePrincipal([now], -1);
-    }
+    if (now.amount !== old.amount) repriced.push([old, 1], [now, -1]);
   }
+  // In one step, so a loan moves by the difference (see shiftPrincipal).
+  shiftPrincipal(repriced);
 }
 
 /**
@@ -193,6 +249,47 @@ export function patchTransactions(
   if (ids.length === 0) return;
   const set = new Set(ids);
   commitTx(getCachedTx().map((t) => (set.has(t.id) ? { ...t, ...patch } : t)));
+}
+
+/**
+ * Split one row into two that add up to it — e.g. a 대납 row the business pays
+ * back in part. `part` (positive) becomes a new row with `piece` applied; the
+ * original keeps the rest. No balance moves: the account saw the same total.
+ * Returns [rest, piece], or null when the split makes no sense.
+ */
+export function splitTransaction(
+  id: string,
+  part: number,
+  piece: Partial<Transaction> = {},
+): [Transaction, Transaction] | null {
+  const cur = getCachedTx();
+  const t = cur.find((x) => x.id === id);
+  if (!t || t.transferPairId || t.splits?.length) return null;
+  const abs = Math.abs(t.amount);
+  const p = Math.round(part);
+  if (!(p > 0) || p >= abs) return null;
+  const sign = t.amount < 0 ? -1 : 1;
+  const rest: Transaction = { ...t, amount: sign * (abs - p) };
+  const pieceRow: Transaction = {
+    ...t,
+    ...piece,
+    id: `${t.id}-s${Date.now().toString(36)}`,
+    amount: sign * p,
+  };
+  commitTx(cur.flatMap((x) => (x.id === id ? [pieceRow, rest] : [x])));
+  return [rest, pieceRow];
+}
+
+/**
+ * Rows the app generates itself (정기결제, 대출 상환, 카드값, 이자): one ledger
+ * write and one accounts write, rows before balances, through the cached
+ * array. No 대납/원금 side effects — a generator keeps its own cursor and
+ * loan balance.
+ */
+export function commitGenerated(rows: Transaction[]) {
+  if (rows.length === 0) return;
+  commitTx([...rows, ...getCachedTx()]);
+  applyBalanceDeltas(balanceDeltas(rows));
 }
 
 export function useTransactions() {

@@ -8,13 +8,17 @@ import CardIcon from '@/components/icons/CardIcon';
 import { useToast } from '@/components/Toast';
 import { editAccountNext, useAllAccounts } from '@/lib/accounts';
 import { issuerKind } from '@/lib/card-notification';
-import { linkCard, type PendingCard, pendingAccountId } from '@/lib/inbox';
+import { ignoreCard, linkCard, type PendingCard, pendingAccountId } from '@/lib/inbox';
 import { cardLabel } from '@/lib/inbox-import';
+import type { Scope } from '@/lib/types';
+
+const LEDGER: Record<Scope, string> = { personal: '개인', business: '사업' };
 
 /**
  * A card a notification named that no account is known to own. One tap says
- * which account it is (or adds it as a new one); the account remembers the
- * card and the rows recorded meanwhile move there.
+ * which account it is, or adds it as a new 개인 or 사업 one — the chip names
+ * the ledger, whichever is on screen. The account remembers the card and the
+ * rows recorded meanwhile move there. 무시 stops asking — the rows stay where they are.
  */
 export default function CardAsk({ pending }: { pending: PendingCard }) {
   const toast = useToast();
@@ -32,29 +36,15 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
       .filter((a) => a.type === 'card' || a.type === 'bank')
       .sort((a, b) => rank(a) - rank(b));
   }, [accounts, isBank, current]);
-  const add = (
-    <button
-      key="new"
-      type="button"
-      onClick={() => pick('new')}
-      className="tap flex h-10 shrink-0 items-center gap-1 rounded-full pl-2.5 pr-3.5"
-      style={{
-        background: 'var(--color-text-1)',
-        color: 'var(--color-card)',
-        fontSize: 13,
-        fontWeight: 800,
-      }}
-    >
-      <Plus size={15} strokeWidth={2.8} />
-      {isBank ? '새 계좌' : '새 카드'}
-    </button>
-  );
 
-  const pick = (target: string) => {
-    const r = linkCard(card, target);
+  const kind = isBank ? '계좌' : '카드';
+
+  const pick = (target: string, scope: Scope = 'personal') => {
+    const r = linkCard(card, target, { scope });
     // A card just added has no payment day yet — its editor is one tap away.
     const setUp = r.created && !isBank;
-    toast.show(r.moved > 0 ? `${r.name}에 연결 · ${r.moved}건 옮김` : `${r.name}에 연결했어요`, {
+    const done = r.created ? `${LEDGER[scope]} ${kind}로 추가` : `${r.name}에 연결`;
+    toast.show(r.moved > 0 ? `${done} · ${r.moved}건 옮김` : `${done}했어요`, {
       variant: 'success',
       durationMs: setUp ? 7000 : undefined,
       action: setUp
@@ -69,6 +59,36 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
     });
   };
 
+  const ignore = () => {
+    const undo = ignoreCard(card);
+    toast.show(
+      isBank ? '이 계좌 알림은 이제 기록하지 않아요' : '이 카드 알림은 이제 기록하지 않아요',
+      {
+        variant: 'info',
+        action: { label: '되돌리기', onClick: undo },
+      },
+    );
+  };
+
+  // A new one goes in the ledger the chip names — never silently the one on screen.
+  const add = (['personal', 'business'] as const).map((scope) => (
+    <button
+      key={`new-${scope}`}
+      type="button"
+      onClick={() => pick('new', scope)}
+      className="tap flex h-10 shrink-0 items-center gap-1 rounded-full pl-2.5 pr-3.5"
+      style={{
+        background: 'var(--color-text-1)',
+        color: 'var(--color-card)',
+        fontSize: 13,
+        fontWeight: 800,
+      }}
+    >
+      <Plus size={15} strokeWidth={2.8} />
+      {`${LEDGER[scope]} ${kind}`}
+    </button>
+  ));
+
   return (
     <div className="rounded-2xl px-4 pb-3.5 pt-3.5" style={{ background: 'var(--color-card)' }}>
       <div className="flex items-center gap-3">
@@ -79,7 +99,7 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
         )}
         <div className="min-w-0 flex-1">
           <p style={{ color: 'var(--color-primary)', fontSize: 11, fontWeight: 800 }}>
-            처음 보는 카드
+            {isBank ? '처음 보는 계좌' : '처음 보는 카드'}
           </p>
           <p
             className="tnum truncate"
@@ -94,6 +114,14 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
         >
           {entries.length}건
         </span>
+        <button
+          type="button"
+          onClick={ignore}
+          className="tap -mr-1.5 shrink-0 rounded-full px-2.5 py-1.5"
+          style={{ color: 'var(--color-text-3)', fontSize: 12, fontWeight: 800 }}
+        >
+          무시
+        </button>
       </div>
       <div className="no-scrollbar -mx-4 mt-3 flex gap-1.5 overflow-x-auto px-4">
         {choices.flatMap((a, i) => {
@@ -117,10 +145,23 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
                 <BankIcon name={a.bank || a.name} size={22} />
               )}
               {a.name}
+              {a.scope === 'business' && (
+                <span
+                  className="rounded-full px-1.5 py-px"
+                  style={{
+                    background: 'var(--color-text-1)',
+                    color: 'var(--color-card)',
+                    fontSize: 10,
+                    fontWeight: 800,
+                  }}
+                >
+                  사업
+                </span>
+              )}
             </button>
           );
-          // Second in the row, so it is on screen without scrolling.
-          return i === 0 ? [chip, add] : [chip];
+          // Right after the first, so they are on screen without scrolling.
+          return i === 0 ? [chip, ...add] : [chip];
         })}
         {choices.length === 0 && add}
       </div>

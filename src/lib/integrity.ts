@@ -29,11 +29,37 @@ export function adjustAccountBalance(accId: string, delta: number) {
 }
 
 /**
- * Rows imported from a statement (CSV) are history only: the balance was
- * entered by hand and already includes them, so they were added without moving
- * it — and deleting or re-pricing one must not move it either.
+ * Rows that are history only: their amount was already part of the balance
+ * when they were recorded, so adding, deleting or re-pricing one never moves
+ * a balance. Statement (CSV) imports (`imp-…`), rows flagged `opening`, and
+ * the opening 대납 rows loaded with the accounts (`reimb-open-…`).
  */
-export const isHistoryOnly = (tx: Pick<Transaction, 'id'>) => tx.id.startsWith('imp-');
+export const isHistoryOnly = (tx: Pick<Transaction, 'id'> & { opening?: boolean }) =>
+  tx.opening === true || tx.id.startsWith('imp-') || tx.id.startsWith('reimb-open-');
+
+/** Per-account sum of what `rows` do to balances (history-only rows excluded). */
+export function balanceDeltas(rows: readonly Transaction[], sign: 1 | -1 = 1): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const t of rows) {
+    if (!t.acc || isHistoryOnly(t)) continue;
+    out.set(t.acc, (out.get(t.acc) ?? 0) + sign * t.amount);
+  }
+  return out;
+}
+
+/** Move several balances in one write (one parse, one stringify, one notification). */
+export function applyBalanceDeltas(deltas: Map<string, number>) {
+  if (deltas.size === 0) return;
+  const accounts = readStorageValue<Account[]>(KEYS.accounts, []);
+  let changed = false;
+  const next = accounts.map((a) => {
+    const d = deltas.get(a.id);
+    if (!d) return a;
+    changed = true;
+    return { ...a, balance: Math.round((a.balance + d) * 100) / 100 };
+  });
+  if (changed) writeStorageValue(KEYS.accounts, next);
+}
 
 /**
  * Apply transaction delta to source/destination accounts.

@@ -1,10 +1,8 @@
 'use client';
 
-import { exportAll } from '@/lib/backup';
-import { KEYS } from '@/lib/storage-keys';
-
-const KEY = 'asset/auto-backup/v1';
-const META_KEY = 'asset/auto-backup-meta/v1';
+import { applyBackup, type ImportResult } from '@/lib/backup';
+import { AUTO_BACKUP_KEY as KEY, AUTO_BACKUP_META_KEY as META_KEY } from '@/lib/safe-storage';
+import { backupDocument, serverBackupActive } from '@/lib/server-backup';
 
 const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -20,11 +18,11 @@ export function shouldAutoBackup(): boolean {
   }
 }
 
+/** A second copy of everything, inside the same ~5 MB — spliced from the stored strings, not re-serialised. */
 export function performAutoBackup() {
   if (typeof window === 'undefined') return;
   try {
-    const data = exportAll();
-    window.localStorage.setItem(KEY, JSON.stringify(data));
+    window.localStorage.setItem(KEY, backupDocument({ withInboxKey: true }).text);
     window.localStorage.setItem(META_KEY, new Date().toISOString());
   } catch {
     // ignore
@@ -33,6 +31,8 @@ export function performAutoBackup() {
 
 export function lastAutoBackupAt(): Date | null {
   if (typeof window === 'undefined') return null;
+  // A date without its copy is no restore point.
+  if (!window.localStorage.getItem(KEY)) return null;
   const meta = window.localStorage.getItem(META_KEY);
   if (!meta) return null;
   try {
@@ -42,48 +42,43 @@ export function lastAutoBackupAt(): Date | null {
   }
 }
 
-const RESTORE_MAP: Array<[string, string]> = [
-  ['transactions', KEYS.transactions],
-  ['accounts', KEYS.accounts],
-  ['budgets', KEYS.budgets],
-  ['goals', KEYS.goals],
-  ['recurring', KEYS.recurring],
-  ['loans', KEYS.loans],
-  ['creditLines', KEYS.creditLines],
-  ['vendors', KEYS.vendors],
-  ['employees', KEYS.employees],
-  ['locations', KEYS.locations],
-  ['investments', KEYS.investments],
-  ['favorites', KEYS.favorites],
-  ['challenges', KEYS.challenges],
-  ['customCategories', KEYS.customCategories],
-  ['profile', KEYS.profile],
-  ['businessProfile', KEYS.businessProfile],
-];
-
-export function restoreLastAutoBackup(): boolean {
-  if (typeof window === 'undefined') return false;
+/**
+ * Restore the local copy through the same path as a backup file (late notices
+ * kept, queue re-read). What was restored — or 'none' when there is no copy,
+ * 'unreadable' when the copy cannot be read, 'failed' when it could not be
+ * written back.
+ */
+export function restoreLastAutoBackup(): ImportResult | 'none' | 'unreadable' | 'failed' {
+  if (typeof window === 'undefined') return 'none';
   const raw = window.localStorage.getItem(KEY);
-  if (!raw) return false;
+  if (!raw) return 'none';
+  let parsed: unknown;
   try {
-    const data = JSON.parse(raw) as Record<string, unknown>;
-    for (const [bodyKey, storageKey] of RESTORE_MAP) {
-      const v = data?.[bodyKey];
-      if (v !== undefined && v !== null) {
-        window.localStorage.setItem(storageKey, JSON.stringify(v));
-      }
-    }
-    if (Array.isArray(data.categoryRules)) {
-      window.localStorage.setItem('asset/category-rules/v1', JSON.stringify(data.categoryRules));
-    }
-    return true;
+    parsed = JSON.parse(raw);
   } catch {
-    return false;
+    return 'unreadable';
+  }
+  if (!parsed || typeof parsed !== 'object') return 'unreadable';
+  try {
+    return applyBackup(parsed);
+  } catch {
+    return 'failed';
   }
 }
 
-/** Run on app start. Silently saves a snapshot if none in last week. */
+/**
+ * Run on app start. Saves a local snapshot if none in the last week — unless a
+ * server backup was saved within the last three days: that copy is newer and
+ * kept elsewhere, and the local one only halves the storage quota, so it is
+ * removed instead (and comes back once the server backup lapses).
+ */
 export function ensureAutoBackup() {
+  if (typeof window === 'undefined') return;
+  if (serverBackupActive()) {
+    window.localStorage.removeItem(KEY);
+    window.localStorage.removeItem(META_KEY);
+    return;
+  }
   if (shouldAutoBackup()) {
     performAutoBackup();
   }

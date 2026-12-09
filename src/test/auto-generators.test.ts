@@ -1,11 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ensureAutoCreditLine } from '@/lib/auto-credit-line';
-import { ensureAutoPayroll } from '@/lib/auto-payroll';
-import { ensureAutoRecurring } from '@/lib/auto-recurring';
 import type { BusinessProfile } from '@/lib/business-profile';
-import { applyRepair, checkDataIntegrity } from '@/lib/data-check';
 import { KEYS } from '@/lib/storage-keys';
 import type { Account, Employee, LineOfCredit, RecurringItem, Transaction } from '@/lib/types';
+
+// Generators read and write rows through the transactions singleton, which
+// caches the ledger per module instance: every test starts from fresh modules.
+let ensureAutoCreditLine: () => void;
+let ensureAutoPayroll: () => void;
+let ensureAutoRecurring: () => void;
+let applyRepair: typeof import('@/lib/data-check').applyRepair;
+let checkDataIntegrity: typeof import('@/lib/data-check').checkDataIntegrity;
+beforeEach(async () => {
+  vi.resetModules();
+  ({ ensureAutoCreditLine } = await import('@/lib/auto-credit-line'));
+  ({ ensureAutoPayroll } = await import('@/lib/auto-payroll'));
+  ({ ensureAutoRecurring } = await import('@/lib/auto-recurring'));
+  ({ applyRepair, checkDataIntegrity } = await import('@/lib/data-check'));
+});
+
+const readKeys = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map(([k]) => k);
 
 const put = <T>(key: string, value: T) => window.localStorage.setItem(key, JSON.stringify(value));
 const read = <T>(key: string, fallback: T): T => {
@@ -111,6 +124,46 @@ describe('ensureAutoCreditLine', () => {
     ensureAutoCreditLine();
     expect(txs()).toHaveLength(0);
   });
+
+  it('no cursor to move: nothing is read or written past the lines', () => {
+    vi.setSystemTime(new Date(2026, 10, 14, 15, 0, 0));
+    put(KEYS.creditLines, [line()]);
+    put(KEYS.accounts, [account('main', 1_000_000)]);
+    ensureAutoCreditLine(); // stamps
+
+    vi.setSystemTime(new Date(2026, 10, 30, 10, 0, 0)); // before the next interest day
+    const getItem = vi.spyOn(window.localStorage, 'getItem');
+    const setItem = vi.spyOn(window.localStorage, 'setItem');
+    ensureAutoCreditLine();
+    expect(readKeys(getItem)).toEqual([KEYS.creditLines]);
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it('writes the charge before the cursor that says it was charged', () => {
+    vi.setSystemTime(new Date(2026, 10, 14, 15, 0, 0));
+    put(KEYS.creditLines, [line()]);
+    put(KEYS.accounts, [account('main', 1_000_000)]);
+    ensureAutoCreditLine();
+
+    vi.setSystemTime(new Date(2026, 11, 5, 10, 0, 0));
+    const setItem = vi.spyOn(window.localStorage, 'setItem');
+    ensureAutoCreditLine();
+    expect(readKeys(setItem)).toEqual([KEYS.transactions, KEYS.accounts, KEYS.creditLines]);
+  });
+
+  it('an interest day past the month’s end charges on its last day, at 09:00', () => {
+    vi.setSystemTime(new Date(2027, 0, 31, 12, 0, 0));
+    put(KEYS.creditLines, [line({ interestDay: 31 })]);
+    put(KEYS.accounts, [account('main', 1_000_000)]);
+    ensureAutoCreditLine(); // stamps
+
+    vi.setSystemTime(new Date(2027, 1, 28, 10, 0, 0));
+    ensureAutoCreditLine();
+    ensureAutoCreditLine();
+    expect(txs().map((t) => [t.id, t.date])).toEqual([
+      ['loc-2027-1-l1', new Date(2027, 1, 28, 9).toISOString()],
+    ]);
+  });
 });
 
 const profile = (extra: Partial<BusinessProfile> = {}): BusinessProfile => ({
@@ -176,6 +229,58 @@ describe('ensureAutoPayroll', () => {
     expect(rows[0]).toMatchObject({ acc: 'biz', amount: -2_200_000, scope: 'business' });
     expect(balance('biz')).toBe(7_800_000);
     expect(balance('mine')).toBe(1_000_000);
+  });
+
+  it('nobody active: the ledger and the accounts are never read, and nothing is posted', () => {
+    vi.setSystemTime(new Date(2026, 10, 25, 12, 0, 0));
+    put(KEYS.businessProfile, profile());
+    put(KEYS.employees, [employee({ active: false })]);
+    put(KEYS.accounts, [account('biz', 10_000_000, { scope: 'business', main: true })]);
+    const getItem = vi.spyOn(window.localStorage, 'getItem');
+    const setItem = vi.spyOn(window.localStorage, 'setItem');
+    ensureAutoPayroll();
+    expect(readKeys(getItem)).not.toContain(KEYS.transactions);
+    expect(readKeys(getItem)).not.toContain(KEYS.accounts);
+    // No cursor was set, so there is nothing to write either.
+    expect(setItem).not.toHaveBeenCalled();
+    expect(txs()).toHaveLength(0);
+  });
+
+  it('a cursor left from earlier is dropped, so the next employee is not paid for past months', () => {
+    vi.setSystemTime(new Date(2026, 7, 26, 10, 0, 0));
+    put(
+      KEYS.businessProfile,
+      profile({ payrollPostedThrough: new Date(2026, 7, 26).toISOString() }),
+    );
+    put(KEYS.employees, []);
+    put(KEYS.accounts, [account('biz', 10_000_000, { scope: 'business', main: true })]);
+    ensureAutoPayroll();
+    expect(read<BusinessProfile>(KEYS.businessProfile, profile()).payrollPostedThrough).toBe(
+      undefined,
+    );
+
+    // Months later an employee who started long ago is entered.
+    vi.setSystemTime(new Date(2026, 10, 26, 10, 0, 0));
+    put(KEYS.employees, [employee()]);
+    ensureAutoPayroll();
+    expect(txs()).toHaveLength(0);
+    expect(balance('biz')).toBe(10_000_000);
+  });
+
+  it('a payday past the month’s end pays on its last day, at 09:00, once', () => {
+    vi.setSystemTime(new Date(2027, 1, 28, 10, 0, 0));
+    put(
+      KEYS.businessProfile,
+      profile({ payrollDay: 31, payrollPostedThrough: new Date(2027, 0, 31, 12).toISOString() }),
+    );
+    put(KEYS.employees, [employee()]);
+    put(KEYS.accounts, [account('biz', 10_000_000, { scope: 'business', main: true })]);
+    ensureAutoPayroll();
+    ensureAutoPayroll();
+    expect(txs().map((t) => [t.id, t.date])).toEqual([
+      ['payroll-2027-1-e1', new Date(2027, 1, 28, 9).toISOString()],
+    ]);
+    expect(balance('biz')).toBe(7_800_000);
   });
 });
 

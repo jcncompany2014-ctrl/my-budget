@@ -1,5 +1,6 @@
 import { isExpense, isIncome } from '@/lib/format';
-import type { Scope, Transaction } from '@/lib/types';
+import { atItemPrice, sameShop } from '@/lib/subscriptions';
+import type { RecurringItem, Scope, Transaction } from '@/lib/types';
 
 export type TxTemplate = {
   merchant: string;
@@ -16,7 +17,9 @@ export type TxTemplate = {
  * each with its most common amount. Zero setup: "스타벅스 4,500" appears after
  * the third visit and becomes a 2-tap entry (chip → 저장).
  *
- * Auto-generated recurring rows are excluded (they log themselves).
+ * Only what is typed by hand: rows a card notice recorded, rows the app posted
+ * itself, and a 정기결제's own charge (its shop at its price) record themselves
+ * — a chip for them would only invite a second copy.
  */
 export function deriveTemplates(
   history: Transaction[],
@@ -27,12 +30,15 @@ export function deriveTemplates(
     minCount?: number;
     windowDays?: number;
     now?: Date;
+    /** 정기결제 items; their shop at their price never becomes a template. */
+    recurring?: readonly Pick<RecurringItem, 'name' | 'scope' | 'amount' | 'usd'>[];
   },
 ): TxTemplate[] {
   const limit = opts.limit ?? 6;
   const minCount = opts.minCount ?? 3;
   const cutoff = (opts.now ?? new Date()).getTime() - (opts.windowDays ?? 120) * 86400000;
   const matchesKind = opts.kind === 'expense' ? isExpense : isIncome;
+  const registered = (opts.recurring ?? []).filter((r) => r.scope === opts.scope && r.name.trim());
 
   type Group = {
     merchant: string;
@@ -46,7 +52,7 @@ export function deriveTemplates(
 
   for (const t of history) {
     if ((t.scope ?? 'personal') !== opts.scope) continue;
-    if (t.recurring) continue;
+    if (t.recurring || t.source === 'notification') continue;
     if (!matchesKind(t)) continue;
     const merchant = t.merchant.trim();
     if (!merchant) continue;
@@ -85,6 +91,10 @@ export function deriveTemplates(
       }
     }
     if (!best) continue;
+    // A 정기결제 hides its own charge, not every purchase at its shop (쿠팡 와우 ·
+    // a 쿠팡 order). Checked per shop: a handful of groups against a handful of items.
+    const amt = best.amt;
+    if (registered.some((r) => sameShop(g.merchant, r.name) && atItemPrice(r, amt))) continue;
     out.push({
       merchant: g.merchant,
       amount: best.amt,
