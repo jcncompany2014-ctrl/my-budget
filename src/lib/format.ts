@@ -6,11 +6,13 @@ export const fmtSigned = (n: number) => (n < 0 ? '-' : '+') + fmt(n) + '원';
 
 export const fmtShort = (n: number) => {
   const a = Math.abs(n);
-  if (a >= 100_000_000) return (n / 100_000_000).toFixed(1).replace(/\.0$/, '') + '억';
+  // One sign rule for every size: −5,000 is '-5,000', as −50,000 is '-5만'.
+  const sign = n < 0 && Math.round(a) > 0 ? '-' : '';
+  if (a >= 100_000_000) return sign + (a / 100_000_000).toFixed(1).replace(/\.0$/, '') + '억';
   // One decimal below 100만 — whole-만 rounding showed 14,900 as "1만" and 15,000 as "2만".
-  if (a >= 1_000_000) return formatter.format(Math.round(n / 10_000)) + '만';
-  if (a >= 10_000) return (n / 10_000).toFixed(1).replace(/\.0$/, '') + '만';
-  return fmt(n);
+  if (a >= 1_000_000) return sign + formatter.format(Math.round(a / 10_000)) + '만';
+  if (a >= 10_000) return sign + (a / 10_000).toFixed(1).replace(/\.0$/, '') + '만';
+  return sign + fmt(a);
 };
 
 /**

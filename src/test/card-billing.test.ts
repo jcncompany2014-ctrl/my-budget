@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ensureAutoCardPayment } from '@/lib/auto-card-payment';
 import {
   announcedAmount,
   billAmount,
@@ -66,8 +65,9 @@ describe('nextBill', () => {
     const now = new Date(2026, 10, 10, 12);
     const txs = [charge(new Date(2026, 10, 3), 40_000), charge(new Date(2026, 9, 20), 100_000)];
     const bill = nextBill(card(), txs, now);
-    expect(bill).toMatchObject({ daysUntil: 4, amount: 460_000, closed: true });
-    expect(ymd(bill!.payDate)).toBe('2026-11-14');
+    // The 14th is a Saturday: the money leaves on Monday the 16th.
+    expect(bill).toMatchObject({ daysUntil: 6, amount: 460_000, closed: true });
+    expect(ymd(bill!.payDate)).toBe('2026-11-16');
   });
 
   it('after the payment day: next month’s bill, still growing', () => {
@@ -78,11 +78,12 @@ describe('nextBill', () => {
   });
 
   it('on the payment day, once it has been posted, it is next month’s', () => {
-    const now = new Date(2026, 10, 14, 15);
+    // A Monday: a weekend payment day would move to the Monday after.
+    const now = new Date(2026, 11, 14, 15);
     const open = nextBill(card(), [], now);
     expect(open).toMatchObject({ daysUntil: 0 });
     const posted = nextBill(card({ billingPostedThrough: now.toISOString() }), [], now);
-    expect(ymd(posted!.payDate)).toBe('2026-12-14');
+    expect(ymd(posted!.payDate)).toBe('2027-1-14');
   });
 
   it('a refund since the close does not raise the bill; a payment to the card is not a charge', () => {
@@ -143,7 +144,8 @@ describe('할부', () => {
   it('a 31st-day card bills the parts on Feb 28, then Mar 31', () => {
     const buy = charge(new Date(2027, 0, 20, 12), 200_000, { installment: { months: 2 } });
     const feb = nextBill(card({ billingDay: 31, balance: -200_000 }), [buy], new Date(2027, 1, 20));
-    expect(ymd(feb!.payDate)).toBe('2027-2-28');
+    // Feb 28, 2027 is a Sunday: that bill is paid on Monday, Mar 1.
+    expect(ymd(feb!.payDate)).toBe('2027-3-1');
     expect(feb).toMatchObject({ amount: 100_000, installmentLeft: 100_000, closed: true });
     const mar = new Date(2027, 2, 31, 9);
     expect(
@@ -255,8 +257,13 @@ describe('ensureAutoCardPayment', () => {
   const txs = () => read<Transaction[]>(KEYS.transactions);
   const auto = { autoBilling: true, billingAccountId: 'kb' };
 
-  beforeEach(() => {
+  // The generator reads and writes rows through the transactions singleton,
+  // which caches the ledger per module instance: each test gets a fresh one.
+  let ensureAutoCardPayment: () => void;
+  beforeEach(async () => {
     vi.useFakeTimers();
+    vi.resetModules();
+    ({ ensureAutoCardPayment } = await import('@/lib/auto-card-payment'));
   });
 
   it('only stamps a card the first time it is seen', () => {

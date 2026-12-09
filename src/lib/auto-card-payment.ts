@@ -1,6 +1,6 @@
 'use client';
 
-import { billAmount, hasBilling, payDateOf } from '@/lib/card-billing';
+import { billAmount, hasBilling, payDateOf, payDayOf, paySettled } from '@/lib/card-billing';
 import { allTransactions, commitGenerated } from '@/lib/storage';
 import { KEYS } from '@/lib/storage-keys';
 import { readStorageValue, writeStorageValue } from '@/lib/store-factory';
@@ -8,19 +8,22 @@ import type { Account, Transaction } from '@/lib/types';
 
 const isOn = (a: Account) => hasBilling(a) && !!a.autoBilling && !!a.billingAccountId;
 
-type Due = { card: Account; payDate: Date; id: string };
+type Due = { card: Account; payDate: Date; at: Date; id: string };
 
 /**
  * 카드대금 자동 결제. On a card's payment day the bill for the usage period
  * that just closed moves from the paying account to the card — a transfer, not
  * spending: each purchase was already counted on the day it was made. The bill
  * takes only the 할부 parts due that day, and the amount the card company
- * announced when there is one (see lib/card-billing.ts).
+ * announced when there is one (see lib/card-billing.ts). The money leaves on
+ * the day the card company moved the payment to, else on the payment day or
+ * the Monday after a weekend one.
  *
  * `billingPostedThrough` on the card is the cursor. A card seen for the first
  * time with auto payment on is only stamped; payment days from then on post.
  * Switching it off drops the cursor. After a long absence only the latest
- * payment day is settled, with the bill as it stands now.
+ * payment day is settled, with the bill as it stands now. A card whose paying
+ * account is gone keeps its bill due (the cursor waits) until it is linked again.
  *
  * What is due is worked out from the cards and their cursors first; on most
  * launches nothing is, and the ledger is not read. Rows go through the parsed
@@ -47,15 +50,21 @@ export function ensureAutoCardPayment() {
       cursor.set(card.id, stamp);
       continue;
     }
-    const settled = new Date(card.billingPostedThrough).getTime();
-    // The latest payment day that has come: this month's, else last month's.
+    // The latest payment that has come due: this month's, else last month's.
     let payDate = payDateOf(card.billingDay as number, now, 0);
-    if (payDate > now) payDate = payDateOf(card.billingDay as number, now, -1);
-    if (payDate > now || payDate.getTime() <= settled) continue;
+    let at = payDayOf(card, payDate);
+    if (at > now) {
+      payDate = payDateOf(card.billingDay as number, now, -1);
+      at = payDayOf(card, payDate);
+    }
+    if (at > now || paySettled(card, payDate)) continue;
+    // The paying account is gone: the bill stays due until the card is linked again.
+    if (!accounts.some((a) => a.id === card.billingAccountId && a.id !== card.id)) continue;
     cursor.set(card.id, stamp);
     due.push({
       card,
       payDate,
+      at,
       id: `cardpay-${payDate.getFullYear()}-${payDate.getMonth()}-${card.id}`,
     });
   }
@@ -87,14 +96,15 @@ function billRows(due: Due[], accounts: Account[], now: Date): Transaction[] {
   for (const t of ledger) if (wanted.has(t.id)) existing.add(t.id);
 
   const rows: Transaction[] = [];
-  for (const { card, payDate, id } of due) {
+  for (const { card, payDate, at, id } of due) {
     const from = accounts.find((a) => a.id === card.billingAccountId && a.id !== card.id);
     if (!from || existing.has(id)) continue;
     const amount = billAmount(card, ledger, payDate, now);
     if (amount <= 0) continue;
 
-    const date = payDate.toISOString();
+    const date = at.toISOString();
     const memo = '카드대금 (자동)';
+    const crossMode = from.scope !== card.scope;
     rows.push(
       {
         id,
@@ -108,7 +118,7 @@ function billRows(due: Due[], accounts: Account[], now: Date): Transaction[] {
         recurring: true,
         transferPairId: id,
         transferTo: card.id,
-        transferCrossMode: from.scope !== card.scope || undefined,
+        transferCrossMode: crossMode,
       },
       {
         id: `${id}-in`,
@@ -122,7 +132,7 @@ function billRows(due: Due[], accounts: Account[], now: Date): Transaction[] {
         recurring: true,
         transferPairId: id,
         transferTo: from.id,
-        transferCrossMode: from.scope !== card.scope || undefined,
+        transferCrossMode: crossMode,
       },
     );
   }

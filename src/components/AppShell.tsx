@@ -13,6 +13,7 @@ import { runDataFixes } from '@/lib/data-fixes';
 import { todayKey } from '@/lib/dates';
 import { ensureMonthlySnapshot } from '@/lib/money-check';
 import { isFullscreenRoute } from '@/lib/nav';
+import { postingHourPassed } from '@/lib/recurring';
 import { STORAGE_FULL_EVENT } from '@/lib/safe-storage';
 import BottomNav from './BottomNav';
 import CloudSync from './CloudSync';
@@ -52,13 +53,19 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const toast = useToast();
   // The installed app is rarely closed — it is resumed, often days later, with
   // every "today" on screen frozen at the day it was last opened. When the
-  // date has changed on return, post what fell due and redraw the page.
+  // date has changed on return, post what fell due and redraw the page; on the
+  // same day, post what fell due at 09:00 since the last run.
   const [day, setDay] = useState('');
   const seenDay = useRef('');
+  const lastRun = useRef(0);
   const fullscreen = useRef(hideNav);
   fullscreen.current = hideNav;
 
   useEffect(() => {
+    const maintain = () => {
+      lastRun.current = Date.now();
+      runMaintenance();
+    };
     // After first paint, not on the critical path: each step reads several
     // large localStorage values and may write back.
     const w = window as Window & {
@@ -66,17 +73,21 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     };
     seenDay.current = todayKey();
     if (typeof w.requestIdleCallback === 'function') {
-      w.requestIdleCallback(runMaintenance, { timeout: 1500 });
+      w.requestIdleCallback(maintain, { timeout: 1500 });
     } else {
-      setTimeout(runMaintenance, 50);
+      setTimeout(maintain, 50);
     }
 
     const onResume = () => {
       if (document.visibilityState !== 'visible') return;
       const now = todayKey();
-      if (now === seenDay.current) return;
+      if (now === seenDay.current) {
+        // Opened before 09:00, back after it: today's payments are due now.
+        if (lastRun.current > 0 && postingHourPassed(lastRun.current)) maintain();
+        return;
+      }
       seenDay.current = now;
-      runMaintenance();
+      maintain();
       // A half-filled entry form keeps its state; everything else redraws.
       if (!fullscreen.current) setDay(now);
     };

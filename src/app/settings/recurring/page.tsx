@@ -25,6 +25,8 @@ import {
   modeOf,
   type RecurringMode,
   recurringTotals,
+  resumeCursor,
+  savingCat,
   usdLabel,
   useRecurring,
 } from '@/lib/recurring';
@@ -78,7 +80,8 @@ export default function RecurringSettingsPage() {
       add({ ...r, postedThrough: new Date().toISOString() });
       toast.show('정기결제를 추가했어요', 'success');
     } else {
-      upsert(r);
+      // Recorded again (out of 기록 안 함, or 해지 취소): from the next due date too.
+      upsert(editing ? resumeCursor(editing, r) : r);
       toast.show('수정했어요', 'success');
     }
     close();
@@ -298,6 +301,8 @@ function RecurringEditor({
   // A new item's account and 기록 방식 follow what was typed until picked by hand.
   const [accPick, setAccPick] = useState<{ id?: string } | null>(null);
   const [modePick, setModePick] = useState<RecurringMode | null>(null);
+  // The category follows the 입금 계좌 (저축 for savings) until picked by hand.
+  const [catPicked, setCatPicked] = useState(false);
   const patch = (p: Partial<RecurringItem>) => {
     setDraft((d) => ({ ...d, ...p }));
     setDirty(true);
@@ -328,15 +333,19 @@ function RecurringEditor({
       }
       if (best && accounts.some((a) => a.id === best.acc)) return best.acc;
     }
-    if (draft.cat === 'subs') {
+    if (draft.cat === 'subs' && !draft.toAcc) {
       const cards = accounts.filter((a) => a.type === 'card');
       if (cards.length === 1) return cards[0].id;
     }
     return undefined;
-  }, [isNew, item.acc, typedName, latestByShop, accounts, draft.cat]);
+  }, [isNew, item.acc, typedName, latestByShop, accounts, draft.cat, draft.toAcc]);
 
   const acc = accPick ? accPick.id : suggestedAcc;
   const payer = accounts.find((a) => a.id === acc) ?? accounts.find((a) => a.main) ?? accounts[0];
+  // Money moved within one account is no transfer: 입금 is never the paying account.
+  const toAcc = draft.toAcc && draft.toAcc !== payer?.id ? draft.toAcc : undefined;
+  const target = toAcc ? accounts.find((a) => a.id === toAcc) : undefined;
+  const cat = catPicked ? draft.cat : savingCat(draft, target);
   const recMode: RecurringMode = modePick ?? (isNew ? defaultModeFor(payer) : modeOf(draft));
 
   const yearly = (draft.everyMonths ?? 1) === 12;
@@ -355,9 +364,11 @@ function RecurringEditor({
     onSave({
       ...draft,
       name: draft.name.trim(),
+      cat,
       acc,
+      toAcc,
       // A transfer into savings is always posted by the app.
-      mode: draft.toAcc ? undefined : (modePick ?? (isNew ? recMode : draft.mode)),
+      mode: toAcc ? undefined : (modePick ?? (isNew ? recMode : draft.mode)),
       usd: currency === 'USD' ? usd : undefined,
       // A dollar item keeps its latest won estimate here.
       amount: currency === 'USD' ? krwOfUsd : draft.amount,
@@ -519,12 +530,15 @@ function RecurringEditor({
         </label>
         <div className="grid grid-cols-4 gap-2">
           {expCats.map((c) => {
-            const sel = draft.cat === c.id;
+            const sel = cat === c.id;
             return (
               <button
                 key={c.id}
                 type="button"
-                onClick={() => patch({ cat: c.id })}
+                onClick={() => {
+                  setCatPicked(true);
+                  patch({ cat: c.id });
+                }}
                 className="tap flex flex-col items-center gap-1 rounded-2xl px-1 py-2.5"
                 style={{
                   background: sel ? `${c.color}22` : 'var(--color-gray-100)',
@@ -561,14 +575,14 @@ function RecurringEditor({
           <AccountChips
             label="입금 계좌 (적금·이체)"
             none="없음"
-            value={draft.toAcc}
-            options={accounts.filter((a) => a.id !== acc && a.type !== 'receivable')}
-            onChange={(toAcc) => patch({ toAcc })}
+            value={toAcc}
+            options={accounts.filter((a) => a.id !== payer?.id && a.type !== 'receivable')}
+            onChange={(id) => patch({ toAcc: id })}
           />
         </>
       )}
 
-      {!draft.toAcc && (
+      {!toAcc && (
         <div className="mb-4">
           <label className={fieldLabel} style={{ color: 'var(--color-text-2)' }}>
             기록 방식

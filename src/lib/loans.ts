@@ -1,9 +1,22 @@
 'use client';
 
+import { CATEGORIES } from '@/lib/categories';
 import { localDayKey, parseLocalDay } from '@/lib/dates';
 import { KEYS } from '@/lib/storage-keys';
 import { createListStore } from '@/lib/store-factory';
-import type { Loan } from '@/lib/types';
+import type { Loan, Scope } from '@/lib/types';
+
+/**
+ * What a loan's interest is filed under: in the business ledger its own 이자비용
+ * category ('biz_interest') once categories.ts has one — 대출 이자 until then,
+ * and always in the personal ledger.
+ */
+export const interestCategory = (scope: Scope): string =>
+  scope === 'business' && CATEGORIES.biz_interest ? 'biz_interest' : 'loan_payment';
+
+/** What the principal part is filed under: spending in the personal ledger, never a business cost. */
+export const principalCategory = (scope: Scope): string =>
+  scope === 'business' ? 'biz_loan_principal' : 'loan_principal';
 
 /** Standard amortized monthly payment given P, annual rate %, term months. */
 export function computeMonthlyPayment(principal: number, annualRate: number, months: number) {
