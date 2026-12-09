@@ -20,19 +20,20 @@ import {
   noticeTwinTitle,
   suggestAmount,
 } from '@/lib/auto-categorize';
-import { useBusinessProfile } from '@/lib/business-profile';
+import { cardFeeOf, useBusinessProfile } from '@/lib/business-profile';
 import { CATEGORIES, expenseCategoriesByScope, incomeCategoriesByScope } from '@/lib/categories';
 import { useCategoryRules } from '@/lib/category-rules';
 import { defaultAccountId } from '@/lib/default-account';
-import { useFavorites } from '@/lib/favorites';
+import { favoriteOf, savingsTransferTo, useFavorites } from '@/lib/favorites';
 import { fmt, fmtShort, isSpendingCategory } from '@/lib/format';
 import { haptics } from '@/lib/haptics';
 import {
   addHold,
+  chargeLabel,
   decideAtLabel,
-  holdChargeCandidates,
-  linkedRows,
+  heldTwins,
   makeHold,
+  releasePatch,
   useHolds,
 } from '@/lib/holds';
 import { fileAsBusiness } from '@/lib/inbox';
@@ -225,10 +226,9 @@ function AddPage() {
   const canHold =
     type === 'expense' && isSpendingCategory(cat) && bigSpend > 0 && Number(amount) >= bigSpend;
   // 저축 with a savings account set up is saved as a transfer into it, which a ★ can't replay.
-  const savingsAcc =
-    mode === 'personal' && type === 'expense' && cat === 'saving' && account
-      ? accounts.find((a) => a.scope === 'personal' && a.savingsTarget && a.id !== accId)
-      : undefined;
+  const savingsAcc = savingsTransferTo(accounts, { scope: mode, type, cat, acc: accId });
+  // Card and 정기구독 sales: the PG fee expected on the gross amount.
+  const cardFee = mode === 'business' ? cardFeeOf(bizProfile, cat, Number(amount) || 0) : 0;
 
   const resetForNext = () => {
     setAmount('');
@@ -246,7 +246,8 @@ function AddPage() {
     if (!valid) return;
     const numericAmount = Number(amount);
     const now = new Date();
-    const when = !dateTouched || sameDay(txDate, now) ? now : txDate;
+    const backdated = dateTouched && !sameDay(txDate, now);
+    const when = backdated ? txDate : now;
     const tx: Transaction = {
       id: 'tn' + now.getTime().toString(36),
       date: when.toISOString(),
@@ -256,30 +257,24 @@ function AddPage() {
       memo: memo.trim(),
       acc: accId,
       scope: mode,
+      createdAt: now.toISOString(),
     };
 
     if (!force) {
-      // The card notice may have recorded this payment already — on that day,
-      // for a back-dated entry — or, for a held purchase, a charge since it was
-      // held (not one linked to another hold, or already turned down for it).
+      // The card notice may have recorded this payment already — within the
+      // hour in this ledger or on this account (a 대납 one, filed as 대납 too),
+      // anywhere on that day for a back-dated entry — or, for a held purchase,
+      // a charge since it was held (heldTwins).
       const rows = allTransactions();
-      const draft = { amount: tx.amount, date: tx.date };
-      const taken = hold ? linkedRows(holds, hold.id) : undefined;
-      const free = (t: Transaction | undefined) =>
-        t && !taken?.has(t.id) && !hold?.notTx?.includes(t.id) ? t : undefined;
-      const notice =
-        free(noticeTwin(rows, { ...draft, scope: mode }, now)) ??
-        (asReimburse ? free(noticeTwin(rows, { ...draft, scope: 'business' }, now)) : undefined);
-      const ask = hold
-        ? [notice, ...holdChargeCandidates(hold, rows, taken)].filter(
-            (t, i, all): t is Transaction => !!t && all.findIndex((x) => x?.id === t.id) === i,
-          )
-        : notice
-          ? [notice]
-          : [];
+      const same = noticeTwin(
+        rows,
+        { amount: tx.amount, date: tx.date, scope: mode, acc: accId, backdated },
+        now,
+      );
+      const ask = hold ? heldTwins(hold, same, rows, holds) : same ? [same] : [];
       if (ask.length > 0) {
         haptics.warn();
-        setTwin({ rows: ask.slice(0, 3), favorite: saveAsFavorite });
+        setTwin({ rows: ask, favorite: saveAsFavorite });
         return;
       }
       const dup = detectDuplicate(tx, history);
@@ -317,6 +312,7 @@ function AddPage() {
       legs[0].merchant = merchant.trim() || `저축 → ${savingsAcc.name}`;
       // The deposit leg stays a plain transfer — two 'saving' legs counted the amount twice.
       legs[1].merchant = merchant.trim() || `← ${account.name}`;
+      for (const leg of legs) leg.createdAt = tx.createdAt;
       addTransactions(legs);
       toast.show(`${savingsAcc.name}로 자동 이체 완료`, {
         variant: 'success',
@@ -336,10 +332,9 @@ function AddPage() {
 
     if (mode === 'business') {
       tx.vendor = vendorId || undefined;
-      // Card sales: note the expected PG fee on the gross amount.
-      if (cat === 'biz_sales_card' && bizProfile.cardFeeRate > 0) {
-        const fee = Math.round((numericAmount * bizProfile.cardFeeRate) / 100);
-        tx.memo = (tx.memo ?? '') + (tx.memo ? ' · ' : '') + `카드 수수료 약 ${fmt(fee)}원`;
+      // Card and 정기구독 sales: note the expected PG fee on the gross amount.
+      if (cardFee > 0) {
+        tx.memo = (tx.memo ?? '') + (tx.memo ? ' · ' : '') + `카드 수수료 약 ${fmt(cardFee)}원`;
       }
     }
     if (isCard && installment > 1) tx.installment = { months: installment };
@@ -352,21 +347,23 @@ function AddPage() {
       updateHold(held.id, { decision: 'buy', decidedAt: now.toISOString(), txId: tx.id });
       setHoldId(null);
     }
-    const favorite = saveAsFavorite && !!CATEGORIES[cat];
-    if (favorite) {
-      // Saved with its personal category and ledger, so it shows in 개인; replayed, it is 대납 again.
-      addFav({
-        id: 'fav-' + Date.now().toString(36),
-        name: tx.merchant,
-        emoji: CATEGORIES[cat].emoji,
-        amount: numericAmount,
-        cat,
-        acc: accId,
-        scope: mode,
-        type,
-        ...(asReimburse ? { reimburse: true as const } : {}),
-      });
-    }
+    // Saved with its personal category and ledger, so it shows in 개인; replayed, it is 대납 again.
+    const fav = saveAsFavorite
+      ? favoriteOf(
+          {
+            name: tx.merchant,
+            amount: numericAmount,
+            cat,
+            acc: accId,
+            scope: mode,
+            type,
+            reimburse: asReimburse,
+          },
+          now,
+        )
+      : null;
+    if (fav) addFav(fav);
+    const favorite = fav !== null;
     toast.show(
       asReimburse
         ? favorite
@@ -403,18 +400,21 @@ function AddPage() {
   };
 
   // A held purchase's charge was this one: the hold is linked and bought, and
-  // nothing is added — the charge is filed as 대납 when the entry was one.
+  // nothing is added — the charge is filed as 대납 when the entry was one. A
+  // hold it was linked to before lets it go (releasePatch).
   const takeTwin = () => {
     const pending = twin;
     const held = hold;
     setTwin(null);
     if (!pending || !held) return;
     const row = pending.rows[0];
+    const other = holds.find((o) => o.id !== held.id && o.txId === row.id);
+    if (other) updateHold(other.id, releasePatch(other, row.id));
     updateHold(held.id, { decision: 'buy', decidedAt: new Date().toISOString(), txId: row.id });
     setHoldId(null);
     const unfile = asReimburse ? fileAsBusiness(row.id) : null;
     toast.show(
-      unfile ? `사업 비용으로 옮겼어요 · ${row.merchant}` : `이미 기록돼 있어요 · ${row.merchant}`,
+      `${unfile ? '사업 비용으로 옮겼어요' : '이미 기록돼 있어요'} · ${chargeLabel(row)}`,
       {
         variant: 'success',
         action: {
@@ -426,6 +426,15 @@ function AddPage() {
               decidedAt: held.decidedAt,
               txId: held.txId,
             });
+            if (other) {
+              updateHold(other.id, {
+                decision: other.decision,
+                decidedAt: other.decidedAt,
+                txId: other.txId,
+                notTx: other.notTx,
+                paidEarly: other.paidEarly,
+              });
+            }
           },
         },
       },
@@ -1018,48 +1027,44 @@ function AddPage() {
             </section>
           )}
 
-          {mode === 'business' &&
-            cat === 'biz_sales_card' &&
-            bizProfile.cardFeeRate > 0 &&
-            Number(amount) > 0 && (
-              <section className="px-4 pb-3">
-                <div
-                  className="rounded-xl px-3 py-2"
-                  style={{ background: 'var(--color-primary-soft)' }}
+          {cardFee > 0 && (
+            <section className="px-4 pb-3">
+              <div
+                className="rounded-xl px-3 py-2"
+                style={{ background: 'var(--color-primary-soft)' }}
+              >
+                <p
+                  style={{
+                    color: 'var(--color-primary)',
+                    fontSize: 'var(--text-xxs)',
+                    fontWeight: 700,
+                  }}
                 >
-                  <p
+                  카드 수수료 추정
+                </p>
+                <p
+                  className="tnum mt-1"
+                  style={{
+                    color: 'var(--color-text-1)',
+                    fontSize: 'var(--text-sm)',
+                    fontWeight: 700,
+                  }}
+                >
+                  약 {fmt(cardFee)}원 ({bizProfile.cardFeeRate}%)
+                  <span
                     style={{
-                      color: 'var(--color-primary)',
+                      color: 'var(--color-text-3)',
                       fontSize: 'var(--text-xxs)',
-                      fontWeight: 700,
+                      fontWeight: 500,
                     }}
                   >
-                    카드 수수료 추정
-                  </p>
-                  <p
-                    className="tnum mt-1"
-                    style={{
-                      color: 'var(--color-text-1)',
-                      fontSize: 'var(--text-sm)',
-                      fontWeight: 700,
-                    }}
-                  >
-                    약 {fmt(Math.round((Number(amount) * bizProfile.cardFeeRate) / 100))}원 (
-                    {bizProfile.cardFeeRate}%)
-                    <span
-                      style={{
-                        color: 'var(--color-text-3)',
-                        fontSize: 'var(--text-xxs)',
-                        fontWeight: 500,
-                      }}
-                    >
-                      {' '}
-                      · 메모에 자동 기록
-                    </span>
-                  </p>
-                </div>
-              </section>
-            )}
+                    {' '}
+                    · 메모에 자동 기록
+                  </span>
+                </p>
+              </div>
+            </section>
+          )}
 
           <div className="flex-1" />
 
