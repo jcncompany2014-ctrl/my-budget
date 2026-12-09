@@ -141,6 +141,13 @@ const NOTICE_ANY_MS = 2 * 60_000;
 const CANCEL_LOOKBACK_MS = 60 * 86_400_000;
 /** Notification ↔ a 정기결제 the app posted itself: charged within a few days of its date. */
 const RECURRING_DUP_MS = 3 * 86_400_000;
+/**
+ * A row typed at the till, this close to the notice, is its charge on whatever
+ * card or bank and under whatever name it was typed — in cash, if it names no
+ * other shop. Further away (up to HAND_TWIN_MS, or later that day) a row on
+ * another account must name the same shop.
+ */
+const AT_THE_TILL_MS = 20 * 60_000;
 
 const ISSUER_KEYWORDS: Record<string, string[]> = {
   KB국민카드: ['KB', '국민'],
@@ -506,36 +513,43 @@ function noticeTime(n: CardNotice, received: Date): Date {
 type Seen = {
   /** The notice's queue id. */
   id: string;
+  /** Its text as logged — the same text again is the Shortcut sending it twice. */
+  raw: string;
   currency: string;
   amount: number;
   merchant: string;
   at: number;
   issuer?: string;
   last4?: string;
+  sender?: 'bank';
 };
 
 /** An approval, and the row that holds its charge. */
 type Echo = Seen & { txId: string };
 
-function seenOf(id: string, n: CardNotice, at: number): Seen {
-  const { currency, amount, merchant, issuer, last4 } = n;
-  return { id, currency, amount, merchant, at, issuer, last4 };
+function seenOf(id: string, raw: string, n: CardNotice, at: number): Seen {
+  const { currency, amount, merchant, issuer, last4, sender } = n;
+  return { id, raw, currency, amount, merchant, at, issuer, last4, sender };
 }
 
 /**
  * What earlier imports saw: approvals and the rows they were recorded as or
- * matched to, and 승인취소 already dealt with — so the next notice for either
- * is known for what it is, whatever rate a foreign amount converts at today.
+ * matched to, 승인취소 already dealt with and the rows they took back — so the
+ * next notice for either is known for what it is, whatever rate a foreign
+ * amount converts at today.
  */
 function pastNotices(log: readonly InboxLogEntry[] | undefined): {
   echoes: Echo[];
   cancels: Seen[];
+  taken: Set<string>;
 } {
   const echoes: Echo[] = [];
   const cancels: Seen[] = [];
+  const taken = new Set<string>();
   for (const e of log ?? []) {
     // An entry restored from an old file can lack its text: one bad entry must not stop imports.
     if (!e || typeof e.raw !== 'string') continue;
+    if (e.status === 'cancelled' && e.txId && !e.undone) taken.add(e.txId);
     const txId = (e.status === 'added' || e.status === 'duplicate') && e.txId;
     const cancel =
       e.status === 'cancelled' ||
@@ -545,11 +559,11 @@ function pastNotices(log: readonly InboxLogEntry[] | undefined): {
     const received = new Date(e.at);
     const r = parseCardNotification(e.raw, received);
     if (!r.ok) continue;
-    const seen = seenOf(e.id, r.notice, noticeTime(r.notice, received).getTime());
+    const seen = seenOf(e.id, e.raw, r.notice, noticeTime(r.notice, received).getTime());
     if (r.notice.kind === 'cancel' && cancel) cancels.push(seen);
     else if (r.notice.kind === 'approval' && txId) echoes.push({ ...seen, txId });
   }
-  return { echoes, cancels };
+  return { echoes, cancels, taken };
 }
 
 /**
@@ -590,17 +604,27 @@ function sameMoney(
   return -t.amount === krw;
 }
 
+/** A card company and the bank of its group: "KB국민카드" and "KB국민은행", "수협카드" and "Sh수협은행". */
+function sameGroup(a: string, b: string): boolean {
+  const core = (s: string) => s.replace(/(?:카드|은행)$/, '');
+  const [x, y] = [core(a), core(b)];
+  return x.length >= 2 && y.length >= 2 && (x.endsWith(y) || y.endsWith(x));
+}
+
 /**
  * Whether two notices can be about one card. Pay apps and wallets name no card;
- * a card company names its own, and its digits when it prints them.
+ * a card company names its own, and its digits when it prints them. A 체크
+ * payment leaves the bank too: the card company and its group's bank both
+ * tell of it, and a bank's own notice prints its account's digits, not the card's.
  */
 function cardsAgree(
-  a: { issuer?: string; last4?: string },
-  b: { issuer?: string; last4?: string },
+  a: { issuer?: string; last4?: string; sender?: 'bank' },
+  b: { issuer?: string; last4?: string; sender?: 'bank' },
 ): boolean {
   if (!a.issuer || !b.issuer) return true;
   if (issuerKind(a.issuer) === 'pay' || issuerKind(b.issuer) === 'pay') return true;
-  if (a.issuer !== b.issuer) return false;
+  if (a.issuer !== b.issuer) return sameGroup(a.issuer, b.issuer);
+  if ((a.sender === 'bank') !== (b.sender === 'bank')) return true;
   return !a.last4 || !b.last4 || digitsMatch(a.last4, b.last4);
 }
 
@@ -677,7 +701,10 @@ export function planImport(
   // Ledger rows this batch takes out (cancelled, or put back changed under their id).
   const removed = new Set<string>();
   const existingIds = new Set(ctx.history.map((t) => t.id));
-  const { echoes, cancels } = pastNotices(ctx.log);
+  // `taken`: rows a 승인취소 took back, in earlier pulls and in this one.
+  const { echoes, cancels, taken } = pastNotices(ctx.log);
+  // Accounts a card or bank notice can be about — never cash.
+  const payableIds = new Set(ctx.accounts.filter(payable).map((a) => a.id));
   const settled = new Set(opts.allowDuplicate ? [] : settledNoticeIds(ctx.log ?? []));
   // Rows a notice has already been matched to — one each.
   const claimed = new Set<string | undefined>(
@@ -779,7 +806,7 @@ export function planImport(
     const pool = [...plan.add, ...ctx.history.filter((t) => !removed.has(t.id))];
     const at = when.getTime();
     const day = localDayKey(when);
-    const seen = seenOf(item.id, n, at);
+    const seen = seenOf(item.id, raw, n, at);
     const dt = (t: Transaction) => Math.abs(Date.parse(t.date) - at);
     const money = (t: Transaction) => sameMoney(t, krw.amount, fx);
     /** Money out on its own — not a transfer leg. */
@@ -787,6 +814,8 @@ export function planImport(
       t.amount < 0 && !t.transferPairId && !isTransferCategory(t.cat);
     const byName = (t: Transaction) =>
       sameMerchant(t.merchant, n.merchant) || sameBrand(t.merchant, n.merchant);
+    /** No earlier notice for this row named another card (a split bill is two charges). */
+    const cardFits = (txId: string) => !echoes.some((e) => e.txId === txId && !cardsAgree(e, n));
     let cat: string | undefined;
     const category = () => {
       cat ??= resolveCategory(n.merchant, scope, ctx);
@@ -801,7 +830,8 @@ export function planImport(
           c.id !== item.id &&
           c.currency === n.currency &&
           sameAmount(c.amount, n.amount, n.currency) &&
-          sameEvent(Math.abs(c.at - at), c.merchant, n.merchant),
+          sameEvent(Math.abs(c.at - at), c.merchant, n.merchant) &&
+          cardsAgree(c, n),
       );
       if (again) {
         plan.log.push({ id: item.id, at: item.at, raw, status: 'duplicate', summary });
@@ -848,6 +878,7 @@ export function planImport(
           : newest(charges);
       if (target) {
         removed.add(target.id);
+        taken.add(target.id);
         const planned = plan.add.findIndex((t) => t.id === target.id);
         if (planned >= 0) plan.add.splice(planned, 1);
         else plan.remove.push(target.id);
@@ -887,7 +918,8 @@ export function planImport(
             t.source === 'notification' &&
             spent(t) &&
             money(t) &&
-            sameEvent(dt(t), t.merchant, n.merchant),
+            sameEvent(dt(t), t.merchant, n.merchant) &&
+            cardFits(t.id),
         ),
       );
       if (noticed) return { row: noticed };
@@ -926,9 +958,16 @@ export function planImport(
       if (posted) return { row: posted.row, posted: true };
 
       // Typed by hand, in this ledger (a 사업 대납 row is my own money) or on this
-      // account: within the hour either way — or, for a notice that waited on the
-      // server, that day, typed after the notice arrived, at that shop.
+      // account: at the till, as typed; within the hour either way — or, for a
+      // notice that waited on the server, that day, typed after the notice
+      // arrived. Off the notice's account (cash, another card) only under the
+      // shop's name; a row on its account first.
       const paidFrom = (t: Transaction) => (t.reimburse ? 'personal' : (t.scope ?? 'personal'));
+      /** The notice can be about the row's account: the one it named — naming none, any card or bank. */
+      const onIts = (t: Transaction) => t.acc === account.id || (!named && payableIds.has(t.acc));
+      const sameShop = (t: Transaction) => typedName(t) && byName(t);
+      const best = (rows: Transaction[]) =>
+        rows.sort((a, b) => Number(onIts(b)) - Number(onIts(a)) || dt(a) - dt(b))[0];
       const typed = pool.filter(
         (t) =>
           !t.source &&
@@ -938,14 +977,19 @@ export function planImport(
           !claimed.has(t.id) &&
           (paidFrom(t) === scope || t.acc === account.id),
       );
-      const near = closest(typed.filter((t) => dt(t) <= HAND_TWIN_MS));
+      /** Typed at the till: on any card or bank — in cash, only naming no other shop. */
+      const atTill = (t: Transaction) =>
+        dt(t) <= AT_THE_TILL_MS && (payableIds.has(t.acc) || !typedName(t));
+      const near = best(
+        typed.filter((t) => dt(t) <= HAND_TWIN_MS && (onIts(t) || sameShop(t) || atTill(t))),
+      );
       if (near) return { row: near };
-      const later = closest(
+      const later = best(
         typed.filter((t) => {
           if (localDayKey(t.date) !== day) return false;
           const saved = savedAt(t);
           const after = saved !== undefined ? saved > received.getTime() : Date.parse(t.date) > at;
-          return after && (!typedName(t) || !noticeNamesShop(n) || byName(t));
+          return after && (sameShop(t) || (onIts(t) && (!typedName(t) || !noticeNamesShop(n))));
         }),
       );
       if (later) return { row: later };
@@ -971,12 +1015,19 @@ export function planImport(
     if (!opts.allowDuplicate) {
       // Another notice for this very charge (SMS and push, one SMS sent twice, a
       // later pull): compared in its own currency, so a rate that moved is no matter.
+      // Never this notice's own earlier row (a restore can have lost it). A charge
+      // a 승인취소 took back is not announced again: the same amount right after
+      // it is a new approval (rung up again, paid with the right card) — unless
+      // it is the very same text, sent twice.
       const echo = echoes.find(
         (e) =>
           e.id !== item.id &&
+          e.txId !== `ntf-${item.id}` &&
           e.currency === n.currency &&
           sameAmount(e.amount, n.amount, n.currency) &&
-          sameEvent(Math.abs(e.at - at), e.merchant, n.merchant),
+          sameEvent(Math.abs(e.at - at), e.merchant, n.merchant) &&
+          (!taken.has(e.txId) || e.raw === raw) &&
+          cardFits(e.txId),
       );
       const row = echo && pool.find((t) => t.id === echo.txId);
       if (echo && !row) {

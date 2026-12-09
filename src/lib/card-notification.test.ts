@@ -367,6 +367,33 @@ describe('parseCardNotification — foreign, cancel, rejects', () => {
     expect(n).toMatchObject({ kind: 'cancel', amount: 12_500, merchant: 'GS25 역삼점' });
   });
 
+  it('a shop whose name holds a cancel word is an approval there', () => {
+    expect(
+      parse('[Web발신]\n현대카드(5678)승인 홍*동 25,000원 일시불 11/08 14:23 환불원정대'),
+    ).toMatchObject({ kind: 'approval', merchant: '환불원정대', amount: 25_000 });
+    expect(parse('환불원정대에서 25,000원 결제했어요')).toMatchObject({ kind: 'approval' });
+    expect(parse('현대카드\n₩12,000\n취소불가호텔')).toMatchObject({ kind: 'approval' });
+    expect(
+      parse('[Web발신]\n현대카드(5678)승인취소 홍*동 25,000원 일시불 11/08 14:30 환불원정대'),
+    ).toMatchObject({ kind: 'cancel', merchant: '환불원정대' });
+  });
+
+  it('cancel words wherever a notice prints them', () => {
+    for (const text of [
+      '[Web발신]\n삼성1234취소 홍*동 12,500원 일시불 11/08 14:23 GS25역삼점',
+      '[Web발신]\nKB국민카드1234취소\n홍*동님\n12,500원 일시불\n11/08 14:23\nGS25역삼점',
+      '[Web발신]\n신한체크취소 홍*동(1234) 12,500원 11/08 14:23 GS25역삼점 잔액123,456원',
+      '[Web발신]\n신한카드(1234)부분취소 홍*동 5,000원 11/08 14:30 쿠팡',
+      '[Web발신]\n신한카드(1234)해외승인취소 홍*동 USD 20.00 11/08 10:00 ANTHROPIC',
+      'GS25에서 12,500원 결제가 취소됐어요',
+      '네이버페이 12,500원 결제 취소 - 무신사',
+      '토스페이 12,500원 환불됐어요 GS25',
+      '[KB]11/08 14:23 123***456 출금취소 12,500 잔액 3,601,381 GS25역삼',
+    ]) {
+      expect(parse(text).kind, text).toBe('cancel');
+    }
+  });
+
   it('rejects declines, ads, statements, transfers and chatter', () => {
     const reason = (t: string) => {
       const r = parseCardNotification(t, NOW);

@@ -939,3 +939,397 @@ describe('fix-capimp BACKLOG — notices the log accounts for, and 체크 cards'
     expect(out.log[0].card).toBeUndefined();
   });
 });
+
+describe('fix-capimp R1 — the same amount approved again after a 승인취소 is a new charge', () => {
+  const bizShinhan = acc({
+    id: 'bizcard',
+    name: '신한 사업자카드',
+    bank: '신한카드',
+    type: 'card',
+    scope: 'business',
+    last4: '4321',
+  });
+  const mine = () => ctx({ accounts: [main, amex, bizShinhan, kb, cash] });
+  const APPROVE = '[Web발신]\n현대카드(5678)승인 홍*동 132,000원 일시불 11/08 12:00 한우마을';
+  const CANCEL = '[Web발신]\n현대카드(5678)승인취소 홍*동 132,000원 일시불 11/08 12:01 한우마을';
+  const ON_BIZ = '[Web발신]\n신한카드(4321)승인 홍*동 132,000원 일시불 11/08 12:02 한우마을';
+  const IN_PARTS = '[Web발신]\n현대카드(5678)승인 홍*동 132,000원 3개월 11/08 12:02 한우마을';
+
+  it('paid on the wrong card, cancelled, paid on the business card: the business charge is recorded', () => {
+    const plan = planImport(
+      [
+        item(APPROVE, day(8, 12, 0, 20)),
+        item(CANCEL, day(8, 12, 1, 20)),
+        item(ON_BIZ, day(8, 12, 2, 20)),
+      ],
+      mine(),
+    );
+    expect(statuses(plan)).toEqual(['added', 'cancelled', 'added']);
+    expect(plan.remove).toEqual([]);
+    expect(plan.add.map((t) => [t.acc, t.scope, t.amount])).toEqual([
+      ['bizcard', 'business', -132_000],
+    ]);
+  });
+
+  it('rung up again on the same card (일시불 → 3개월): the new charge is recorded', () => {
+    const plan = planImport(
+      [
+        item(APPROVE, day(8, 12, 0, 20)),
+        item(CANCEL, day(8, 12, 1, 20)),
+        item(IN_PARTS, day(8, 12, 2, 20)),
+      ],
+      mine(),
+    );
+    expect(statuses(plan)).toEqual(['added', 'cancelled', 'added']);
+    expect(plan.add).toHaveLength(1);
+    expect(plan.add[0]).toMatchObject({
+      acc: 'amex',
+      amount: -132_000,
+      installment: { months: 3 },
+    });
+  });
+
+  for (const [label, text, acct] of [
+    ['the same card', IN_PARTS, 'amex'],
+    ['the business card', ON_BIZ, 'bizcard'],
+  ] as const) {
+    it(`…also when the three notices come in three pulls (${label})`, () => {
+      const first = planImport([item(APPROVE, day(8, 12, 0, 20))], mine());
+      const second = planImport([item(CANCEL, day(8, 12, 1, 20))], {
+        ...mine(),
+        history: first.add,
+        log: first.log,
+        claimed: claimedBy(first.log),
+      });
+      expect(second.remove).toEqual([first.add[0].id]);
+      const log = [...second.log, ...first.log];
+      const third = planImport([item(text, day(8, 12, 2, 20))], {
+        ...mine(),
+        history: [],
+        log,
+        claimed: claimedBy(log),
+      });
+      expect(statuses(third)).toEqual(['added']);
+      expect(third.add.map((t) => [t.acc, t.amount])).toEqual([[acct, -132_000]]);
+    });
+  }
+
+  it('the cancelled approval sent again by the Shortcut stays cancelled', () => {
+    const plan = planImport(
+      [
+        item(APPROVE, day(8, 12, 0, 20)),
+        item(CANCEL, day(8, 12, 1, 20)),
+        item(APPROVE, day(8, 12, 1, 40)),
+      ],
+      mine(),
+    );
+    expect(statuses(plan)).toEqual(['added', 'cancelled', 'duplicate']);
+    expect(plan.add).toEqual([]);
+
+    const first = planImport(
+      [item(APPROVE, day(8, 12, 0, 20)), item(CANCEL, day(8, 12, 1, 20))],
+      mine(),
+    );
+    const again = planImport([item(APPROVE, day(8, 12, 1, 40))], {
+      ...mine(),
+      history: [],
+      log: first.log,
+    });
+    expect(statuses(again)).toEqual(['duplicate']);
+    expect(again.add).toEqual([]);
+  });
+
+  it('a row the user deleted is not brought back by the push for that charge', () => {
+    const first = planImport([item(SHINHAN_4500, day(8, 14, 23, 10))], ctx());
+    const later = planImport(
+      [item('신한 SOL페이\n4,500원 결제 완료 | 스타벅스 역삼점', day(8, 14, 24))],
+      ctx({ history: [], log: first.log }),
+    );
+    expect(later.add).toEqual([]);
+    expect(later.log[0]).toMatchObject({ status: 'duplicate', txId: first.add[0].id });
+  });
+
+  it('a repeated cancel on another card is its own cancellation', () => {
+    const lunch = (acct: string): Transaction => ({
+      id: `ntf-${acct}`,
+      date: day(8, 12, 0).toISOString(),
+      amount: -12_000,
+      cat: acct === 'bizcard' ? 'biz_etc' : 'food',
+      merchant: '진진바라',
+      acc: acct,
+      scope: acct === 'bizcard' ? 'business' : 'personal',
+      source: 'notification',
+    });
+    const plan = planImport(
+      [
+        item(
+          '[Web발신]\n현대카드(5678)승인취소 홍*동 12,000원 일시불 11/08 12:30 진진바라',
+          day(8, 12, 30, 10),
+        ),
+        item(
+          '[Web발신]\n신한카드(4321)승인취소 홍*동 12,000원 일시불 11/08 12:30 진진바라',
+          day(8, 12, 30, 30),
+        ),
+      ],
+      { ...mine(), history: [lunch('amex'), lunch('bizcard')] },
+    );
+    expect(statuses(plan)).toEqual(['cancelled', 'cancelled']);
+    expect(plan.remove.sort()).toEqual(['ntf-amex', 'ntf-bizcard']);
+  });
+});
+
+describe('fix-capimp — a split bill on two cards is two charges', () => {
+  const bizShinhan = acc({
+    id: 'bizcard',
+    name: '신한 사업자카드',
+    bank: '신한카드',
+    type: 'card',
+    scope: 'business',
+    last4: '4321',
+  });
+  const mine = () => ctx({ accounts: [main, amex, bizShinhan, kb, cash] });
+  const HALF_MINE = '[Web발신]\n현대카드(5678)승인 홍*동 12,000원 일시불 11/08 13:00 진진바라';
+  const HALF_BIZ = '[Web발신]\n신한카드(4321)승인 홍*동 12,000원 일시불 11/08 13:01 진진바라';
+
+  it('each card keeps its own half', () => {
+    const plan = planImport(
+      [item(HALF_MINE, day(8, 13, 0, 10)), item(HALF_BIZ, day(8, 13, 1, 10))],
+      mine(),
+    );
+    expect(statuses(plan)).toEqual(['added', 'added']);
+    expect(plan.add.map((t) => [t.acc, t.scope, t.amount])).toEqual([
+      ['amex', 'personal', -12_000],
+      ['bizcard', 'business', -12_000],
+    ]);
+  });
+
+  it('…also after a wallet notice that named no card', () => {
+    const plan = planImport(
+      [
+        item('Apple Pay\n진진바라\n₩12,000', day(8, 13, 0, 5)),
+        item(HALF_MINE, day(8, 13, 0, 10)),
+        item(HALF_BIZ, day(8, 13, 1, 10)),
+      ],
+      mine(),
+    );
+    expect(statuses(plan)).toEqual(['added', 'duplicate', 'added']);
+    expect(plan.add.map((t) => [t.acc, t.amount])).toEqual([
+      ['amex', -12_000],
+      ['bizcard', -12_000],
+    ]);
+  });
+
+  it('…and across pulls', () => {
+    const first = planImport([item(HALF_MINE, day(8, 13, 0, 10))], mine());
+    const later = planImport([item(HALF_BIZ, day(8, 13, 1, 10))], {
+      ...mine(),
+      history: first.add,
+      log: first.log,
+    });
+    expect(later.remove).toEqual([]);
+    expect(later.add.map((t) => [t.acc, t.amount])).toEqual([['bizcard', -12_000]]);
+  });
+});
+
+describe('fix-capimp — a notice whose own row a restore lost', () => {
+  it('is recorded again even when the push for that charge is in the log', () => {
+    const sms = item(SHINHAN_4500, day(8, 14, 23, 10));
+    const first = planImport(
+      [sms, item('신한 SOL페이\n4,500원 결제 완료 | 스타벅스 역삼점', day(8, 14, 23, 30))],
+      ctx(),
+    );
+    expect(statuses(first)).toEqual(['added', 'duplicate']);
+    const again = planImport([sms], ctx({ history: [], log: first.log }));
+    expect(again.add.map((t) => t.id)).toEqual([`ntf-${sms.id}`]);
+  });
+});
+
+describe('fix-capimp — a typed row on another account', () => {
+  const notice = () => item(SHINHAN_4500, day(8, 14, 24));
+
+  it('typed at the till on another card or bank, it is the charge whatever its name', () => {
+    const hand = typed(day(8, 14, 30), { acc: 'kb', merchant: '커피' });
+    const plan = planImport([notice()], ctx({ history: [hand] }));
+    expect(plan.log[0]).toMatchObject({ status: 'duplicate', txId: hand.id });
+  });
+
+  it('…in cash, only when it names no other shop', () => {
+    const elsewhere = typed(day(8, 14, 30), { acc: 'cash', merchant: '김밥천국' });
+    expect(statuses(planImport([notice()], ctx({ history: [elsewhere] })))).toEqual(['added']);
+    const unnamed = typed(day(8, 14, 30), { acc: 'cash', merchant: '카페·간식' });
+    expect(planImport([notice()], ctx({ history: [unnamed] })).log[0]).toMatchObject({
+      status: 'duplicate',
+      txId: unnamed.id,
+    });
+  });
+
+  it('later within the hour, a cash row under another name is its own purchase', () => {
+    const hand = typed(day(8, 15, 5), { acc: 'cash', merchant: '커피' });
+    const plan = planImport([notice()], ctx({ history: [hand] }));
+    expect(statuses(plan)).toEqual(['added']);
+  });
+
+  it('…but under the shop’s name it is the charge', () => {
+    const hand = typed(day(8, 15, 5), { acc: 'cash', merchant: '스타벅스' });
+    const plan = planImport([notice()], ctx({ history: [hand] }));
+    expect(plan.log[0]).toMatchObject({ status: 'duplicate', txId: hand.id });
+  });
+
+  it('a row on the notice’s card is taken before a closer one in cash', () => {
+    const inCash = typed(day(8, 14, 25), { acc: 'cash' });
+    const onCard = typed(day(8, 14, 40), { acc: 'shinhan' });
+    const plan = planImport([notice()], ctx({ history: [inCash, onCard] }));
+    expect(plan.log[0]).toMatchObject({ status: 'duplicate', txId: onCard.id });
+  });
+
+  it('typed that evening without a shop: on the card it is the charge, in cash it is not', () => {
+    const unnamed = { merchant: '카페·간식' };
+    const onCard = typed(day(8, 19, 30), { ...unnamed, acc: 'shinhan' });
+    expect(planImport([notice()], ctx({ history: [onCard] })).log[0]).toMatchObject({
+      status: 'duplicate',
+      txId: onCard.id,
+    });
+    const inCash = typed(day(8, 19, 30), { ...unnamed, acc: 'cash' });
+    expect(statuses(planImport([notice()], ctx({ history: [inCash] })))).toEqual(['added']);
+  });
+});
+
+describe('fix-capimp — a shop named with a cancel word', () => {
+  it('an approval at 환불원정대 is a charge there and leaves the earlier one alone', () => {
+    const earlier: Transaction = {
+      id: 'ntf-earlier',
+      date: day(7, 18).toISOString(),
+      amount: -25_000,
+      cat: 'etc',
+      merchant: '환불원정대',
+      acc: 'amex',
+      scope: 'personal',
+      source: 'notification',
+    };
+    const plan = planImport(
+      [
+        item(
+          '[Web발신]\n현대카드(5678)승인 홍*동 25,000원 일시불 11/08 14:23 환불원정대',
+          day(8, 14, 24),
+        ),
+      ],
+      ctx({ history: [earlier] }),
+    );
+    expect(plan.remove).toEqual([]);
+    expect(statuses(plan)).toEqual(['added']);
+    expect(plan.add.map((t) => [t.acc, t.amount])).toEqual([['amex', -25_000]]);
+  });
+});
+
+describe('fix-capimp — a 체크 card and its bank announce one payment', () => {
+  const DEBIT = 'KB국민체크(9012)승인 홍*동 12,500원 11/08 14:23 GS25역삼';
+  const BANK = '[KB]11/08 14:23 123***456 출금 12,500 잔액 3,601,381 GS25역삼';
+  const mine = () => ctx({ accounts: [kb, amex, cash] });
+
+  it('in one pull', () => {
+    const plan = planImport(
+      [item(DEBIT, day(8, 14, 23, 10)), item(BANK, day(8, 14, 23, 40))],
+      mine(),
+    );
+    expect(statuses(plan)).toEqual(['added', 'duplicate']);
+    expect(plan.add.map((t) => [t.acc, t.amount])).toEqual([['kb', -12_500]]);
+  });
+
+  it('…and in two', () => {
+    const first = planImport([item(DEBIT, day(8, 14, 23, 10))], mine());
+    const later = planImport([item(BANK, day(8, 14, 23, 40))], {
+      ...mine(),
+      history: first.add,
+      log: first.log,
+    });
+    expect(later.add).toEqual([]);
+    expect(later.log[0]).toMatchObject({ status: 'duplicate', txId: first.add[0].id });
+  });
+});
+
+describe('fix-capimp — a card notice and a bank notice', () => {
+  const ibk = acc({ id: 'ibk', name: '기업은행', bank: 'IBK기업은행' });
+  const mine = () => ctx({ accounts: [kb, ibk, amex, cash] });
+
+  it('a credit card and another bank’s 출금 of the same sum are two payments', () => {
+    const plan = planImport(
+      [
+        item(
+          '[Web발신]\n현대카드(5678)승인 홍*동 12,500원 일시불 11/08 14:23 GS25역삼',
+          day(8, 14, 23, 10),
+        ),
+        item('[KB]11/08 14:23 123***456 출금 12,500 잔액 3,601,381 GS25역삼', day(8, 14, 23, 40)),
+      ],
+      mine(),
+    );
+    expect(statuses(plan)).toEqual(['added', 'added']);
+    expect(plan.add.map((t) => t.acc)).toEqual(['amex', 'kb']);
+  });
+
+  it('a bank’s 체크 card and its own 출금 notice are one payment, whatever digits each prints', () => {
+    const plan = planImport(
+      [
+        item(
+          '[Web발신]\nIBK기업 체크(1234) 승인 홍*동 12,500원 11/08 14:23 GS25역삼',
+          day(8, 14, 23, 10),
+        ),
+        item('[IBK]11/08 14:23 123***456 출금 12,500 잔액 3,601,381 GS25역삼', day(8, 14, 23, 40)),
+      ],
+      mine(),
+    );
+    expect(statuses(plan)).toEqual(['added', 'duplicate']);
+    expect(plan.add.map((t) => [t.acc, t.amount])).toEqual([['ibk', -12_500]]);
+  });
+
+  it('a 체크 승인취소 and the bank’s 출금취소 take back one charge, not two', () => {
+    const gs25 = (id: string, d: Date): Transaction => ({
+      id,
+      date: d.toISOString(),
+      amount: -12_500,
+      cat: 'living',
+      merchant: 'GS25역삼',
+      acc: 'kb',
+      scope: 'personal',
+      source: 'notification',
+    });
+    const plan = planImport(
+      [
+        item(
+          '[Web발신]\nKB국민체크(9012)승인취소 홍*동 12,500원 11/08 14:30 GS25역삼',
+          day(8, 14, 30, 10),
+        ),
+        item(
+          '[KB]11/08 14:30 123***456 출금취소 12,500 잔액 3,613,881 GS25역삼',
+          day(8, 14, 30, 40),
+        ),
+      ],
+      { ...mine(), history: [gs25('ntf-before', day(5, 9)), gs25('ntf-now', day(8, 14, 23))] },
+    );
+    expect(statuses(plan)).toEqual(['cancelled', 'duplicate']);
+    expect(plan.remove).toEqual(['ntf-now']);
+  });
+
+  it('the bank’s 출금취소 alone takes back its charge', () => {
+    const now: Transaction = {
+      id: 'ntf-now',
+      date: day(8, 14, 23).toISOString(),
+      amount: -12_500,
+      cat: 'living',
+      merchant: 'GS25역삼',
+      acc: 'kb',
+      scope: 'personal',
+      source: 'notification',
+    };
+    const plan = planImport(
+      [
+        item(
+          '[KB]11/08 14:30 123***456 출금취소 12,500 잔액 3,613,881 GS25역삼',
+          day(8, 14, 30, 40),
+        ),
+      ],
+      { ...mine(), history: [now] },
+    );
+    expect(statuses(plan)).toEqual(['cancelled']);
+    expect(plan.remove).toEqual(['ntf-now']);
+  });
+});
