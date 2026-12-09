@@ -12,10 +12,9 @@ import Money from '@/components/Money';
 import { useToast } from '@/components/Toast';
 import Sheet from '@/components/ui/Sheet';
 import { useAllAccounts } from '@/lib/accounts';
-import { lastTransferTarget } from '@/lib/default-account';
 import { fmt } from '@/lib/format';
 import { useLoans } from '@/lib/loans';
-import { isOwnerLoanDebt, isOwnerLoanReceivable } from '@/lib/owner-ledger';
+import { defaultTransferTarget, isOwnerLoanDebt, isOwnerLoanReceivable } from '@/lib/owner-ledger';
 import { addTransactions, allTransactions, useAllTransactions } from '@/lib/storage';
 import {
   buildTransferLegs,
@@ -55,7 +54,8 @@ export default function TransferPage() {
   const [lendPick, setLendPick] = useState<boolean | null>(null);
 
   // Starts filled in: money leaves the main account of the ledger on screen,
-  // and goes where it went the last time it left that account.
+  // and goes where it went the last time it left that account (after a 대여,
+  // the business account — never the 사업자 대여금 alone).
   useEffect(() => {
     if (fromId || accounts.length === 0) return;
     const mine = accounts.filter((a) => a.scope === mode && a.type !== 'receivable');
@@ -64,7 +64,7 @@ export default function TransferPage() {
   }, [accounts, mode, fromId]);
   useEffect(() => {
     if (toTouched || !fromId) return;
-    setToId(lastTransferTarget(history, accounts, fromId));
+    setToId(defaultTransferTarget(history, accounts, fromId));
   }, [fromId, toTouched, history, accounts]);
 
   // The 임차보증금 account exists only once a deposit has been paid; until then

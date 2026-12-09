@@ -1,3 +1,4 @@
+import { lastTransferTarget } from '@/lib/default-account';
 import { fmtShort } from '@/lib/format';
 import { dueTotal } from '@/lib/reimburse';
 import { buildTransferLegs } from '@/lib/transfers';
@@ -76,8 +77,41 @@ export function ownerLoanDebt(loans: readonly Loan[]): Loan | undefined {
  */
 export const ownerRepaymentId = (seq: string, loanId: string) => `loan-repay-${seq}-${loanId}`;
 
+const LEND_ID_PREFIX = 'loan-lend-';
+
 /** The id of the business row of a 대여 — tx-effects raises the loan by it (see ownerRepaymentId). */
-export const ownerLendId = (seq: string, loanId: string) => `loan-lend-${seq}-${loanId}`;
+export const ownerLendId = (seq: string, loanId: string) => `${LEND_ID_PREFIX}${seq}-${loanId}`;
+
+const isCashLike = (a: Account) => a.type === 'bank' || a.type === 'cash';
+
+/**
+ * The account a new transfer out of `fromId` starts on: where the last one
+ * went (lastTransferTarget) — unless that was the 사업자 대여금. A 대여's
+ * personal leg ends there, but the money went to the business, and a plain
+ * transfer into the receivable would raise it with no business side. So the
+ * next one starts on the business account the last 대여 paid into (else the
+ * business main account), where /transfer records it as a 대여 again; from
+ * anything but my own bank or cash, nowhere ('').
+ */
+export function defaultTransferTarget(
+  history: Transaction[],
+  accounts: Account[],
+  fromId: string,
+): string {
+  const to = lastTransferTarget(history, accounts, fromId);
+  const target = accounts.find((a) => a.id === to);
+  if (!target || !isOwnerLoanReceivable(target)) return to;
+  const from = accounts.find((a) => a.id === fromId);
+  if (!from || from.scope !== 'personal' || !isCashLike(from)) return '';
+  let lend: Transaction | undefined;
+  for (const t of history) {
+    if (!t.id.startsWith(LEND_ID_PREFIX) || (lend && t.date <= lend.date)) continue;
+    lend = t;
+  }
+  const cash = accounts.filter((a) => a.scope === 'business' && isCashLike(a));
+  const into = cash.find((a) => a.id === lend?.acc) ?? cash.find((a) => a.main) ?? cash[0];
+  return into?.id ?? '';
+}
 
 /** A 사업자 대여금 account, for the first 대여 when there is none yet. */
 export function newOwnerLoanReceivable(id = `acc-lent-${Date.now().toString(36)}`): Account {

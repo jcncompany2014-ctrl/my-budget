@@ -1,6 +1,7 @@
 'use client';
 
 import { isHistoryOnly } from '@/lib/integrity';
+import { isOwnerLoanDebt, isOwnerLoanReceivable } from '@/lib/owner-ledger';
 import { KEYS } from '@/lib/storage-keys';
 import { readStorageValue, writeStorageValue } from '@/lib/store-factory';
 import type { Account, Loan, Transaction } from '@/lib/types';
@@ -85,6 +86,12 @@ export function movePrincipal(rows: Transaction[], sign: 1 | -1) {
  * loan before a balance is held at zero: re-pricing a 대여 (the old row out,
  * the new one in) moves its loan by the difference, even after repayments
  * brought the loan below the old amount.
+ *
+ * The owner's loan (대표 차입금) is not held at zero at all: it is the
+ * 사업자 대여금 seen from the business, and that receivable goes below zero
+ * when a 대여 the business already paid back in part is deleted. Held there,
+ * the loan would come back from the undo (or the 대여 entered again) higher
+ * than the receivable.
  */
 export function shiftPrincipal(moves: ReadonlyArray<readonly [Transaction, 1 | -1]>) {
   const mine = moves.filter(([t]) => isAutoPrincipal(t));
@@ -101,10 +108,11 @@ export function shiftPrincipal(moves: ReadonlyArray<readonly [Transaction, 1 | -
     }
     if (remaining === 0 && principal === 0) return l;
     changed = true;
+    const floor = isOwnerLoanDebt(l) ? Number.NEGATIVE_INFINITY : 0;
     return {
       ...l,
-      remaining: Math.max(0, l.remaining + remaining),
-      principal: principal === 0 ? l.principal : Math.max(0, l.principal + principal),
+      remaining: Math.max(floor, l.remaining + remaining),
+      principal: principal === 0 ? l.principal : Math.max(floor, l.principal + principal),
     };
   });
   if (changed) writeStorageValue(KEYS.loans, next);
@@ -140,11 +148,20 @@ export function copyAsNew(item: Transaction, now: Date = new Date()): Transactio
 /**
  * Accounts a recorded row can move to: its account's own ledger — a 대납 row
  * sits on a personal card, and on a business account the business would owe
- * me for its own payment — without receivables. The row's own account is
- * always offered. One rule for the detail and the edit screen.
+ * me for its own payment. Spending and income never sit on a receivable; a
+ * transfer leg may (a friend's loan, a 보증금), but never onto or off the
+ * 사업자 대여금 — money there is a 대여 or its repayment, whose business side
+ * would not follow. The row's own account is always offered. One rule for the
+ * detail and the edit screen.
  */
 export function accountChoices(row: Transaction, accounts: readonly Account[]): Account[] {
   const current = accounts.find((a) => a.id === row.acc);
   const scope = current?.scope ?? row.scope ?? 'personal';
-  return accounts.filter((a) => a.id === row.acc || (a.scope === scope && a.type !== 'receivable'));
+  const leg = !!row.transferPairId;
+  if (leg && current && isOwnerLoanReceivable(current)) return [current];
+  return accounts.filter(
+    (a) =>
+      a.id === row.acc ||
+      (a.scope === scope && (a.type !== 'receivable' || (leg && !isOwnerLoanReceivable(a)))),
+  );
 }

@@ -339,6 +339,152 @@ describe('대여: money lent to the business raises 사업자 대여금 and 대�
     // The accounts alone still say 출자; 대여 is the owner's choice on top.
     expect(transferKind(kb, biz)).toBe('capital');
   });
+
+  it('deleting a 대여 the business paid back in part, then 되돌리기: 대표 차입금 and 사업자 대여금 land where they were', async () => {
+    // A new owner loan, as on a first 대여.
+    put(KEYS.accounts, [kb, biz]);
+    put(KEYS.loans, []);
+    const { lendToBusiness, repayOwnerLoan } = await import('@/lib/use-reimburse');
+    const { isOwnerLoanDebt, isOwnerLoanReceivable } = await import('@/lib/owner-ledger');
+    const storage = await import('@/lib/storage');
+    const done = lendToBusiness({
+      amount: 5_000_000,
+      personal: kb,
+      business: biz,
+      date: '2026-12-03T03:00:00.000Z',
+      seq: 'l5',
+    });
+    const receivable = () => get<Account[]>(KEYS.accounts, []).find(isOwnerLoanReceivable);
+    const loan = () => get<Loan[]>(KEYS.loans, []).find(isOwnerLoanDebt);
+    const both = () => ({ lent: receivable()?.balance, loan: loan()?.remaining });
+    repayOwnerLoan({
+      amount: 3_000_000,
+      receivable: receivable() as Account,
+      personal: kb,
+      business: biz,
+      loan: loan() as Loan,
+      date: '2026-12-05T03:00:00.000Z',
+      seq: 'r5',
+    });
+    expect(both()).toEqual({ lent: 2_000_000, loan: 2_000_000 });
+
+    const bizRow = done?.rows.find((t) => t.scope === 'business') as Transaction;
+    const removed = storage.removeTransaction(bizRow.id);
+    expect(removed).toHaveLength(3);
+    // The business paid back 3,000,000 of a loan that is no longer there — on both sides.
+    expect(both()).toEqual({ lent: -3_000_000, loan: -3_000_000 });
+
+    storage.addTransactions(removed);
+    expect(both()).toEqual({ lent: 2_000_000, loan: 2_000_000 });
+    expect(loan()?.principal).toBe(5_000_000);
+    expect(balance('biz')).toBe(7_000_000);
+    expect(balance('kb')).toBe(-1_000_000);
+
+    // Deleted for good and entered again at the right amount: still one figure on both sides.
+    storage.removeTransaction(bizRow.id);
+    lendToBusiness({
+      amount: 4_000_000,
+      personal: kb,
+      business: biz,
+      date: '2026-12-03T03:00:00.000Z',
+      seq: 'l6',
+    });
+    expect(both()).toEqual({ lent: 1_000_000, loan: 1_000_000 });
+    expect(loan()?.principal).toBe(4_000_000);
+  });
+
+  it('a bank loan is still never taken below zero', async () => {
+    const bank: Loan = {
+      ...ownerLoan,
+      id: 'nh',
+      name: 'NH 운전자금',
+      lender: 'NH',
+      remaining: 100_000,
+    };
+    put(KEYS.loans, [bank]);
+    const { movePrincipal } = await import('@/lib/tx-effects');
+    const row: Transaction = {
+      ...old,
+      id: 'loan-2026-12-nh',
+      amount: -300_000,
+      cat: 'biz_loan_principal',
+      acc: 'biz',
+      scope: 'business',
+    };
+    movePrincipal([row], -1);
+    expect(loanOf('nh')?.remaining).toBe(0);
+  });
+});
+
+describe('/transfer after a 대여 starts on the business account, never on the 사업자 대여금 alone', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    put(KEYS.accounts, [lent, kb, biz]);
+    put(KEYS.loans, [ownerLoan]);
+    put(KEYS.transactions, [old]);
+  });
+
+  const bizSub = acc({ id: 'biz2', scope: 'business', name: '사업 보조', balance: 0 });
+  const wallet = acc({ id: 'wallet', scope: 'personal', type: 'cash', name: '현금' });
+
+  it('the next transfer out of the account that lent goes to the business account the 대여 paid into', async () => {
+    put(KEYS.accounts, [lent, kb, biz, bizSub, wallet]);
+    const { lendToBusiness } = await import('@/lib/use-reimburse');
+    const { defaultTransferTarget, isOwnerLoanReceivable } = await import('@/lib/owner-ledger');
+    const { lastTransferTarget } = await import('@/lib/default-account');
+    const { transferKind } = await import('@/lib/transfers');
+    lendToBusiness({
+      amount: 1_000_000,
+      personal: kb,
+      business: bizSub,
+      date: '2026-12-03T03:00:00.000Z',
+      seq: 'l7',
+    });
+    const accounts = get<Account[]>(KEYS.accounts, []);
+    // The 대여's personal leg ends on the receivable — a plain transfer there is half a 대여.
+    expect(lastTransferTarget(rows(), accounts, 'kb')).toBe('lent');
+    const to = defaultTransferTarget(rows(), accounts, 'kb');
+    expect(to).toBe('biz2');
+    const target = accounts.find((a) => a.id === to) as Account;
+    expect(isOwnerLoanReceivable(target)).toBe(false);
+    // Personal cash → business cash with an owner loan open: /transfer offers it as 대여.
+    expect(transferKind(kb, target)).toBe('capital');
+
+    // That business account gone: the business main account.
+    const without = accounts.filter((a) => a.id !== 'biz2');
+    expect(defaultTransferTarget(rows(), without, 'kb')).toBe('biz');
+  });
+
+  it('a plain last transfer is still the default, and nothing but my own cash starts a 대여', async () => {
+    const amex = acc({ id: 'amex', scope: 'personal', type: 'card', name: '카드' });
+    put(KEYS.accounts, [lent, kb, biz, wallet, amex]);
+    const { buildTransferLegs } = await import('@/lib/transfers');
+    const { defaultTransferTarget } = await import('@/lib/owner-ledger');
+    const storage = await import('@/lib/storage');
+    const accounts = [lent, kb, biz, wallet, amex];
+    storage.addTransactions(
+      buildTransferLegs({
+        fromAcc: kb,
+        toAcc: wallet,
+        amount: 50_000,
+        date: '2026-12-04T03:00:00.000Z',
+        seq: 'p7',
+      }),
+    );
+    expect(defaultTransferTarget(rows(), accounts, 'kb')).toBe('wallet');
+
+    // A card's last transfer went into the 사업자 대여금 (by hand): no default at all.
+    storage.addTransactions(
+      buildTransferLegs({
+        fromAcc: amex,
+        toAcc: lent,
+        amount: 20_000,
+        date: '2026-12-05T03:00:00.000Z',
+        seq: 'p8',
+      }),
+    );
+    expect(defaultTransferTarget(rows(), accounts, 'amex')).toBe('');
+  });
 });
 
 // ─── 대납 정산 ───
@@ -545,10 +691,21 @@ describe('계좌 on the detail and edit screens: one rule', () => {
     acc({ id: 'amex', scope: 'personal', type: 'card' }),
     acc({ id: 'main', scope: 'personal' }),
     acc({ id: 'friend', scope: 'personal', type: 'receivable' }),
+    acc({ id: 'friend2', scope: 'personal', type: 'receivable' }),
+    lent,
     acc({ id: 'bizcard', scope: 'business', type: 'card' }),
     acc({ id: 'bizbank', scope: 'business' }),
     acc({ id: 'deposit', scope: 'business', type: 'receivable' }),
+    acc({ id: 'deposit2', scope: 'business', type: 'receivable' }),
   ];
+  const legOn = (account: string): Transaction => ({
+    ...old,
+    id: `tn-${account}-b`,
+    acc: account,
+    amount: 10_000,
+    cat: 'transfer',
+    transferPairId: `xfer-${account}`,
+  });
 
   it('a 대납 row stays on my own accounts — the business ones would leave it owed for its own payment', async () => {
     const { accountChoices } = await import('@/lib/tx-effects');
@@ -556,19 +713,33 @@ describe('계좌 on the detail and edit screens: one rule', () => {
     expect(accountChoices(row, accounts).map((a) => a.id)).toEqual(['amex', 'main']);
   });
 
-  it('a business row stays in the business ledger; a transfer leg keeps its receivable choices', async () => {
+  it('a business row stays in the business ledger, off the receivables', async () => {
     const { accountChoices } = await import('@/lib/tx-effects');
     const cost: Transaction = { ...due('b1', -10_000), acc: 'bizcard', reimburse: undefined };
     expect(accountChoices(cost, accounts).map((a) => a.id)).toEqual(['bizcard', 'bizbank']);
-    const leg: Transaction = {
-      ...old,
-      id: 'tn-x-b',
-      acc: 'friend',
-      amount: 10_000,
-      cat: 'transfer',
-      transferPairId: 'xfer-x',
-    };
-    expect(accountChoices(leg, accounts).map((a) => a.id)).toEqual(['amex', 'main', 'friend']);
+  });
+
+  it('a transfer leg can move to another receivable of its ledger — never onto or off the 사업자 대여금', async () => {
+    const { accountChoices } = await import('@/lib/tx-effects');
+    // Which friend the money went to, corrected without deleting the transfer.
+    expect(accountChoices(legOn('friend'), accounts).map((a) => a.id)).toEqual([
+      'amex',
+      'main',
+      'friend',
+      'friend2',
+    ]);
+    expect(accountChoices(legOn('deposit'), accounts).map((a) => a.id)).toEqual([
+      'bizcard',
+      'bizbank',
+      'deposit',
+      'deposit2',
+    ]);
+    // The receivable side of a 대여 or 대여금 돌려받기: its business side would not follow.
+    expect(accountChoices(legOn('lent'), accounts).map((a) => a.id)).toEqual(['lent']);
+    // Its bank side keeps the usual choices (sent from another of my accounts, say).
+    expect(
+      accountChoices({ ...legOn('main'), transferTo: 'lent' }, accounts).map((a) => a.id),
+    ).toEqual(['amex', 'main', 'friend', 'friend2']);
   });
 });
 
