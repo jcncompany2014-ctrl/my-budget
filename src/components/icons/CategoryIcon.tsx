@@ -20,6 +20,7 @@ import {
   Film,
   FlaskConical,
   Gift,
+  HandCoins,
   Heart,
   HeartHandshake,
   Home,
@@ -30,9 +31,11 @@ import {
   Megaphone,
   Package,
   Paperclip,
+  Percent,
   PiggyBank,
   Plane,
   Repeat,
+  Scale,
   Shapes,
   Shield,
   ShieldCheck,
@@ -65,7 +68,7 @@ import { ICON_MAP } from '../ui/IconPicker';
  * the existing emoji from CATEGORIES — keeps backwards compatibility.
  */
 
-const ICONS: Record<string, LucideIcon> = {
+const ICON_OF: Record<string, LucideIcon> = {
   // Personal expense
   food: UtensilsCrossed,
   cafe: Coffee,
@@ -85,6 +88,9 @@ const ICONS: Record<string, LucideIcon> = {
   etc: Shapes,
   transfer: ArrowLeftRight,
   saving: PiggyBank,
+  loan_payment: Percent,
+  loan_principal: HandCoins,
+  adjust: Scale,
 
   // Personal income
   salary: Briefcase,
@@ -116,6 +122,7 @@ const ICONS: Record<string, LucideIcon> = {
   biz_etc: Wallet,
   biz_transfer: ArrowLeftRight,
   biz_owner_draw: DoorOpen,
+  biz_loan_principal: HandCoins,
 
   // Business income
   biz_sales_sub: Repeat,
@@ -129,6 +136,12 @@ const ICONS: Record<string, LucideIcon> = {
   biz_capital: Briefcase,
   owner_pay: Banknote,
 };
+
+// A Map, so an id like "constructor" never finds an Object.prototype member.
+const ICONS = new Map(Object.entries(ICON_OF));
+
+/** Whether a category has its own line icon (every built-in one does). */
+export const hasCategoryIcon = (catId: string) => ICONS.has(catId);
 
 export default function CategoryIcon({
   catId,
@@ -146,7 +159,7 @@ export default function CategoryIcon({
 }) {
   const cat = CATEGORIES[catId];
   const color = cat?.color ?? '#8B95A1';
-  const Lucide = ICONS[catId];
+  const Lucide = ICONS.get(catId);
 
   if (bare && Lucide) {
     return <Lucide size={size} strokeWidth={2.2} color={color} />;

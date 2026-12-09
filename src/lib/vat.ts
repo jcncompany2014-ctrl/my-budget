@@ -1,3 +1,4 @@
+import { REVENUE_CATS } from '@/lib/categories';
 import { localDayKey } from '@/lib/dates';
 import { expandByCategory } from '@/lib/format';
 import type { TaxpayerType } from '@/lib/taxpayer';
@@ -13,22 +14,18 @@ import type { Transaction } from '@/lib/types';
  * a refund and file once a year.
  */
 
-/** 매출: what customers paid. Legacy 현금/배달앱 rows still count. */
-export const VAT_OUTPUT_CATS = new Set([
-  'biz_sales_sub',
-  'biz_sales_card',
-  'biz_sales_xfer',
-  'biz_sales_market',
-  'biz_other',
-  'biz_sales_cash',
-  'biz_sales_app',
-]);
+/**
+ * 매출: what customers paid — every revenue category, legacy 현금/배달앱 rows
+ * included (REVENUE_CATS). 투자·출자금 and 환급·이자 are never 매출.
+ */
+export const VAT_OUTPUT_CATS: ReadonlySet<string> = REVENUE_CATS;
 
 /**
  * 매입세액 공제 대상: purchases that carry VAT on a 세금계산서/카드 영수증.
  * 설비 counts here although it is outside 영업이익. Left out on purpose:
  * 접대비(식대), 보험·4대보험, 인건비, 세금, 대출 이자, 보증금, 출장·교통,
- * 대표 인출 and transfers.
+ * 대표 인출 and transfers. 원재료 counts at 1/11 like any taxed purchase —
+ * 면세 원재료 (미가공 농축수산물) carry no VAT, and 의제매입세액 is not modelled.
  */
 export const VAT_INPUT_CATS = new Set([
   'biz_purchase',
@@ -78,6 +75,11 @@ export type VatPeriod = {
   months: string[];
   /** When the return is filed and paid — weekends rolled to Monday. */
   due: Date;
+  /**
+   * 예정고지 (일반: 4/25 for 1기, 10/25 for 2기) or 예정부과 (간이: 7/25) —
+   * half the last period's tax, paid on the notice and credited on the return.
+   */
+  notice: Date;
   /** '2026년 2기' */
   label: string;
   /** '2기' (간이: '2026년') */
@@ -93,6 +95,7 @@ export function vatPeriod(year: number, half: 1 | 2 | null): VatPeriod {
   const months: string[] = [];
   for (let m = first; m <= last; m++) months.push(ym(year, m));
   const dueRaw = half === 1 ? new Date(year, 6, 25, 9) : new Date(year + 1, 0, 25, 9);
+  const noticeMonth = half === 1 ? 3 : half === 2 ? 9 : 6;
   return {
     key: half ? `${year}-${half}` : String(year),
     year,
@@ -101,6 +104,7 @@ export function vatPeriod(year: number, half: 1 | 2 | null): VatPeriod {
     to: new Date(year, last + 1, 0, 23, 59, 59, 999),
     months,
     due: nextBusinessDay(dueRaw),
+    notice: nextBusinessDay(new Date(year, noticeMonth, 25, 9)),
     label: half ? `${year}년 ${half}기` : `${year}년`,
     short: half ? `${half}기` : `${year}년`,
   };

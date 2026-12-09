@@ -3,9 +3,11 @@ import { hasBilling, nextBill, payDateOf } from '@/lib/card-billing';
 import { CATEGORIES } from '@/lib/categories';
 import { localDayKey } from '@/lib/dates';
 import { expandByCategory, fmtShort } from '@/lib/format';
+import { isHistoryOnly } from '@/lib/integrity';
 import { isPaymentMonth, loanPayment } from '@/lib/loans';
-import { isOwnerLoanDebt } from '@/lib/owner-ledger';
+import { isOwnerLoanDebt, isOwnerLoanReceivable } from '@/lib/owner-ledger';
 import { chargeKRW, isActiveAt, occurrenceIn, runsInMonth } from '@/lib/recurring';
+import { isDue } from '@/lib/reimburse';
 import type { TaxpayerType } from '@/lib/taxpayer';
 import type { Account, Loan, RecurringItem, Transaction } from '@/lib/types';
 import { estimateVat, shiftVatPeriod, upcomingVatPeriod, vatByMonth } from '@/lib/vat';
@@ -13,10 +15,15 @@ import { estimateVat, shiftVatPeriod, upcomingVatPeriod, vatByMonth } from '@/li
 /**
  * Business cash, day by day, for the next weeks — from what is already
  * scheduled: 정기결제 (고정비), loan payments with known terms, business card
- * bills and the 부가세 return when it is payable. Nothing that has not been
- * promised is assumed to come in (no sales forecast, no investment) unless
- * the caller asks for assumed inflows.
+ * bills, the 부가세 return when it is payable and rows recorded with a later
+ * date. Nothing that has not been promised is assumed to come in (no sales
+ * forecast) unless the caller asks for assumed inflows — and 투자·출자금 never
+ * is: an investment counts once it has arrived. What the business owes its
+ * owner (대납 · 대표 차입금) is reported beside the cash as a debt.
  */
+
+/** Never assumed to arrive — only recorded on the day it lands. */
+const CAPITAL = 'biz_capital';
 
 /** Savings that sit in a business account but are not cash to run on (노란우산 공제 …). */
 const NOT_CASH = /노란우산|공제|적금|청약/;
@@ -35,8 +42,18 @@ export type ForecastEvent = {
   /** Signed: an outflow is negative. */
   amount: number;
   name: string;
-  kind: 'recurring' | 'loan' | 'card' | 'vat' | 'income';
+  /** 'booked': a row already recorded with a later date. */
+  kind: 'recurring' | 'loan' | 'card' | 'vat' | 'income' | 'booked';
   cat?: string;
+};
+
+/** What the business owes its owner — a debt to pay back, not spare cash. */
+export type OwnerDebt = {
+  /** 사업 대납 not settled yet (business costs paid with personal money). */
+  reimburse: number;
+  /** 사업자 대여금 still outstanding — or, with no such account, the 대표 차입금 loan. */
+  loan: number;
+  total: number;
 };
 
 export type ForecastPoint = { date: string; balance: number };
@@ -44,7 +61,7 @@ export type ForecastPoint = { date: string; balance: number };
 export type ForecastDip = { date: string; balance: number; cause: string };
 
 export type BusinessForecast = {
-  /** Business cash now. */
+  /** Business cash now — rows recorded with a later date are not in it yet. */
   start: number;
   /** One closing balance per day, today first. */
   points: ForecastPoint[];
@@ -60,7 +77,36 @@ export type BusinessForecast = {
   unknown: Loan[];
   /** The accounts counted as business cash. */
   accounts: Account[];
+  /** Owed to the owner: shown as a liability beside `start`, never counted as spare cash. */
+  owed: OwnerDebt;
+  /** Money in recorded with a later date and left out until it arrives (투자·출자금 always). */
+  pendingIn: number;
 };
+
+/**
+ * `reimburse` (대납 not settled yet) plus the money lent: the 사업자 대여금
+ * still outstanding, as ownerOwed counts it — or, with no such account, the
+ * business's own 대표 차입금 loan. The two mirror each other; never both counted.
+ */
+function ownerDebt(
+  reimburse: number,
+  accounts: readonly Account[],
+  loans: readonly Loan[],
+): OwnerDebt {
+  let loan = 0;
+  let receivable = false;
+  for (const a of accounts) {
+    if (!isOwnerLoanReceivable(a)) continue;
+    receivable = true;
+    if (a.balance > 0) loan += a.balance;
+  }
+  if (!receivable) {
+    for (const l of loans) if (isOwnerLoanDebt(l) && l.remaining > 0) loan += l.remaining;
+  }
+  const r = Math.round(reimburse);
+  const l = Math.round(loan);
+  return { reimburse: r, loan: l, total: r + l };
+}
 
 export function forecastBusiness(args: {
   accounts: readonly Account[];
@@ -99,19 +145,61 @@ export function forecastBusiness(args: {
     const a = id ? byId.get(id) : undefined;
     return !!a && a.scope === 'business' && a.type === 'card';
   };
-  const start = Math.round(cash.reduce((s, a) => s + a.balance, 0));
 
   const day0 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const end = new Date(day0.getFullYear(), day0.getMonth(), day0.getDate() + horizonDays);
   end.setHours(23, 59, 59, 999);
   const inWindow = (d: Date) => d.getTime() >= day0.getTime() && d.getTime() <= end.getTime();
+  const tomorrow = new Date(day0.getFullYear(), day0.getMonth(), day0.getDate() + 1).getTime();
 
   const events: ForecastEvent[] = [];
   const unknown: Loan[] = [];
 
-  // ─── 정기결제 ───
+  // ─── One pass over the ledger: 대납 owed, and rows recorded with a later date ───
+  let reimburse = 0;
+  const later: Transaction[] = [];
+  for (const t of tx) {
+    if (isDue(t)) reimburse -= t.amount;
+    if (!cashIds.has(t.acc) || isHistoryOnly(t) || !(Date.parse(t.date) >= tomorrow)) continue;
+    later.push(t);
+  }
+  // Such a row moved its account's balance when it was saved, but the bank has
+  // not seen it yet: it leaves today's cash and goes on its own day — a payment
+  // always, money in only when assumed, 투자·출자금 never.
+  const legs = new Map<string, number>();
+  for (const t of later) {
+    if (t.transferPairId) legs.set(t.transferPairId, (legs.get(t.transferPairId) ?? 0) + 1);
+  }
+  let ahead = 0;
+  let pendingIn = 0;
+  for (const t of later) {
+    ahead += t.amount;
+    const internal =
+      (!!t.transferPairId && (legs.get(t.transferPairId) ?? 0) > 1) ||
+      (!!t.transferTo && cashIds.has(t.transferTo));
+    if (internal) continue; // between two business accounts: nothing leaves
+    if (t.amount > 0 && (!includeAssumed || t.cat === CAPITAL)) {
+      pendingIn += t.amount;
+      continue;
+    }
+    const when = new Date(t.date);
+    if (!inWindow(when)) continue;
+    const date = localDayKey(when);
+    events.push({
+      id: `b-${t.id}`,
+      date,
+      amount: t.amount,
+      name: t.merchant || CATEGORIES[t.cat]?.name || '예정 거래',
+      kind: t.amount > 0 ? 'income' : 'booked',
+      cat: t.cat,
+    });
+  }
+  const start = Math.round(cash.reduce((s, a) => s + a.balance, 0) - ahead);
+  const owed = ownerDebt(reimburse, accounts, loans);
+
+  // ─── 정기결제 (an investment is never assumed, even when inflows are) ───
   for (const r of recurring) {
-    if (r.scope !== 'business' || (r.mode ?? 'post') === 'none') continue;
+    if (r.scope !== 'business' || (r.mode ?? 'post') === 'none' || r.cat === CAPITAL) continue;
     const amount = chargeKRW(r, usdKrw);
     if (!(amount > 0)) continue;
     const src = r.acc ?? main?.id;
@@ -274,6 +362,8 @@ export function forecastBusiness(args: {
     firstBelowZero: firstBelow(0),
     unknown,
     accounts: cash,
+    owed,
+    pendingIn: Math.round(pendingIn),
   };
 }
 
@@ -317,7 +407,7 @@ export type CashMonth = {
   /** 재무, signed. */
   capital: number;
   loans: number;
-  /** 대표 인출·보수 and 대납 정산. */
+  /** 대표 인출·보수, 대납 정산 and 대표 차입금 상환. */
   owner: number;
   /** Everything else that moved cash (between accounts, 잔액 보정) — net. */
   transfers: number;
@@ -337,6 +427,8 @@ const FINANCING_LOAN = new Set(['biz_loan_principal', 'loan_principal']);
 const OWNER_CATS = new Set(['biz_owner_draw', 'owner_pay']);
 const INVESTING = new Set(['biz_capex', 'biz_deposit']);
 const MOVES = new Set(['adjust', 'biz_transfer', 'transfer', 'saving']);
+/** Id prefix of the row that pays back the owner's loan (ownerRepaymentId in owner-ledger.ts). */
+const OWNER_REPAYMENT = 'loan-repay-';
 
 /**
  * Cash in and out of the business cash accounts by month ('YYYY-MM'), in one
@@ -372,6 +464,11 @@ export function cashflowByMonth(
         if (t.amount < 0) m.operatingOut -= t.amount;
         else m.operatingIn += t.amount;
       } else m.transfers += t.amount;
+      continue;
+    }
+    if (t.id.startsWith(OWNER_REPAYMENT)) {
+      // 대표 차입금 상환: money back to the owner, like a 대납 정산 — not a bank loan.
+      m.owner += t.amount;
       continue;
     }
     for (const part of expandByCategory(t)) {

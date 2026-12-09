@@ -11,7 +11,7 @@ import TopBar from '@/components/TopBar';
 import Pill from '@/components/ui/Pill';
 import Section from '@/components/ui/Section';
 import { useAllAccounts } from '@/lib/accounts';
-import { type CashMonth, cashflowByMonth, cashNet, mmdd } from '@/lib/biz-forecast';
+import { type CashMonth, cashflowByMonth, cashNet, mmdd, type OwnerDebt } from '@/lib/biz-forecast';
 import { monthKeys } from '@/lib/biz-pnl';
 import { todayKey } from '@/lib/dates';
 import { fmtShort } from '@/lib/format';
@@ -61,6 +61,7 @@ export default function CashflowPage() {
   const outs = forecast.events.filter((e) => e.amount < 0);
   const outTotal = outs.reduce((s, e) => s - e.amount, 0);
   const dip = forecast.start < buffer ? forecast.firstBelowZero : forecast.firstBelowBuffer;
+  const { owed, pendingIn } = forecast;
 
   return (
     <>
@@ -72,6 +73,19 @@ export default function CashflowPage() {
           {forecast.accounts.length > 0 && (
             <div className="mt-3">
               <ForecastChart points={forecast.points} buffer={buffer} mark={dip?.date} />
+            </div>
+          )}
+          {(owed.total > 0 || pendingIn > 0) && (
+            <div className="mt-3 pt-3" style={{ borderTop: '1px solid var(--color-divider)' }}>
+              {owed.total > 0 && <OwedLine owed={owed} cash={forecast.start} />}
+              {pendingIn > 0 && (
+                <p
+                  className="tnum mt-1"
+                  style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+                >
+                  입금 예정 {fmtShort(pendingIn)} · 들어오기 전이라 빠짐
+                </p>
+              )}
             </div>
           )}
         </div>
@@ -242,6 +256,38 @@ export default function CashflowPage() {
         </p>
       </Section>
     </>
+  );
+}
+
+const short = (v: number) => `${v < 0 ? '−' : ''}${fmtShort(Math.abs(v))}`;
+
+/** 대표에게 갚을 돈 — a debt beside the cash, and what is left once it is paid. */
+function OwedLine({ owed, cash }: { owed: OwnerDebt; cash: number }) {
+  const parts = [
+    owed.reimburse > 0 ? `대납 ${fmtShort(owed.reimburse)}` : null,
+    owed.loan > 0 ? `차입금 ${fmtShort(owed.loan)}` : null,
+    `갚고 나면 ${short(cash - owed.total)}`,
+  ].filter(Boolean);
+  return (
+    <Link href="/reimburse" className="tap block">
+      <div className="flex items-baseline justify-between gap-3">
+        <span style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}>
+          대표에게 갚을 돈
+        </span>
+        <span
+          className="tnum"
+          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 800 }}
+        >
+          −{fmtShort(owed.total)}
+        </span>
+      </div>
+      <p
+        className="tnum mt-0.5 truncate"
+        style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+      >
+        {parts.join(' · ')}
+      </p>
+    </Link>
   );
 }
 

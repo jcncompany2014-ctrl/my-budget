@@ -42,6 +42,8 @@ export default function VatPanel() {
     [taxpayer, offset],
   );
   const prepaid = vatPrepaidFor(profile, period.key);
+  // 일반과세자 get a 예정고지 (4/25 · 10/25), 간이과세자 a 예정부과 (7/25).
+  const noticeWord = taxpayer === 'simplified' ? '예정부과' : '예정고지';
   const est = useMemo(
     () => estimateVat(vatByMonth(tx), period, { taxpayer, prepaid }),
     [tx, period, taxpayer, prepaid],
@@ -58,7 +60,7 @@ export default function VatPanel() {
     if (next > 0) map[period.key] = next;
     else delete map[period.key];
     setProfile({ ...profile, vatPrepaid: map });
-    toast.show(`${period.short} 예정고지 ${fmt(next)}원`, {
+    toast.show(`${period.short} ${noticeWord} ${fmt(next)}원`, {
       variant: 'success',
       action: {
         label: '되돌리기',
@@ -131,7 +133,13 @@ export default function VatPanel() {
                 letterSpacing: '0.04em',
               }}
             >
-              {est.exempt ? '납부 면제' : refund ? '환급 예상' : '납부 예상'}
+              {est.exempt
+                ? refund
+                  ? '납부 면제 · 예정부과 환급'
+                  : '납부 면제'
+                : refund
+                  ? '환급 예상'
+                  : '납부 예상'}
             </p>
             <span
               style={{
@@ -157,7 +165,7 @@ export default function VatPanel() {
             style={{ color: 'rgba(255,255,255,0.85)', fontSize: 11, fontWeight: 600 }}
           >
             매출세액 {fmt(est.output)} · 매입세액 {fmt(est.input)}
-            {est.prepaid > 0 ? ` · 예정고지 ${fmt(est.prepaid)}` : ''}
+            {est.prepaid > 0 ? ` · ${noticeWord} ${fmt(est.prepaid)}` : ''}
           </p>
         </div>
         {est.capexRows > 0 && !est.simplified && (
@@ -186,9 +194,10 @@ export default function VatPanel() {
             style={{ borderBottom: '1px solid var(--color-divider)' }}
           >
             <span
+              className="tnum"
               style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
             >
-              예정고지 납부액
+              {noticeWord} 납부액 · {md(period.notice)}
             </span>
             <input
               type="number"
