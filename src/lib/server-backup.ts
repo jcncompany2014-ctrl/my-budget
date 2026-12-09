@@ -46,6 +46,8 @@ export type ServerBackupState = {
   /** Failed attempts in a row, and when the last one was — retries are spaced out by them. */
   fails?: number;
   lastTryAt?: string;
+  /** Attempts in a row that failed with this same `lastError`. */
+  streak?: number;
 };
 
 export type ServerBackupMeta = {
@@ -61,7 +63,7 @@ export const useServerBackup = createValueStore<ServerBackupState>(SERVER_BACKUP
 /** Uploading is whole-file, so changes are batched rather than sent one by one. */
 const MIN_GAP_MS = 2 * 60_000;
 /** After this many failures in a row the backup is treated as unavailable rather than late. */
-const GIVE_UP_AFTER = 5;
+export const GIVE_UP_AFTER = 5;
 /** A server copy this recent stands in for the weekly local one (lib/auto-backup.ts). */
 const ACTIVE_MS = 3 * 86_400_000;
 /** keepalive requests are capped at 64 KB. */
@@ -245,6 +247,21 @@ function setState(key: string | null, patch: Partial<ServerBackupState>) {
   writeStorageValue<ServerBackupState>(SERVER_BACKUP_KEY, { ...stateFor(key), ...patch });
 }
 
+/** The backup's state for the address in use now — another address's failures are not this one's. */
+export function serverBackupState(): ServerBackupState {
+  return stateFor(inboxKey());
+}
+
+/**
+ * The server's answer is one trying again does not change: too large (413), a
+ * bad request (400) — or no store behind the route (503), said twice in a row
+ * (a single one can be a deploy under way).
+ */
+export function backupUnusable(st: Pick<ServerBackupState, 'lastError' | 'streak'>): boolean {
+  if (st.lastError === 'http-413' || st.lastError === 'http-400') return true;
+  return st.lastError === 'http-503' && (st.streak ?? 1) >= 2;
+}
+
 function deviceId(key: string): string {
   const st = stateFor(key);
   if (st.device) return st.device;
@@ -329,7 +346,7 @@ export function syncServerBackup(
     st.lastTryAt &&
     now - Date.parse(st.lastTryAt) < retryGap(st.fails)
   ) {
-    return Promise.resolve(givenUp ? 'refused' : 'failed');
+    return Promise.resolve(givenUp || backupUnusable(st) ? 'refused' : 'failed');
   }
   const tag = tagOf(key);
   const gen = generationOf(WATCHED);
@@ -366,11 +383,13 @@ async function upload(
   claim: boolean,
   background: boolean,
 ): Promise<BackupResult> {
-  const fail = (lastError: string, unusable: boolean): BackupResult => {
+  const fail = (lastError: string): BackupResult => {
     if (inboxKey() !== key) return 'failed';
-    const fails = (stateFor(key).fails ?? 0) + 1;
-    setState(key, { lastError, fails, lastTryAt: new Date().toISOString() });
-    return unusable || fails >= GIVE_UP_AFTER ? 'refused' : 'failed';
+    const prev = stateFor(key);
+    const fails = (prev.fails ?? 0) + 1;
+    const streak = prev.lastError === lastError ? (prev.streak ?? 1) + 1 : 1;
+    setState(key, { lastError, fails, streak, lastTryAt: new Date().toISOString() });
+    return backupUnusable({ lastError, streak }) || fails >= GIVE_UP_AFTER ? 'refused' : 'failed';
   };
   const gz = await gzipText(text);
   let r: Response;
@@ -390,18 +409,22 @@ async function upload(
       keepalive: small,
     });
   } catch {
-    return fail('network', false);
+    return fail('network');
   }
   // The address was changed while this was on its way: its result is about the old one.
   if (inboxKey() !== key) return 'failed';
   if (r.status === 409) {
-    setState(key, { held: true, lastError: undefined, fails: undefined, lastTryAt: undefined });
+    setState(key, {
+      held: true,
+      lastError: undefined,
+      fails: undefined,
+      streak: undefined,
+      lastTryAt: undefined,
+    });
     return 'held';
   }
-  if (!r.ok) {
-    // Too large, a bad request or no store behind the route: trying again changes nothing.
-    return fail(`http-${r.status}`, r.status === 413 || r.status === 400 || r.status === 503);
-  }
+  // Too large, a bad request or no store behind the route: trying again changes nothing (backupUnusable).
+  if (!r.ok) return fail(`http-${r.status}`);
   setState(key, {
     lastAt: new Date().toISOString(),
     print,
@@ -409,6 +432,7 @@ async function upload(
     held: undefined,
     lastError: undefined,
     fails: undefined,
+    streak: undefined,
     lastTryAt: undefined,
   });
   handled = { tag: tagOf(key), gen };
@@ -417,7 +441,13 @@ async function upload(
 
 export function setServerBackupOff(off: boolean) {
   const key = inboxKey();
-  setState(key, { off, lastError: undefined, fails: undefined, lastTryAt: undefined });
+  setState(key, {
+    off,
+    lastError: undefined,
+    fails: undefined,
+    streak: undefined,
+    lastTryAt: undefined,
+  });
   if (!off) void syncServerBackup({ force: true, fresh: true });
 }
 
@@ -434,6 +464,7 @@ export function claimServerBackup(): Promise<BackupResult> {
     held: undefined,
     lastError: undefined,
     fails: undefined,
+    streak: undefined,
     lastTryAt: undefined,
   });
   return syncServerBackup({ force: true, fresh: true });

@@ -36,6 +36,7 @@ import {
   describeSync,
   fileAsBusiness,
   forceAddLogEntry,
+  handNoticeToQuickAdd,
   pendingCards,
   recategorize,
   recordLogEntry,
@@ -114,6 +115,8 @@ export default function InboxPage() {
   const [always, setAlways] = useState<{ tx: Transaction; cat: string } | null>(null);
   // A notice 기록 is waiting on the amount it did not say.
   const [asking, setAsking] = useState<InboxLogEntry | null>(null);
+  // Entries whose 기록 is under way: their button waits.
+  const [recording, setRecording] = useState<ReadonlySet<string>>(() => new Set());
 
   const txById = useMemo(() => new Map(tx.map((t) => [t.id, t])), [tx]);
   const accountName = useMemo(() => new Map(accounts.map((a) => [a.id, a.name])), [accounts]);
@@ -187,7 +190,14 @@ export default function InboxPage() {
    * to read, the amount is asked for first.
    */
   const record = async (entry: InboxLogEntry, amount?: number) => {
-    const r = await recordLogEntry(entry, amount);
+    setRecording((s) => new Set(s).add(entry.id));
+    const r = await recordLogEntry(entry, amount).finally(() =>
+      setRecording((s) => {
+        const next = new Set(s);
+        next.delete(entry.id);
+        return next;
+      }),
+    );
     if (r.ok) {
       if (r.entry.status === 'duplicate') toast.show('이미 있는 거래예요', 'info');
       else toast.show('기록했어요', 'success');
@@ -204,12 +214,15 @@ export default function InboxPage() {
       });
       return;
     }
-    // Not a payment the card reader can take, even with an amount: by hand.
-    toast.show('알림을 읽지 못했어요', {
+    // Nothing for the card reader to take, even with an amount: by hand.
+    toast.show(r.reason === 'no-charge' ? '취소할 거래가 없어요' : '알림을 읽지 못했어요', {
       variant: 'error',
       action: {
         label: '직접 입력',
-        onClick: () => router.push(`/quick-add?text=${encodeURIComponent(entry.raw)}`),
+        onClick: () => {
+          handNoticeToQuickAdd(entry);
+          router.push('/quick-add');
+        },
       },
     });
   };
@@ -332,6 +345,7 @@ export default function InboxPage() {
                     cancelledLater={!!e.txId && cancelledTxIds.has(e.txId)}
                     onRemove={() => remove(e.id)}
                     onRecord={() => void record(e)}
+                    recording={recording.has(e.id)}
                     fix={fix}
                     last={i === g.entries.length - 1}
                   />
@@ -461,6 +475,7 @@ function LogRow({
   cancelledLater,
   onRemove,
   onRecord,
+  recording,
   fix,
   last,
 }: {
@@ -472,6 +487,8 @@ function LogRow({
   onRemove: () => void;
   /** 기록 on a notice it could not read. */
   onRecord: () => void;
+  /** That 기록 is under way. */
+  recording: boolean;
   fix: Fix;
   last: boolean;
 }) {
@@ -504,7 +521,7 @@ function LogRow({
             ? `승인취소 되돌림 · ${timeLabel(entry.at)}`
             : `${meta.label} · ${timeLabel(entry.at)}`;
 
-  const actions: Array<{ label: string; run: () => void; primary?: boolean }> = [];
+  const actions: Array<{ label: string; run: () => void; primary?: boolean; busy?: boolean }> = [];
   if (entry.status === 'duplicate') {
     actions.push({
       label: '그래도 추가',
@@ -525,13 +542,16 @@ function LogRow({
     });
   }
   if (entry.status === 'unparsed') {
-    actions.push({ label: '기록', primary: true, run: onRecord });
+    actions.push({ label: '기록', primary: true, run: onRecord, busy: recording });
     actions.push({ label: '지우기', run: onRemove });
   } else if (unrecorded) {
     // The card reader says this is no payment at all: a row by hand, from its text.
     actions.push({
       label: '기록',
-      run: () => router.push(`/quick-add?text=${encodeURIComponent(entry.raw)}`),
+      run: () => {
+        handNoticeToQuickAdd(entry);
+        router.push('/quick-add');
+      },
     });
   }
 
@@ -598,12 +618,14 @@ function LogRow({
               key={a.label}
               type="button"
               onClick={a.run}
+              disabled={a.busy}
               className="tap shrink-0 rounded-full px-3 py-1.5"
               style={{
                 background: a.primary ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
                 color: a.primary ? 'var(--color-primary)' : 'var(--color-text-3)',
                 fontSize: 12,
                 fontWeight: 800,
+                opacity: a.busy ? 0.4 : 1,
               }}
             >
               {a.label}

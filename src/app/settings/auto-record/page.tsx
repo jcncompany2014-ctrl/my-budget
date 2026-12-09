@@ -194,6 +194,8 @@ function AutoRecordPage() {
       setBlank(null);
       toast.show(`거래 ${r.transactions.toLocaleString('ko-KR')}건 복원했어요`, 'success');
       await connect(next);
+      // Every screen reads the restored ledger afresh, as after the other restores.
+      setTimeout(() => window.location.reload(), 400);
     } catch (e) {
       toast.show(e instanceof Error ? e.message : '복원하지 못했어요', 'error');
     } finally {
@@ -541,7 +543,13 @@ function AutoRecordPage() {
           const o = offer;
           setOffer(null);
           if (!o) return;
-          restoreServerBackup(o.data, o.key);
+          try {
+            restoreServerBackup(o.data, o.key);
+          } catch (e) {
+            // Nothing was taken into use: the address stays unconnected.
+            toast.show(e instanceof Error ? e.message : '복원하지 못했어요', 'error');
+            return;
+          }
           // Taken back into use (if it had been replaced) before the reload cuts requests off.
           await retireAddress(o.key, false);
           window.location.reload();
