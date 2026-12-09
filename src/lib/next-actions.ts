@@ -6,7 +6,7 @@ import { daysUntilKey, localDayKey } from '@/lib/dates';
 import { fmtShort } from '@/lib/format';
 import { holdsReady } from '@/lib/holds';
 import { monthKeyOffset } from '@/lib/ledger-index';
-import { checkFor, type MoneyCheck } from '@/lib/money-check';
+import { checkFor, checkMonthKey, isDone, type MoneyCheck } from '@/lib/money-check';
 import { isOwnerLoanDebt } from '@/lib/owner-ledger';
 import type { Principles } from '@/lib/principles';
 import { KEYS } from '@/lib/storage-keys';
@@ -47,10 +47,21 @@ function subjectParticle(word: string): '이' | '가' {
   return code % 28 === 0 ? '가' : '이';
 }
 
+/**
+ * The days of the month last month's 돈 점검 is offered: the check day
+ * (principles.checkDay, 1–28) and the six after it, within the month — days
+ * 1–7 with the check on the 1st.
+ */
+export function checkWindow(checkDay: number, now: Date): { from: number; to: number } {
+  const from = Math.min(28, Math.max(1, Math.round(checkDay) || 1));
+  const last = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  return { from, to: Math.min(from + 6, last) };
+}
+
 /** Whether a check marked as the twice-yearly review covers this month. */
 function reviewDone(checks: readonly MoneyCheck[], ym: string, lastYm: string): boolean {
   return checks.some((c) => {
-    if ((c as MoneyCheck & { review?: boolean }).review !== true) return false;
+    if (c.review !== true) return false;
     if (c.id === ym || c.id === lastYm) return true;
     return typeof c.doneAt === 'string' && localDayKey(c.doneAt).slice(0, 7) === ym;
   });
@@ -68,6 +79,8 @@ export function nextActions(input: NextActionInput): NextAction[] {
   const ym = monthKeyOffset(0, now);
   const lastYm = monthKeyOffset(-1, now);
   const date = now.getDate();
+  const checkDays = checkWindow(input.principles.checkDay, now);
+  const checkWeek = date >= checkDays.from && date <= checkDays.to;
   const out: NextAction[] = [];
 
   // 1. 큰 지출 룰: the 24 hours are up.
@@ -82,12 +95,14 @@ export function nextActions(input: NextActionInput): NextAction[] {
     });
   }
 
-  // 2. The first week: last month's 돈 점검.
-  if (date <= 7 && !checkFor(input.checks, lastYm)) {
+  // 2. The week from the check day: last month's 돈 점검. The automatic record
+  // written from the 8th (a skipped check) does not count: the check replaces it.
+  if (checkWeek && !isDone(checkFor(input.checks, lastYm))) {
     out.push({
       id: `check:${lastYm}`,
       text: `${Number(lastYm.slice(5))}월 돈 점검 · 2분`,
-      href: '/check',
+      // Past the first week the check screen opens this month unless told otherwise.
+      href: checkMonthKey(now) === lastYm ? '/check' : `/check?ym=${lastYm}`,
     });
   }
 
@@ -146,8 +161,8 @@ export function nextActions(input: NextActionInput): NextAction[] {
     });
   }
 
-  // 8. From day 8: balances nobody has confirmed for a while.
-  if (date >= 8) {
+  // 8. Outside the check's week: balances nobody has confirmed for a while.
+  if (!checkWeek) {
     const stale = accounts.filter(
       (a) => isSpendable(a, input.recurring) && isStale(a.checkedAt, now),
     ).length;

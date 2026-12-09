@@ -13,6 +13,7 @@ import {
   budgetTotal,
   budgetUsed,
   isFixedCost,
+  isThinMonth,
   loanCharges,
   type MonthPlan,
   parseYm,
@@ -163,7 +164,7 @@ function PlanCard({
   const has = plan.total > 0;
   // Card capture was off for weeks at a time: a month with rows on fewer than
   // half its days reads low, and says so instead of looking thrifty.
-  const thin = elapsed >= 5 && recorded / elapsed < 0.5;
+  const thin = isThinMonth(recorded, elapsed);
   return (
     <section className="px-5 pb-3 pt-1">
       <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>

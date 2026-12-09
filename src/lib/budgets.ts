@@ -55,6 +55,23 @@ export type BudgetLine = {
 const validLimit = (b: Budget | undefined): b is Budget =>
   !!b && typeof b.limit === 'number' && Number.isFinite(b.limit) && b.limit > 0;
 
+/**
+ * Never in '그 외 전부': a loan instalment is a commitment made long ago, not
+ * spending a monthly budget can cap — the plan counts it as 고정.
+ */
+const REST_EXCLUDED = new Set(['loan_payment', 'loan_principal']);
+
+/**
+ * Spending in `cat` that '그 외 전부' takes in when `cat` has no line of its
+ * own: personal spending, not income, not a loan instalment. A category the
+ * app no longer lists (an old custom one) is personal unless it says business.
+ */
+export function coveredByRest(cat: string): boolean {
+  if (REST_EXCLUDED.has(cat) || !isSpendingCategory(cat)) return false;
+  const c = CATEGORIES[cat];
+  return c ? c.scope === 'personal' && c.kind !== 'income' : !cat.startsWith('biz_');
+}
+
 /** Whether `key` can carry a budget in this ledger. */
 export function isBudgetKey(key: string, scope: Scope): boolean {
   if (key === REST_KEY) return scope === 'personal';
@@ -80,10 +97,12 @@ const ORDER = new Map(Object.keys(CATEGORIES).map((id, i) => [id, i]));
 
 /**
  * A ledger's budget lines for one month, in category order with '그 외 전부'
- * last. `byCat` is the month's spending per category (monthAgg(…).byCat).
- * '그 외 전부' counts the spending of every category that has no line of its
- * own, less `fixed` — charges already planned as 고정 (정기결제, 대출) — so a
- * car payment or a subscription does not use up the money left for the rest.
+ * last — the one rule every screen shows. `byCat` is the month's spending per
+ * category (monthAgg(…).byCat; a day's works the same way). A line of its own
+ * counts its category's spending, fixed charges included (they are planned
+ * there). '그 외 전부' counts every category it covers (coveredByRest) that has
+ * no line of its own, less `fixed` — charges planned as 고정 (matchFixed) — so
+ * a subscription does not use up the money left for the rest.
  */
 export function budgetLines(
   budgets: Readonly<Record<string, Budget>>,
@@ -109,7 +128,7 @@ export function budgetLines(
   if (rest) {
     let used = 0;
     for (const cat of byCat.keys()) {
-      if (own[cat] || !isSpendingCategory(cat)) continue;
+      if (own[cat] || !coveredByRest(cat)) continue;
       const planned = fixed?.get(cat) ?? 0;
       used += Math.max(0, spent(cat) - (Number.isFinite(planned) ? planned : 0));
     }
@@ -143,6 +162,29 @@ export function budgetTotal(
 
 /** What the lines have used. */
 export const budgetUsed = (lines: readonly BudgetLine[]) => lines.reduce((s, l) => s + l.used, 0);
+
+/**
+ * At most `max` of the lines, for a small card: in line order, '그 외 전부'
+ * kept; when they don't all fit, those closest to (or past) their limit.
+ */
+export function topLines(lines: readonly BudgetLine[], max: number): BudgetLine[] {
+  if (lines.length <= max) return [...lines];
+  const rest = lines.find((l) => l.key === REST_KEY);
+  const keep = new Set(
+    lines
+      .filter((l) => l !== rest)
+      .sort((a, b) => b.used / b.limit - a.used / a.limit)
+      .slice(0, Math.max(0, max - (rest ? 1 : 0))),
+  );
+  return lines.filter((l) => l === rest || keep.has(l));
+}
+
+/**
+ * Rows on fewer than half of the month's days gone by (card capture was off):
+ * every figure of the month reads low. Too early to tell before the 5th.
+ */
+export const isThinMonth = (recorded: number, elapsed: number) =>
+  elapsed >= 5 && recorded / elapsed < 0.5;
 
 // ─── The month's plan ───
 
@@ -263,6 +305,8 @@ export type FixedMatch = {
   byCat: Map<string, number>;
   /** 정기결제 id → the row that paid it this month. */
   paid: Map<string, Transaction>;
+  /** The spending rows counted in `byCat`. */
+  rows: Transaction[];
 };
 
 // The generator's ids: `recur-<year>-<month index>-<item id>`, the deposit leg ending in '-in'.
@@ -287,10 +331,12 @@ export function matchFixed(
 ): FixedMatch {
   const byCat = new Map<string, number>();
   const paid = new Map<string, Transaction>();
+  const counted: Transaction[] = [];
   const taken = new Set<string>();
   const known = new Set(items.map((r) => r.id));
   const count = (t: Transaction) => {
     if (!isExpense(t)) return;
+    counted.push(t);
     for (const part of expandByCategory(t)) {
       byCat.set(part.cat, (byCat.get(part.cat) ?? 0) + Math.abs(part.amount));
     }
@@ -339,7 +385,41 @@ export function matchFixed(
       count(best);
     }
   }
-  return { byCat, paid };
+  return { byCat, paid, rows: counted };
+}
+
+/** What paid fixed charges on one local day ('YYYY-MM-DD'), by category. */
+export function fixedOn(fixed: Pick<FixedMatch, 'rows'>, day: string): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const t of fixed.rows) {
+    if (localDayKey(t.date) !== day) continue;
+    for (const part of expandByCategory(t)) {
+      out.set(part.cat, (out.get(part.cat) ?? 0) + Math.abs(part.amount));
+    }
+  }
+  return out;
+}
+
+/**
+ * A month's budget lines from its rows — what home, 예산, the 돈 점검 and its
+ * markdown all show, so they cannot disagree. `byCat` is the month's spending
+ * per category (monthAgg(…).byCat) and `rows` the ledger's spending rows of
+ * that month (rowsOfMonth, or any pass that keeps the same rows in order);
+ * `items` may hold both ledgers' 정기결제.
+ */
+export function monthBudgetLines(args: {
+  budgets: Readonly<Record<string, Budget>>;
+  scope: Scope;
+  ym: string;
+  byCat: ReadonlyMap<string, number>;
+  rows: readonly Transaction[];
+  items: readonly RecurringItem[];
+  usdKrw?: number | null;
+}): { lines: BudgetLine[]; fixed: FixedMatch } {
+  const { budgets, scope, ym, byCat, rows, items, usdKrw } = args;
+  const mine = items.filter((r) => r.scope === scope);
+  const fixed = matchFixed(rows, mine, ym, usdKrw);
+  return { lines: budgetLines(budgets, byCat, scope, fixed.byCat), fixed };
 }
 
 /**
@@ -376,6 +456,13 @@ export function useBudgets() {
   // Existing call sites use `set(catId, limit)` rather than (key, value).
   const set = (catId: string, limit: number) => setRaw(catId, { limit });
   return { budgets, ready, set, remove };
+}
+
+/** One ledger's budgets, whichever ledger the screen is showing. */
+export function useLedgerBudgets(scope: Scope) {
+  const { data, ready } = useBudgetsRecord();
+  const budgets = useMemo(() => budgetsFor(data, scope), [data, scope]);
+  return { budgets, ready };
 }
 
 /**
@@ -416,11 +503,10 @@ export function useMonthBudget(scope: Scope, ym: string) {
   const items = useMemo(() => allItems.filter((r) => r.scope === scope), [allItems, scope]);
   const loans = useMemo(() => allLoans.filter((l) => l.scope === scope), [allLoans, scope]);
   const rows = useMemo(() => rowsOfMonth(tx, scope, ym), [tx, scope, ym]);
-  const fixed = useMemo(() => matchFixed(rows, items, ym, usdKrw), [rows, items, ym, usdKrw]);
   const agg = monthAgg(ledgerIndex(tx), scope, ym);
-  const lines = useMemo(
-    () => budgetLines(budgets, agg.byCat, scope, fixed.byCat),
-    [budgets, agg, scope, fixed],
+  const { lines, fixed } = useMemo(
+    () => monthBudgetLines({ budgets, scope, ym, byCat: agg.byCat, rows, items, usdKrw }),
+    [budgets, scope, ym, agg, rows, items, usdKrw],
   );
   const plan = useMemo(
     () => monthPlan({ budgets, scope, ym, items, loans, usdKrw }),

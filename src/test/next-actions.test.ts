@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MoneyCheck } from '@/lib/money-check';
 import {
+  checkWindow,
   hideAction,
   type NextActionInput,
   nextActions,
@@ -144,7 +145,7 @@ describe('next actions', () => {
     const ids = (checks: MoneyCheck[], now = new Date(2026, 11, 3, 10)) =>
       nextActions(base({ checks, now })).map((a) => a.id);
     expect(ids([check({ id: '2026-11' })])).toEqual(['review:2026-12']);
-    expect(ids([{ ...check({ id: '2026-11' }), review: true } as MoneyCheck])).toEqual([]);
+    expect(ids([check({ id: '2026-11', review: true })])).toEqual([]);
     // Not a review month, and past the first week: nothing.
     expect(ids([], new Date(2026, 10, 12, 10))).toEqual([]);
     // The first half's review is 상반기.
@@ -175,6 +176,42 @@ describe('next actions', () => {
         (a) => a.id,
       ),
     ).not.toContain('balances:2026-12');
+  });
+
+  it("offers last month's check for the week from the check day", () => {
+    const principles = { ...DEFAULT_PRINCIPLES, checkDay: 15, reviewMonths: [6] };
+    const stale = [acc({ id: 'main', checkedAt: '2026-10-01T00:00:00.000Z' })];
+    const at = (now: Date) => nextActions(base({ now, principles, accounts: stale }));
+    // Before the 15th: no check yet; the stale balance shows instead.
+    expect(at(new Date(2026, 11, 14, 22)).map((a) => a.id)).toEqual(['balances:2026-12']);
+    // 15th–21st: November's check. The check screen would open December by
+    // then, so the link names the month; the balances wait for the check.
+    for (const day of [15, 21]) {
+      expect(at(new Date(2026, 11, day, 10))).toEqual([
+        { id: 'check:2026-11', text: '11월 돈 점검 · 2분', href: '/check?ym=2026-11' },
+      ]);
+    }
+    expect(at(new Date(2026, 11, 22, 10)).map((a) => a.id)).toEqual(['balances:2026-12']);
+    const on16th = (checks: MoneyCheck[]) =>
+      nextActions(base({ now: new Date(2026, 11, 16), principles, checks })).map((a) => a.id);
+    // The automatic record written on the 8th means skipped, not done.
+    expect(on16th([check({ id: '2026-11', auto: true, checked: 0 })])).toEqual(['check:2026-11']);
+    // Done: nothing more to offer that week.
+    expect(on16th([check({ id: '2026-11' })])).toEqual([]);
+  });
+
+  it('keeps the check week inside the month', () => {
+    expect(checkWindow(1, new Date(2027, 1, 10))).toEqual({ from: 1, to: 7 });
+    expect(checkWindow(28, new Date(2027, 1, 10))).toEqual({ from: 28, to: 28 });
+    expect(checkWindow(28, new Date(2026, 11, 10))).toEqual({ from: 28, to: 31 });
+    expect(checkWindow(0, new Date(2026, 11, 10))).toEqual({ from: 1, to: 7 });
+    expect(checkWindow(Number.NaN, new Date(2026, 11, 10))).toEqual({ from: 1, to: 7 });
+    expect(checkWindow(31, new Date(2026, 11, 10))).toEqual({ from: 28, to: 31 });
+    // February 28th with the check on the 28th: January's check, that day only.
+    const principles = { ...DEFAULT_PRINCIPLES, checkDay: 28, reviewMonths: [6] };
+    const ids = (now: Date) => nextActions(base({ now, principles })).map((a) => a.id);
+    expect(ids(new Date(2027, 1, 28, 10))).toEqual(['check:2027-01']);
+    expect(ids(new Date(2027, 2, 1, 10))).toEqual([]);
   });
 
   it('a grace period ending more than 90 days out, or already over, is not news', () => {

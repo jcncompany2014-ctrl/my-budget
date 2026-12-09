@@ -4,15 +4,20 @@ import {
   budgetsFor,
   budgetTotal,
   budgetUsed,
+  coveredByRest,
+  fixedOn,
   isBudgetKey,
+  isThinMonth,
   loanCharges,
   matchFixed,
+  monthBudgetLines,
   monthOut,
   monthPlan,
   OLD_PLAN,
   parseYm,
   REST_KEY,
   rowsOfMonth,
+  topLines,
   writeBudgets,
 } from '@/lib/budgets';
 import { KEYS } from '@/lib/storage-keys';
@@ -126,6 +131,124 @@ describe('budgetLines', () => {
 
   it('is empty without budgets', () => {
     expect(budgetLines({}, byCat, 'personal')).toEqual([]);
+  });
+
+  it('never takes loan instalments, income or business spending into 그 외 전부', () => {
+    const lines = budgetLines(
+      { [REST_KEY]: b(200_000), food: b(500_000) },
+      new Map([
+        ['food', 100_000],
+        ['cafe', 30_000],
+        ['loan_payment', 59_285], // planned as 고정
+        ['loan_principal', 400_000],
+        ['refund', 20_000], // money given back is not spending a budget caps
+        ['biz_shipping', 80_000], // a business category filed in the personal ledger
+      ]),
+      'personal',
+    );
+    expect(lines.map((l) => [l.key, l.used])).toEqual([
+      ['food', 100_000],
+      [REST_KEY, 30_000],
+    ]);
+    expect(coveredByRest('cafe')).toBe(true);
+    expect(coveredByRest('cc-old')).toBe(true);
+    for (const cat of ['loan_payment', 'loan_principal', 'salary', 'biz_fee', 'biz_x', 'saving']) {
+      expect(coveredByRest(cat)).toBe(false);
+    }
+  });
+
+  it('a day works like a month: what paid fixed charges that day comes off 그 외 전부', () => {
+    // Dec 10 (the row helper's day) and Dec 9.
+    const posted = row({
+      id: 'recur-2026-11-video',
+      cat: 'subs',
+      amount: -13_500,
+      recurring: true,
+    });
+    const other = row({ id: 'x', date: new Date(2026, 11, 9, 9).toISOString(), recurring: true });
+    const fixed = { rows: [posted, other] };
+    expect(fixedOn(fixed, '2026-12-10')).toEqual(new Map([['subs', 13_500]]));
+    const today = budgetLines(
+      { [REST_KEY]: b(200_000) },
+      new Map([
+        ['subs', 13_500],
+        ['cafe', 4_500],
+      ]),
+      'personal',
+      fixedOn(fixed, '2026-12-10'),
+    );
+    expect(today).toEqual([{ key: REST_KEY, name: '그 외 전부', limit: 200_000, used: 4_500 }]);
+  });
+});
+
+describe('monthBudgetLines', () => {
+  it("is budgetLines over the month's spending less its matched fixed charges, one ledger's items", () => {
+    const rows = [
+      row({ id: 'recur-2026-11-video', cat: 'subs', amount: -13_500, recurring: true }),
+      row({ id: 'c1', cat: 'cafe', amount: -30_000 }),
+      row({ id: 'f1', cat: 'food', amount: -120_000 }),
+    ];
+    const items = [
+      item({ id: 'video', cat: 'subs', amount: 13_500 }),
+      // The other ledger's 정기결제 never takes a personal row as its payment.
+      item({ id: 'cafe-biz', name: '카페', cat: 'cafe', amount: 30_000, scope: 'business' }),
+    ];
+    const byCat = new Map([
+      ['subs', 13_500],
+      ['cafe', 30_000],
+      ['food', 120_000],
+    ]);
+    const budgets = { [REST_KEY]: b(200_000), food: b(500_000) };
+    const { lines, fixed } = monthBudgetLines({
+      budgets,
+      scope: 'personal',
+      ym: '2026-12',
+      byCat,
+      rows,
+      items,
+    });
+    expect(lines).toEqual(
+      budgetLines(budgets, byCat, 'personal', matchFixed(rows, [items[0]], '2026-12').byCat),
+    );
+    expect(lines.map((l) => [l.key, l.used])).toEqual([
+      ['food', 120_000],
+      [REST_KEY, 30_000],
+    ]);
+    expect([...fixed.paid.keys()]).toEqual(['video']);
+    expect(fixed.rows.map((t) => t.id)).toEqual(['recur-2026-11-video']);
+  });
+});
+
+describe('topLines', () => {
+  it('shows at most five, keeping the ones closest to or past their limit, 그 외 전부 last', () => {
+    const line = (key: string, limit: number, used: number) => ({ key, name: key, limit, used });
+    const lines = [
+      line('food', 500_000, 100_000), // 20%
+      line('cafe', 100_000, 120_000), // 120% — over
+      line('transit', 100_000, 90_000), // 90%
+      line('shopping', 300_000, 30_000), // 10%
+      line('living', 200_000, 150_000), // 75%
+      line('health', 100_000, 10_000), // 10%
+      line(REST_KEY, 100_000, 40_000),
+    ];
+    expect(topLines(lines, 5).map((l) => l.key)).toEqual([
+      'food',
+      'cafe',
+      'transit',
+      'living',
+      REST_KEY,
+    ]);
+    expect(topLines(lines.slice(0, 3), 5)).toEqual(lines.slice(0, 3));
+  });
+});
+
+describe('isThinMonth', () => {
+  it('flags rows on fewer than half the days gone by, from the 5th', () => {
+    expect(isThinMonth(1, 4)).toBe(false);
+    expect(isThinMonth(2, 5)).toBe(true);
+    expect(isThinMonth(3, 5)).toBe(false);
+    expect(isThinMonth(14, 30)).toBe(true);
+    expect(isThinMonth(15, 30)).toBe(false);
   });
 });
 

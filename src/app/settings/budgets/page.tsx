@@ -11,6 +11,7 @@ import Sheet from '@/components/ui/Sheet';
 import {
   budgetLines,
   budgetTotal,
+  isThinMonth,
   OLD_PLAN,
   parseYm,
   REST_KEY,
@@ -39,7 +40,7 @@ export default function BudgetsSettingsPage() {
   const last = useMonthBudget(mode, lastYm);
   const [ly, lm] = parseYm(lastYm);
   // Rows on fewer than half its days (card capture was off): the reference reads low.
-  const lastThin = last.days / new Date(ly, lm + 1, 0).getDate() < 0.5;
+  const lastThin = isThinMonth(last.days, new Date(ly, lm + 1, 0).getDate());
   const lastRest = useMemo(() => {
     if (mode !== 'personal') return 0;
     // What 그 외 전부 would have used: everything without a line of its own, less fixed charges.

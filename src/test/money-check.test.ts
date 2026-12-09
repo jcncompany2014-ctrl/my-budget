@@ -7,14 +7,14 @@ import {
   shownBalance,
   storedBalance,
 } from '@/lib/balance-check';
+import { floorMonths } from '@/lib/emergency';
 import { DEFAULT_SELF_MAP, moneyBySelf } from '@/lib/five-selves';
 import {
   autoCheckDue,
   autoCheckRecord,
-  budgetLines,
+  budgetLabel,
   buildMoneySnapshot,
   checkMonthKey,
-  emergencyMonths,
   isDone,
   isReviewMonth,
   KEEP_CHECKS,
@@ -145,15 +145,16 @@ describe('buildMoneySnapshot', () => {
       acc({ id: 'stock', type: 'investment', balance: 4_000_000 }),
     ];
     const s = buildMoneySnapshot(input({ tx: thin, accounts, budgets: PLAN }));
-    expect(s.spendable).toBe(3_600_000);
-    // No month has enough days recorded: 3.6M ÷ the planned 1.2M a month.
-    expect(s.emergency).toEqual({ months: 3, estimated: true });
+    // 바로 쓸 돈 as home counts it: the card bill is paid from it.
+    expect(s.spendable).toBe(3_100_000);
+    // No month has enough days recorded: 3.1M ÷ the planned 1.2M a month, rounded down.
+    expect(s.emergency).toEqual({ months: 2.5, estimated: true });
     expect(s.days).toEqual({ logged: 4, of: 30 });
     expect(thinCapture(s)).toBe(true);
     const rows = summaryRows(s);
     expect(rows.find((r) => r.key === 'spent')?.sub).toBe('4/30일 기록');
     expect(rows.find((r) => r.key === 'emergency')).toMatchObject({
-      value: '3.0개월',
+      value: '2.5개월',
       sub: '추정',
     });
 
@@ -166,7 +167,7 @@ describe('buildMoneySnapshot', () => {
         principles: { ...DEFAULT_PRINCIPLES, spendCap: 1_800_000 },
       }),
     );
-    expect(capped.emergency).toEqual({ months: 2, estimated: true });
+    expect(capped.emergency).toEqual({ months: 1.7, estimated: true });
 
     // Neither an average nor a plan: no figure at all.
     const none = buildMoneySnapshot(input({ tx: thin, accounts }));
@@ -308,25 +309,27 @@ describe('buildMoneySnapshot', () => {
 });
 
 describe('snapshot pieces', () => {
-  it('budgetLines leaves out empty caps and has no rest line without a rest budget', () => {
-    const byCat = new Map([
-      ['food', 10_000],
-      ['cafe', 5_000],
-    ]);
-    expect(budgetLines({ food: { limit: 0 }, cafe: { limit: 20_000 } }, byCat)).toEqual([
+  it('budget lines leave out empty caps and have no rest line without a rest budget', () => {
+    const tx = [nov(2, { amount: -10_000, cat: 'food' }), nov(3, { amount: -5_000, cat: 'cafe' })];
+    const lines = (budgets: SnapshotInput['budgets']) =>
+      buildMoneySnapshot(input({ tx, budgets })).budgets;
+    expect(lines({ food: { limit: 0 }, cafe: { limit: 20_000 } })).toEqual([
       { cat: 'cafe', limit: 20_000, used: 5_000 },
     ]);
     // A category whose cap is 0 belongs to the rest.
-    expect(budgetLines({ food: { limit: 0 }, _rest: { limit: 1 } }, byCat)).toEqual([
+    expect(lines({ food: { limit: 0 }, _rest: { limit: 1 } })).toEqual([
       { cat: '_rest', limit: 1, used: 15_000 },
     ]);
+    expect(budgetLabel('_rest')).toBe('그 외 전부');
+    expect(budgetLabel('food')).toBe('식비');
   });
 
-  it('emergencyMonths: trusted, estimated, none', () => {
-    expect(emergencyMonths(3_000_000, 1_000_000, 0)).toEqual({ months: 3, estimated: false });
-    expect(emergencyMonths(3_000_000, null, 2_000_000)).toEqual({ months: 1.5, estimated: true });
-    expect(emergencyMonths(-500_000, 1_000_000, 0)).toEqual({ months: 0, estimated: false });
-    expect(emergencyMonths(3_000_000, null, 0)).toEqual({ months: null, estimated: false });
+  it('비상금 months are rounded down to 0.1 and never below 0', () => {
+    expect(floorMonths(3)).toBe(3);
+    expect(floorMonths(3_100_000 / 1_200_000)).toBe(2.5);
+    expect(floorMonths(0.29999)).toBe(0.2);
+    expect(floorMonths(-500_000 / 1_000_000)).toBe(0);
+    expect(floorMonths(Number.NaN)).toBe(0);
   });
 
   it('moneyBySelf leaves out selves with nothing', () => {

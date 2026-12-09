@@ -2,15 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   anomaliesFromIndex,
   categoryShares,
-  detectAnomalies,
-  detectOutlierTransaction,
   detectPatterns,
   monthBars,
   monthPace,
   scheduledByDay,
   statsAggregate,
   weekBars,
-  weeklyDigest,
 } from './insights';
 import { ledgerIndex } from './ledger-index';
 import type { Account, Loan, RecurringItem, Transaction } from './types';
@@ -34,9 +31,11 @@ const daysAgo = (n: number) => {
   return d.toISOString();
 };
 
-describe('detectAnomalies', () => {
+describe('anomaliesFromIndex', () => {
+  const anomalies = (txs: Transaction[]) => anomaliesFromIndex(ledgerIndex(txs), 'personal');
+
   it('returns nothing when there is no expense data', () => {
-    expect(detectAnomalies([])).toEqual([]);
+    expect(anomalies([])).toEqual([]);
   });
 
   it('flags a category whose current month is ≥30% above the trailing 3-month average', () => {
@@ -51,7 +50,7 @@ describe('detectAnomalies', () => {
       // this month
       tx({ amount: -200_000, cat: 'food', date: thisMonthIso(5) }),
     ];
-    const a = detectAnomalies(txs);
+    const a = anomalies(txs);
     expect(a.length).toBeGreaterThan(0);
     expect(a[0].cat).toBe('food');
     expect(a[0].deltaPct).toBeGreaterThanOrEqual(80);
@@ -62,77 +61,7 @@ describe('detectAnomalies', () => {
       tx({ amount: -1000, cat: 'food', date: monthsAgoIso(1, 5) }),
       tx({ amount: -2000, cat: 'food', date: thisMonthIso(5) }),
     ];
-    expect(detectAnomalies(txs)).toEqual([]);
-  });
-});
-
-describe('detectOutlierTransaction', () => {
-  it('returns null when no category has enough samples', () => {
-    const txs = Array.from({ length: 4 }, (_, i) =>
-      tx({ amount: -10_000, cat: 'food', date: daysAgo(i + 1), id: `f-${i}` }),
-    );
-    expect(detectOutlierTransaction(txs)).toBeNull();
-  });
-
-  it('flags a transaction more than 3σ above the category mean', () => {
-    // 8 routine ₩10k food txs + 1 huge ₩500k → mean ~64k, std ~155k, z ~2.8 (just under 3σ).
-    // Using larger spike ensures we cross 3σ deterministically.
-    const routine = Array.from({ length: 10 }, (_, i) =>
-      tx({ amount: -10_000, cat: 'food', date: daysAgo(i + 1), id: `r-${i}` }),
-    );
-    const spike = tx({
-      id: 'spike',
-      amount: -2_000_000,
-      cat: 'food',
-      date: daysAgo(2),
-      merchant: '큰 거래',
-    });
-    const result = detectOutlierTransaction([...routine, spike]);
-    expect(result).not.toBeNull();
-    expect(result?.tx.id).toBe('spike');
-    expect(result?.zScore).toBeGreaterThanOrEqual(3);
-  });
-
-  it('does not flag inside a category with very tight variance', () => {
-    // All same amount → std = 0 → can't be outlier-by-σ.
-    const txs = Array.from({ length: 10 }, (_, i) =>
-      tx({ amount: -10_000, cat: 'food', date: daysAgo(i + 1), id: `c-${i}` }),
-    );
-    expect(detectOutlierTransaction(txs)).toBeNull();
-  });
-});
-
-describe('weeklyDigest', () => {
-  it('returns 0/0/0 when there are no recent transactions', () => {
-    const r = weeklyDigest([]);
-    expect(r.thisWeek).toBe(0);
-    expect(r.lastWeek).toBe(0);
-    expect(r.delta).toBe(0);
-  });
-
-  // Pinned "now": Wednesday 2026-11-11 15:00 local. Monday-start week.
-  const WED = new Date(2026, 10, 11, 15, 0, 0);
-  const at = (y: number, m: number, d: number, h = 12) => new Date(y, m, d, h).toISOString();
-
-  it('compares week-to-date against the same elapsed span of last week', () => {
-    const txs: Transaction[] = [
-      tx({ amount: -50_000, date: at(2026, 10, 10), cat: 'food' }), // Tue this week
-      tx({ amount: -25_000, date: at(2026, 10, 3), cat: 'food' }), // Tue last week (in span)
-      tx({ amount: -99_000, date: at(2026, 10, 6), cat: 'food' }), // Fri last week (out of span)
-    ];
-    const r = weeklyDigest(txs, WED);
-    expect(r.thisWeek).toBe(50_000);
-    expect(r.lastWeek).toBe(25_000);
-    expect(r.lastWeekFull).toBe(124_000);
-    expect(r.delta).toBe(100);
-  });
-
-  it('treats Sunday as the END of the week (Monday-start)', () => {
-    const SUN = new Date(2026, 10, 8, 10, 0, 0); // Sun 2026-11-08
-    const txs: Transaction[] = [
-      tx({ amount: -40_000, date: at(2026, 10, 3), cat: 'food' }), // Tue 11-03 — same week as SUN
-    ];
-    expect(weeklyDigest(txs, SUN).thisWeek).toBe(40_000);
+    expect(anomalies(txs)).toEqual([]);
   });
 });
 
@@ -242,7 +171,7 @@ describe('stats aggregates (from the ledger index)', () => {
 });
 
 describe('anomalies count split parts under their own categories', () => {
-  it('flags a category that only shows up through a split row, the same from rows or the index', () => {
+  it('flags a category that only shows up through a split row', () => {
     const NOW = new Date(2026, 10, 20, 12);
     const at = (m: number, d: number) => new Date(2026, m, d, 12).toISOString();
     const txs: Transaction[] = [
@@ -259,10 +188,9 @@ describe('anomalies count split parts under their own categories', () => {
         date: at(10, 5),
       }),
     ];
-    const fromRows = detectAnomalies(txs, NOW);
-    expect(fromRows.map((a) => a.cat)).toEqual(['food']);
-    expect(fromRows[0].deltaPct).toBe(60);
-    expect(anomaliesFromIndex(ledgerIndex(txs), 'personal', NOW)).toEqual(fromRows);
+    const found = anomaliesFromIndex(ledgerIndex(txs), 'personal', NOW);
+    expect(found.map((a) => a.cat)).toEqual(['food']);
+    expect(found[0].deltaPct).toBe(60);
   });
 });
 

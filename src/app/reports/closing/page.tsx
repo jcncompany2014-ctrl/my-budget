@@ -26,7 +26,7 @@ import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import EmptyState from '@/components/ui/EmptyState';
 import { findAccount, useAllAccounts } from '@/lib/accounts';
-import { useBudgets } from '@/lib/budgets';
+import { useLedgerBudgets } from '@/lib/budgets';
 import { CATEGORIES } from '@/lib/categories';
 import { monthKeyOf, monthlyClosing, parseMonthKey, rowsOfMonth } from '@/lib/closing';
 import { downloadCSV, transactionsToCSV } from '@/lib/csv';
@@ -421,7 +421,7 @@ function MoneyFrame({ ym, now }: { ym: string; now: Date }) {
   const { tx } = useAllTransactions();
   const { accounts } = useAllAccounts();
   const { items: recurring } = useAllRecurring();
-  const { budgets } = useBudgets();
+  const { budgets } = useLedgerBudgets('personal');
   const { value: principles } = usePrinciples();
   const { value: history } = useNetWorthHistory();
   const { items: checks } = useMoneyChecks();

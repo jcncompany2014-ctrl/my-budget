@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { REST } from '@/lib/daily-allowance';
+import { REST_KEY } from '@/lib/budgets';
 import { ledgerIndex } from '@/lib/ledger-index';
 import {
   computeSkeleton,
-  FALLBACK_MONTHLY_SPEND,
   inMan,
   type SkeletonInput,
   type SkeletonRow,
@@ -212,24 +211,31 @@ describe('돈의 골격 · 비상금', () => {
       food: { limit: 500_000 },
       date: { limit: 500_000 },
       telecom: { limit: 100_000 },
-      [REST]: { limit: 200_000 },
+      [REST_KEY]: { limit: 200_000 },
+      // Another ledger's budget is not the personal plan.
+      biz_purchase: { limit: 9_000_000 },
     };
     const fromBudgets = find(computeSkeleton(input({ tx: thin, budgets })).rows, 'emergency');
     expect(fromBudgets?.estimate).toBe(true);
     expect(fromBudgets?.value).toBe('4.0개월치');
     expect(fromBudgets?.sub).toContain('월 130만 추정');
 
-    const fromCap = find(
-      computeSkeleton(
-        input({ tx: thin, principles: { ...DEFAULT_PRINCIPLES, spendCap: 2_600_000 } }),
-      ).rows,
-      'emergency',
-    );
-    expect(fromCap?.value).toBe('2.0개월치');
-    expect(fromCap?.estimate).toBe(true);
+    // The spending cap, when set, is the plan — budgets or not, as in the 돈 점검.
+    const cap = { ...DEFAULT_PRINCIPLES, spendCap: 2_600_000 };
+    for (const over of [{}, { budgets }]) {
+      const fromCap = find(
+        computeSkeleton(input({ tx: thin, principles: cap, ...over })).rows,
+        'emergency',
+      );
+      expect(fromCap?.value).toBe('2.0개월치');
+      expect(fromCap?.estimate).toBe(true);
+    }
 
-    const fallback = find(computeSkeleton(input({ tx: thin })).rows, 'emergency');
-    expect(fallback?.sub).toContain(`월 ${FALLBACK_MONTHLY_SPEND / 10_000}만 추정`);
+    // Neither a recorded month nor a plan: no figure, and no made-up month either.
+    const none = find(computeSkeleton(input({ tx: thin })).rows, 'emergency');
+    expect(none).toMatchObject({ value: '—', tone: 'muted' });
+    expect(none?.sub).toBe('목표 3 → 6개월 · 바로 쓸 돈 520만 · 한 달 지출 기록·예산 없음');
+    expect(none?.estimate).toBeUndefined();
   });
 
   it('shows — and why when there is no spendable account', () => {

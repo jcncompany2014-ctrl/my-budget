@@ -1,9 +1,20 @@
 import { isLocked, isSpendable } from '@/lib/account-kinds';
-import { personalBudgets } from '@/lib/daily-allowance';
+import {
+  type BudgetLine,
+  budgetLines,
+  budgetTotal,
+  budgetUsed,
+  fixedOn,
+  isThinMonth,
+  monthBudgetLines,
+  REST_KEY,
+} from '@/lib/budgets';
+import { dailyAllowance, fixedCosts } from '@/lib/daily-allowance';
 import { localDayKey, parseLocalDay } from '@/lib/dates';
+import { emergencyFund, floorMonths } from '@/lib/emergency';
 import { expandByCategory, fmtShort, isExpense } from '@/lib/format';
 import {
-  averageMonthlySpend,
+  dayAgg,
   type LedgerIndex,
   ledgerIndex,
   monthAgg,
@@ -73,15 +84,12 @@ export type SkeletonInput = {
   investmentValueOf: (a: Account) => number;
   principles: Principles;
   today: Date;
-  /** Budgets record — the spending estimate when no month was recorded well enough. */
+  /** Budgets record — with the spending cap, the plan when no month was recorded well enough. */
   budgets?: Readonly<Record<string, Budget>>;
   netWorthHistory?: NetWorthHistory;
   /** Live USD→KRW for dollar-priced 정기결제. */
   usdKrw?: number | null;
 };
-
-/** Monthly spending assumed when neither the ledger nor a budget or cap says otherwise. */
-export const FALLBACK_MONTHLY_SPEND = 1_300_000;
 
 /** 베팅 · 코인 거래소. '토토' also covers 스포츠토토. */
 const VOW = /토토|베트맨|betman|업비트|upbit|빗썸|bithumb|코인원|코빗|바이낸스|binance/i;
@@ -97,9 +105,6 @@ export function inMan(won: number): string {
 }
 
 const manPair = (a: number, b: number) => `${inMan(a)}/${inMan(b)}만`;
-
-/** Months to one decimal, rounded down — a runway is never overstated. */
-const monthsLabel = (m: number) => (m > 0 ? (Math.floor(m * 10) / 10).toFixed(1) : '0');
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
@@ -118,6 +123,8 @@ export type LedgerScan = {
   vow: { count: number; amount: number; keyword: string | null };
   /** Today's personal spending per category, splits expanded. */
   todayByCat: Map<string, number>;
+  /** This month's personal rows, in ledger order (rowsOfMonth(tx, 'personal', ym)). */
+  monthRows: Transaction[];
 };
 
 const scans = new WeakMap<readonly Transaction[], { day: string; scan: LedgerScan }>();
@@ -136,11 +143,13 @@ export function scanLedger(tx: readonly Transaction[], today: Date): LedgerScan 
   let amount = 0;
   const keywords = new Map<string, number>();
   const todayByCat = new Map<string, number>();
+  const monthRows: Transaction[] = [];
   for (const t of tx) {
     if (isDue(t)) reimburseDue -= t.amount;
     if ((t.scope ?? 'personal') !== 'personal') continue;
     const key = localDayKey(t.date);
     if (key.slice(0, 7) !== ym) continue;
+    monthRows.push(t);
     if (key === day && isExpense(t)) {
       for (const p of expandByCategory(t)) {
         todayByCat.set(p.cat, (todayByCat.get(p.cat) ?? 0) + Math.abs(p.amount));
@@ -164,9 +173,93 @@ export function scanLedger(tx: readonly Transaction[], today: Date): LedgerScan 
       keyword = kw;
     }
   }
-  const scan: LedgerScan = { reimburseDue, vow: { count, amount, keyword }, todayByCat };
+  const scan: LedgerScan = {
+    reimburseDue,
+    vow: { count, amount, keyword },
+    todayByCat,
+    monthRows,
+  };
   scans.set(tx, { day, scan });
   return scan;
+}
+
+/* ─── 이번 달 예산 (home) ─────────────────────────────────────────────── */
+
+export type HomeBudget = {
+  /** Today's personal spending, every category. */
+  spentToday: number;
+  /** Null without a personal budget. */
+  budget: {
+    /** Every line of the month (monthBudgetLines); the card shows the top few. */
+    lines: BudgetLine[];
+    used: number;
+    limit: number;
+    allowance: ReturnType<typeof dailyAllowance>;
+    /** Days with a row of the days gone by, when too few to trust (isThinMonth). */
+    thin: { recorded: number; elapsed: number } | null;
+  } | null;
+};
+
+/**
+ * The home budget card: this month's budget lines — the same ones 예산 and the
+ * 돈 점검 show — and "오늘 쓸 수 있는 돈" from them. Today's share of the lines
+ * is counted by the same rule as the month's, so what was used before today is
+ * the month less today. From the ledger index and the shared row pass.
+ */
+export function homeBudget(input: {
+  /** Every row, both ledgers — the store's own array (the caches key on it). */
+  tx: readonly Transaction[];
+  /** The personal budgets (budgetsFor(…, 'personal')). */
+  budgets: Readonly<Record<string, Budget>>;
+  /** Both ledgers' 정기결제. */
+  recurring: readonly RecurringItem[];
+  today: Date;
+  usdKrw?: number | null;
+}): HomeBudget {
+  const { tx, budgets, recurring, today, usdKrw } = input;
+  const idx = ledgerIndex(tx);
+  const day = localDayKey(today);
+  const spentToday = dayAgg(idx, 'personal', day).expense;
+  if (Object.keys(budgets).length === 0) return { spentToday, budget: null };
+  const ym = day.slice(0, 7);
+  const scan = scanLedger(tx, today);
+  const month = monthAgg(idx, 'personal', ym);
+  const { lines, fixed } = monthBudgetLines({
+    budgets,
+    scope: 'personal',
+    ym,
+    byCat: month.byCat,
+    rows: scan.monthRows,
+    items: recurring,
+    usdKrw,
+  });
+  if (lines.length === 0) return { spentToday, budget: null };
+  const used = budgetUsed(lines);
+  const limit = budgetTotal(lines);
+  const usedToday = budgetUsed(
+    budgetLines(budgets, scan.todayByCat, 'personal', fixedOn(fixed, day)),
+  );
+  const own = new Set(lines.filter((l) => l.key !== REST_KEY).map((l) => l.key));
+  const costs = fixedCosts({ items: recurring, own, paid: fixed.paid, today, usdKrw });
+  const allowance = dailyAllowance({
+    budgetTotal: limit,
+    spentBeforeToday: used - usedToday,
+    spentToday: usedToday,
+    reserved: costs.reserved,
+    chargedToday: costs.chargedToday,
+    now: today,
+  });
+  const elapsed = today.getDate();
+  return {
+    spentToday,
+    budget: {
+      lines,
+      used,
+      limit,
+      allowance,
+      thin: isThinMonth(month.days, elapsed) ? { recorded: month.days, elapsed } : null,
+    },
+  };
 }
 
 /* ─── Rows ───────────────────────────────────────────────────────────── */
@@ -192,38 +285,31 @@ function isAutoSaving(r: RecurringItem, ctx: Ctx): boolean {
   return r.scope === 'personal' && to.type === 'investment';
 }
 
-/** Months of spending the money I can spend today would last. */
+/**
+ * Months of spending the money I can spend today would last — the same
+ * figure the 돈 점검 shows (lib/emergency.ts), with fixed commitments on top.
+ */
 function emergencyRow(ctx: Ctx): SkeletonRow {
   const { principles, recurring, loans, budgets, today, usdKrw } = ctx.input;
   const base = { id: 'emergency', label: '비상금', href: '/wallet' } as const;
-  const spendables = ctx.personal.filter((a) => isSpendable(a, recurring));
-  if (spendables.length === 0) {
+  const fund = emergencyFund({
+    idx: ctx.idx,
+    accounts: ctx.input.accounts,
+    recurring,
+    budgets: budgets ?? {},
+    principles,
+    today,
+  });
+  if (fund.accounts === 0) {
     return { ...base, value: '—', sub: '바로 쓸 계좌가 없어요', tone: 'muted' };
   }
-  const cash = spendables.reduce((s, a) => s + a.balance, 0);
-  // A card bill will be paid from that cash.
-  const cardOwed = ctx.personal.reduce(
-    (s, a) => (a.type === 'card' && a.balance < 0 ? s - a.balance : s),
-    0,
-  );
-  const spendable = cash - cardOwed;
-
-  const measured = averageMonthlySpend(ctx.idx, 'personal', { today });
-  const estimate = !measured || !(measured.avg > 0);
-  let monthly = measured && !estimate ? measured.avg : 0;
-  if (estimate) {
-    const budgetTotal = Object.values(personalBudgets(budgets ?? {})).reduce(
-      (s, b) => s + b.limit,
-      0,
-    );
-    monthly =
-      budgetTotal > 0
-        ? budgetTotal
-        : principles.spendCap > 0
-          ? principles.spendCap
-          : FALLBACK_MONTHLY_SPEND;
+  const { spendable, monthly, months } = fund;
+  const { floor, target } = principles.emergency;
+  const parts = [`목표 ${floor} → ${target}개월`, `바로 쓸 돈 ${fmtShort(spendable)}`];
+  if (monthly === null || months === null) {
+    parts.push('한 달 지출 기록·예산 없음');
+    return { ...base, value: '—', sub: parts.join(' · '), tone: 'muted' };
   }
-  const months = spendable / monthly;
 
   // Fixed commitments on top: savings transfers out of this cash, and loan
   // instalments unless the recorded months already carry them as spending.
@@ -235,12 +321,10 @@ function emergencyRow(ctx: Ctx): SkeletonRow {
       fixed += monthlyKRW(r, usdKrw);
     }
   }
-  const loansRecorded =
-    !estimate &&
-    !!measured?.months.some((ym) => {
-      const byCat = monthAgg(ctx.idx, 'personal', ym).byCat;
-      return (byCat.get('loan_payment') ?? 0) + (byCat.get('loan_principal') ?? 0) > 0;
-    });
+  const loansRecorded = fund.measured.some((ym) => {
+    const byCat = monthAgg(ctx.idx, 'personal', ym).byCat;
+    return (byCat.get('loan_payment') ?? 0) + (byCat.get('loan_principal') ?? 0) > 0;
+  });
   if (!loansRecorded) {
     for (const l of loans) {
       if (l.scope !== 'personal' || !(l.remaining > 0) || isOwnerLoanDebt(l)) continue;
@@ -248,20 +332,17 @@ function emergencyRow(ctx: Ctx): SkeletonRow {
     }
   }
 
-  const { floor, target } = principles.emergency;
-  const shown = monthsLabel(months);
-  const parts = [`목표 ${floor} → ${target}개월`, `바로 쓸 돈 ${fmtShort(spendable)}`];
   if (fixed > 0) {
-    const withFixed = monthsLabel(spendable / (monthly + fixed));
-    if (withFixed !== shown) parts.push(`고정 지출까지 ${withFixed}개월`);
+    const withFixed = floorMonths(spendable / (monthly + fixed));
+    if (withFixed !== months) parts.push(`고정 지출까지 ${withFixed.toFixed(1)}개월`);
   }
-  if (estimate) parts.push(`월 ${fmtShort(monthly)} 추정`);
+  if (fund.estimated) parts.push(`월 ${fmtShort(monthly)} 추정`);
   return {
     ...base,
-    value: `${shown}개월치`,
+    value: `${months.toFixed(1)}개월치`,
     sub: parts.join(' · '),
     tone: months < floor ? 'warn' : months >= target ? 'ok' : 'muted',
-    ...(estimate ? { estimate: true } : {}),
+    ...(fund.estimated ? { estimate: true } : {}),
   };
 }
 

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useMemo } from 'react';
 import MonthLine from '@/components/home/MonthLine';
 import { useAllAccounts } from '@/lib/accounts';
-import { useBudgets } from '@/lib/budgets';
+import { useLedgerBudgets } from '@/lib/budgets';
 import { useAllCreditLines } from '@/lib/credit-lines';
 import { todayKey } from '@/lib/dates';
 import { fmtShort } from '@/lib/format';
@@ -44,7 +44,8 @@ export default function SkeletonCard() {
   const { items: investments, ready: investmentsReady } = useInvestments();
   const { items: creditLines, ready: creditLinesReady } = useAllCreditLines();
   const { value: principles } = usePrinciples();
-  const { budgets } = useBudgets();
+  // The personal plan, as the 돈 점검 reads it, whichever ledger is on screen.
+  const { budgets } = useLedgerBudgets('personal');
   const { value: history } = useNetWorthHistory();
   const day = todayKey();
   // One Date per day: a fresh one every render would defeat the memo below.

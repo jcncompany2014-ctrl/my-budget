@@ -19,7 +19,7 @@ import {
   shownBalance,
   storedBalance,
 } from '@/lib/balance-check';
-import { useBudgets } from '@/lib/budgets';
+import { REST_KEY, useLedgerBudgets } from '@/lib/budgets';
 import { daysUntilKey, localDayKey } from '@/lib/dates';
 import { selfName } from '@/lib/five-selves';
 import { fmt, fmtShort } from '@/lib/format';
@@ -38,7 +38,6 @@ import {
   type MoneySnapshot,
   monthLabel,
   nextTaxDates,
-  REST_KEY,
   snapshotOf,
   summaryRows,
   useMoneyChecks,
@@ -99,7 +98,8 @@ function CheckPage() {
   const { items: recurring, update: updateRecurring } = useAllRecurring();
   const { items: holds } = useHolds();
   const { items: loans } = useLoans();
-  const { budgets } = useBudgets();
+  // The personal budgets, as home shows them, whichever ledger is on screen.
+  const { budgets } = useLedgerBudgets('personal');
   const { value: principles } = usePrinciples();
   const { value: history } = useNetWorthHistory();
   const { items: checks, set: setChecks } = useMoneyChecks();
