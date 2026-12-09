@@ -68,13 +68,6 @@ export default function ClaudeLinkPage() {
               기기 코드 {status.code} · {fmtWhen(status.at)} 확인
             </p>
           )}
-          <p
-            className="mt-3"
-            style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', lineHeight: 1.6 }}
-          >
-            가계부 데이터의 사본이 내 Supabase에 올라가고, Claude가 대화에서 요청받은 수정을 이
-            기기로 보내요. 승인 전에는 아무것도 올라가지 않아요.
-          </p>
         </div>
       </section>
 

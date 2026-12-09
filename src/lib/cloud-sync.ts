@@ -21,6 +21,7 @@ import {
   createValueStore,
   readStorageValue,
   removeStorageValue,
+  writeStorageText,
   writeStorageValue,
 } from '@/lib/store-factory';
 import { TAXPAYER_LABEL } from '@/lib/taxpayer';
@@ -356,7 +357,9 @@ type Undo =
    */
   | { kind: 'list'; key: string; before: Item[]; after: Item[]; byRows: boolean }
   /** A whole value; `before` is its stored text, null when there was none. */
-  | { kind: 'value'; key: string; before: string | null; after: unknown };
+  | { kind: 'value'; key: string; before: string | null; after: unknown }
+  /** A value kept as plain text (a generator's last run); `before` null when there was none. */
+  | { kind: 'text'; key: string; before: string | null; after: string };
 
 /**
  * Totals the ledger's rows keep moving. A hand edit to one is undone as the
@@ -369,6 +372,12 @@ const RUNNING: Record<string, readonly string[]> = {
 
 /** The lists the generators below write besides the ledger. */
 const GENERATED = [KEYS.accounts, KEYS.loans, KEYS.recurring] as const;
+/**
+ * Their last runs, plain text: what an item saved without its own cursor
+ * counts from. Left moved after an undo, a payment the undo took out for such
+ * an item would never be posted again.
+ */
+const LAST_RUNS = [KEYS.autoRecurringLast, KEYS.autoLoanLast] as const;
 
 /** Run the generators — and keep what they wrote, so an undo takes that back too. */
 function generate(): Undo[] {
@@ -378,8 +387,15 @@ function generate(): Undo[] {
     gen: keyGeneration(key),
     raw: window.localStorage.getItem(key),
   }));
+  const runs = LAST_RUNS.map((key) => ({ key, before: window.localStorage.getItem(key) }));
   each([ensureAutoRecurring, ensureAutoLoanPayment, ensureAutoCardPayment]);
   const out: Undo[] = [];
+  for (const r of runs) {
+    const after = window.localStorage.getItem(r.key);
+    if (after !== null && after !== r.before) {
+      out.push({ kind: 'text', key: r.key, before: r.before, after });
+    }
+  }
   for (const l of lists) {
     if (keyGeneration(l.key) === l.gen) continue;
     out.push({
@@ -483,6 +499,13 @@ function undoStep(u: Undo) {
       changed = true;
     }
     if (changed) writeStorageValue(u.key, next);
+    return;
+  }
+  if (u.kind === 'text') {
+    // A generator that has run again since moved it on: that run stands.
+    if (window.localStorage.getItem(u.key) !== u.after) return;
+    if (u.before === null) removeStorageValue(u.key);
+    else writeStorageText(u.key, u.before);
     return;
   }
   // A value written over since keeps what was written.

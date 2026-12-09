@@ -4,7 +4,7 @@
  * is the app itself — this keeps a copy of it.
  *
  *   /_next/static/*   cache-first   (file names carry a content hash)
- *   page navigations  network-first, the saved copy when offline or after 2.5 s
+ *   page navigations  network-first, the saved copy when offline, on a 5xx or after 2.5 s
  *   /api/*, other origins, non-GET   untouched
  *
  * Plain JS on purpose: it is served as-is from /public, outside the bundler.
@@ -157,9 +157,10 @@ async function navigate(event) {
   const saved = await (await caches.open(PAGES)).match(pageKey(url));
   if (!saved) return fresh.catch(() => offlinePage());
   // Online, the network answers long before the timer. On a dead or crawling
-  // connection the saved copy opens instead of a blank screen.
+  // connection, or a server answering with an error of its own (5xx), the
+  // saved copy opens instead of a blank or broken screen.
   return Promise.race([
-    fresh.catch(() => saved),
+    fresh.then((res) => (res.status >= 500 ? saved : res)).catch(() => saved),
     new Promise((resolve) => setTimeout(() => resolve(saved), NAV_TIMEOUT_MS)),
   ]);
 }
