@@ -12,10 +12,10 @@ import DecimalInput from '@/components/ui/DecimalInput';
 import EmptyState from '@/components/ui/EmptyState';
 import { IconDisplay, IconPicker } from '@/components/ui/IconPicker';
 import Sheet from '@/components/ui/Sheet';
-import { useAccounts } from '@/lib/accounts';
+import { linkMissing, useAccounts } from '@/lib/accounts';
 import { parseLocalDay, todayKey } from '@/lib/dates';
 import { fmt, fmtShort } from '@/lib/format';
-import { changedFields, savedLoan } from '@/lib/loan-edit';
+import { changedFields, loanProgress, savedLoan } from '@/lib/loan-edit';
 import {
   computeMonthlyPayment,
   nextLoanDue,
@@ -115,15 +115,18 @@ export default function LoansPage() {
         ) : (
           <div className="space-y-2">
             {list.map((l) => {
-              const paid = Math.max(0, l.principal - l.remaining);
-              const pct = l.principal > 0 ? Math.round((paid / l.principal) * 100) : 0;
+              // An owner loan repaid past zero is no debt: 초과 상환.
+              const { paid, pct, over } = loanProgress(l);
               const every = paymentEvery(l);
               const periodInterest = ((l.remaining * (l.rate / 100)) / 12) * every;
               // No rate, no term: it is repaid on 정산 with the 사업자 대여금.
               const owner = isOwnerLoanDebt(l);
-              // Auto payment waits while the account it is paid from is gone.
+              // Its 출금 계좌 is gone, or now the other ledger's: auto payment
+              // waits; switched off (a move does that), it is to be chosen again.
+              const gone = !owner && linkMissing(l, allAccounts);
+              const waiting = gone && !!l.autoPayment;
               const noAccount =
-                !owner && !!l.autoPayment && !allAccounts.some((a) => a.id === l.linkedAccountId);
+                !owner && (gone ? !l.autoPayment : !!l.autoPayment && !l.linkedAccountId);
               return (
                 <button
                   key={l.id}
@@ -166,20 +169,36 @@ export default function LoansPage() {
                           ? `${l.lender || '대표'} · 정산`
                           : `${l.lender} · 연 ${l.rate}% · ${l.termMonths}개월`}
                       </p>
+                      {waiting && (
+                        <p
+                          className="truncate"
+                          style={{ color: 'var(--color-danger)', fontSize: 11, fontWeight: 700 }}
+                        >
+                          연결 계좌를 다시 골라 주세요
+                        </p>
+                      )}
                     </div>
                     <div className="text-right">
                       <p
                         className="tnum tracking-tight"
                         style={{
-                          color: 'var(--color-danger)',
+                          color: over > 0 ? 'var(--color-text-1)' : 'var(--color-danger)',
                           fontSize: 18,
                           fontWeight: 900,
                           letterSpacing: '-0.025em',
                           lineHeight: 1.1,
                         }}
                       >
-                        −{fmt(l.remaining)}
+                        {over > 0 ? fmt(over) : `−${fmt(l.remaining)}`}
                       </p>
+                      {over > 0 && (
+                        <p
+                          className="mt-0.5"
+                          style={{ color: 'var(--color-text-3)', fontSize: 10, fontWeight: 600 }}
+                        >
+                          초과 상환
+                        </p>
+                      )}
                       {!owner && (
                         <p
                           className="tnum mt-0.5"
@@ -313,13 +332,16 @@ function LoanEditor({
     [draft, isNew, loan.autoPayment, openedAt],
   );
   const due = nextLoanDue(asSaved);
+  // Paid from an account of the loan's own ledger (`accounts`): one gone, or
+  // now the other ledger's, is to be chosen again.
+  const linked = accounts.some((a) => a.id === draft.linkedAccountId);
   const valid =
     draft.name.trim().length > 0 &&
     draft.principal > 0 &&
     (owner ||
       (draft.termMonths > 0 &&
         // Auto payment silently never posts without both.
-        (!draft.autoPayment || (!!draft.paymentDay && !!draft.linkedAccountId))));
+        (!draft.autoPayment || (!!draft.paymentDay && linked))));
 
   // A stored payment that merely equals the formula keeps following it when the
   // terms change; one the user typed (an interest-only loan, a rounded bank figure) stays.
@@ -456,6 +478,7 @@ function LoanEditor({
           monthly={monthly}
           due={due}
           accounts={accounts}
+          askLink={!!loan.linkedAccountId && !accounts.some((a) => a.id === loan.linkedAccountId)}
         />
       )}
 
@@ -518,6 +541,7 @@ function BankTerms({
   monthly,
   due,
   accounts,
+  askLink,
 }: {
   draft: Loan;
   setDraft: (l: Loan) => void;
@@ -526,7 +550,13 @@ function BankTerms({
   monthly: number;
   due: ReturnType<typeof nextLoanDue>;
   accounts: ReturnType<typeof useAccounts>['accounts'];
+  /** The loan came with an 출금 계좌 to choose again: the field stays while it is edited. */
+  askLink: boolean;
 }) {
+  // The 출금 계좌 is one of this ledger's `accounts`; one set but gone, or now
+  // the other ledger's (a move turns auto payment off), is to be chosen again.
+  const linked = accounts.some((a) => a.id === draft.linkedAccountId);
+  const relink = !!draft.linkedAccountId && !linked;
   return (
     <>
       <Field label="납부 주기">
@@ -656,12 +686,12 @@ function BankTerms({
                     autoPayment: true,
                     paymentDay:
                       draft.paymentDay ?? (Number(draft.startDate.slice(8, 10)) || undefined),
-                    linkedAccountId:
-                      draft.linkedAccountId ??
-                      (
-                        accounts.find((a) => a.main && a.type === 'bank') ??
-                        accounts.find((a) => a.type === 'bank')
-                      )?.id,
+                    linkedAccountId: linked
+                      ? draft.linkedAccountId
+                      : (
+                          accounts.find((a) => a.main && a.type === 'bank') ??
+                          accounts.find((a) => a.type === 'bank')
+                        )?.id,
                   },
             )
           }
@@ -677,7 +707,7 @@ function BankTerms({
         </button>
       </Field>
 
-      {draft.autoPayment && (
+      {(draft.autoPayment || askLink) && (
         <>
           <Field label="출금 계좌">
             <div className="flex gap-2 overflow-x-auto pb-1">
@@ -704,6 +734,11 @@ function BankTerms({
                 })
               )}
             </div>
+            {relink && (
+              <p className="mt-1.5 text-xs font-bold" style={{ color: 'var(--color-danger)' }}>
+                연결 계좌를 다시 골라 주세요
+              </p>
+            )}
           </Field>
         </>
       )}

@@ -22,7 +22,7 @@ import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import EmptyState from '@/components/ui/EmptyState';
 import Sheet from '@/components/ui/Sheet';
-import { isLocked } from '@/lib/account-kinds';
+import { isLocked, offersTarget } from '@/lib/account-kinds';
 import {
   addLentAccount,
   canLendFrom,
@@ -429,10 +429,8 @@ function AccountEditor({
   const balanceFor = (type: AccountType, balance: number) =>
     type === 'card' ? -Math.abs(balance) : draft.type === 'card' ? Math.abs(balance) : balance;
   const canLock = draft.type === 'bank' || draft.type === 'investment';
-  // 사업 여유비 is kept in the business account — a bank, or the seed 통장 kept as cash.
-  const canTarget =
-    draft.type === 'investment' ||
-    ((draft.type === 'bank' || draft.type === 'cash') && draft.scope === 'business');
+  // 사업 여유비 is in 원칙, not a target on a business 통장.
+  const canTarget = offersTarget(draft);
   const locked = canLock && isLocked(draft, recurring);
   // Money lent to my own business: settled on 정산, counted once with what the business owes me.
   const canOwnerLoan = draft.type === 'receivable' && draft.scope === 'personal';
@@ -720,7 +718,7 @@ function AccountEditor({
               const n = Number(e.target.value.replace(/[^0-9]/g, '')) || 0;
               setDraft({ ...draft, target: n > 0 ? n : undefined });
             }}
-            placeholder={draft.type === 'investment' ? '예) 10,000,000' : '예) 3,700,000'}
+            placeholder="예) 10,000,000"
             className="tnum h-12 w-full rounded-xl px-4 text-[15px] font-medium outline-none"
             style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
           />

@@ -41,6 +41,13 @@ export function isLocked(a: Account, recurring: readonly RecurringItem[]): boole
   );
 }
 
+/**
+ * Whether an account offers a 목표 금액: an investment account works toward
+ * one. The business's 여유비 is a principle (원칙 · 사업 여유비), not a
+ * target on one of its accounts; one typed there before is not read.
+ */
+export const offersTarget = (a: Pick<Account, 'type'>) => a.type === 'investment';
+
 /** Money that can be spent today: bank and cash accounts that are not locked. */
 export function isSpendable(a: Account, recurring: readonly RecurringItem[]): boolean {
   return (a.type === 'bank' || a.type === 'cash') && !isLocked(a, recurring);

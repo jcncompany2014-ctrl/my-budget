@@ -107,6 +107,18 @@ const gainOf = (b: Bucket | undefined) =>
 export const countsDeposit = (a: Pick<Account, 'depositConfirmed'>) => a.depositConfirmed === true;
 
 /**
+ * Whether the 예수금 check of an investment account with holdings (`deposit`)
+ * starts with an empty field. Until the 예수금 was confirmed, the balance may
+ * be the account's whole value typed before the holdings were linked: shown
+ * as the figure to confirm, one reflexive 맞아요 would make it count beside
+ * the holdings again. The check then waits for a typed figure.
+ */
+export const depositStartsBlank = (
+  a: Pick<Account, 'balance' | 'depositConfirmed'>,
+  deposit: boolean,
+) => deposit && !countsDeposit(a) && Math.round(a.balance) !== 0;
+
+/**
  * Book value of the business's 설비 (biz_capex) on `today`: each month's
  * purchases less straight-line depreciation over `years` — the estimate the
  * 종소세 tab charges (depreciationIn): cost ÷ (years × 12) for every month

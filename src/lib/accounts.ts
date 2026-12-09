@@ -152,6 +152,19 @@ export const billingLinkMissing = (card: Account, accounts: readonly Account[]) 
   );
 
 /**
+ * A loan's or 마이너스 통장's 출금 계좌 that is set but is no account of its
+ * own ledger: deleted, never synced here, or moved to the other ledger. The
+ * screens ask for one to be chosen again; an auto payment from an account
+ * that is gone is held until then.
+ */
+export const linkMissing = (
+  item: { scope: Scope; linkedAccountId?: string },
+  accounts: readonly Account[],
+) =>
+  !!item.linkedAccountId &&
+  !accounts.some((a) => a.id === item.linkedAccountId && a.scope === item.scope);
+
+/**
  * What points at account `id`: cards whose bills it pays, loans and credit
  * lines paid from it, holdings kept in it. Deleting it leaves those links
  * waiting for another account.

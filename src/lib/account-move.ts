@@ -20,6 +20,8 @@ import type {
   Account,
   CustomCategory,
   Investment,
+  LineOfCredit,
+  Loan,
   RecurringItem,
   Scope,
   Transaction,
@@ -75,16 +77,23 @@ export function confirmedDays(
 }
 
 /**
- * Whether money lent on `day` ('YYYY-MM-DD') can be taken out of an account
- * now: lent today, or after the account's balance was last confirmed
- * (`confirmed`, from confirmedDays). A balance confirmed since — or never —
- * may already be without it, and taking it out again counts it twice.
+ * Whether money lent on `day` ('YYYY-MM-DD'; none is now) can be taken out of
+ * an account now: lent after the account's balance was last confirmed
+ * (`confirmed`, from confirmedDays), or today from one never confirmed. A
+ * balance confirmed since — or never, for money lent before today — may
+ * already be without it, and taking it out again counts it twice. So may one
+ * confirmed earlier today: its check (checkedAt or 잔액 보정) and the money
+ * leaving both came before now, in an order nothing records.
  */
-export const canLendFrom = (
+export function canLendFrom(
   day: string | undefined,
   confirmed: string | undefined,
   today: string = todayKey(),
-) => !day || day >= today || (!!confirmed && confirmed < day);
+): boolean {
+  const lent = day ?? today;
+  if (lent > today) return true;
+  return confirmed ? confirmed < lent : lent === today;
+}
 
 /** Filed the same way in both ledgers (잔액 보정, 대출 이자): they keep their category. */
 const KEEP_CATS = new Set(['adjust', 'loan_payment']);
@@ -104,19 +113,33 @@ const TRANSFER_CATS = new Set([
   'owner_pay',
 ]);
 
+/** 설비 and 보증금: business money that is no cost there — paid out by me, it is spent. */
+const ASSET_CATS = new Set(['biz_capex', 'biz_deposit']);
+
 /**
  * `cat` as ledger `scope` files it. One of that ledger is kept, a loan's
- * principal is that ledger's. Money that only moves (이체, 저축, 출자, 설비 …)
- * stays out of spending and income: a plain 이체. Money in under an income
- * category is no sale (이자, 환급, 월급):
- * 영업외 수익 for the business, 기타 수입 for me. Spending — or a refund of it
- * — gets that ledger's category from my rules and history, else 기타.
+ * principal is that ledger's. Money that only moves (이체, 저축, 출자 …) stays
+ * out of spending and income: a plain 이체. Money in under an income category
+ * is no sale (이자, 월급): 영업외 수익 for the business, 기타 수입 for me.
+ * Spending gets that ledger's category from my rules and history, else 기타 —
+ * so does a 환불 (환급·환불), which nets against the spending it gives back,
+ * and 설비 · 보증금 the row paid out of what is now my account (`spent`: a
+ * lone outflow, not a leg of a transfer).
  */
-function refile(cat: string, merchant: string, scope: Scope, ctx: ImportContext): string {
+function refile(
+  cat: string,
+  merchant: string,
+  scope: Scope,
+  ctx: ImportContext,
+  spent = false,
+): string {
   if (KEEP_CATS.has(cat)) return cat;
   if (cat === PRINCIPAL.personal || cat === PRINCIPAL.business) return PRINCIPAL[scope];
   const known = CATEGORIES[cat] ?? ctx.customCategories.find((c) => c.id === cat);
   if (known?.scope === scope) return cat;
+  if (cat === 'refund' || (spent && ASSET_CATS.has(cat))) {
+    return resolveCategory(merchant, scope, ctx);
+  }
   // 영업외 수익 is transfer-like only so it stays out of the P&L: it is income.
   if (cat !== 'biz_nonop' && !isSpendingCategory(cat)) {
     return scope === 'business' ? 'biz_transfer' : 'transfer';
@@ -146,7 +169,10 @@ function inLedger(a: Account, scope: Scope, accounts: readonly Account[]): Accou
 export type LedgerMove = {
   /** Rows of the account that changed ledger. */
   moved: number;
-  /** Puts the account, its rows, its holdings, its 정기결제 and the cards it paid back. */
+  /**
+   * Puts the account, its rows, its holdings, its 정기결제 and the cards,
+   * loans and 마이너스 통장 it paid back.
+   */
   undo: () => void;
 };
 
@@ -179,13 +205,15 @@ export function moveAccountToLedger(id: string, scope: Scope): LedgerMove | null
   /** One row of the account, filed for the new ledger — or as it was, when it comes back. */
   const fileRow = (t: Transaction) => {
     const was = t.beforeMove;
+    // Money paid out, not to another account of mine.
+    const spent = !t.transferPairId && t.amount < 0;
     if (was && was.from === scope) {
       const splits = t.splits?.map((s, i) => ({
         ...s,
         cat:
           was.splits?.length === t.splits?.length
             ? (was.splits?.[i] ?? s.cat)
-            : refile(s.cat, t.merchant, was.scope, ctx),
+            : refile(s.cat, t.merchant, was.scope, ctx, spent),
       }));
       edit(t, {
         scope: was.scope,
@@ -213,8 +241,11 @@ export function moveAccountToLedger(id: string, scope: Scope): LedgerMove | null
       }
       return;
     }
-    const cat = refile(t.cat, t.merchant, scope, ctx);
-    const splits = t.splits?.map((s) => ({ ...s, cat: refile(s.cat, t.merchant, scope, ctx) }));
+    const cat = refile(t.cat, t.merchant, scope, ctx, spent);
+    const splits = t.splits?.map((s) => ({
+      ...s,
+      cat: refile(s.cat, t.merchant, scope, ctx, spent),
+    }));
     const same =
       own === scope &&
       cat === t.cat &&
@@ -247,10 +278,12 @@ export function moveAccountToLedger(id: string, scope: Scope): LedgerMove | null
       const toAcc = inn && byId.get(inn.acc);
       // A transfer is re-read from its two accounts: one that now crosses the
       // ledgers is 출자 or 대표 인출, one that no longer does is a plain 이체.
+      // A leg filed on its own on the way out (a 보증금 leg) comes back as it was.
       if (
         pair.length === 2 &&
         !pairId.startsWith('settle-') &&
         pair.every((t) => TRANSFER_CATS.has(t.cat)) &&
+        !pair.some((t) => t.acc === id && t.beforeMove?.from === scope) &&
         out &&
         inn &&
         fromAcc &&
@@ -298,11 +331,42 @@ export function moveAccountToLedger(id: string, scope: Scope): LedgerMove | null
     ]);
   }
 
+  // Loans and 마이너스 통장 paid from it, left in the other ledger: the same —
+  // no auto payment across the ledgers; each asks for its 출금 계좌 again (linkMissing).
+  const loans = readStorageValue<Loan[]>(KEYS.loans, []);
+  const loansBack = new Map<string, Pick<Loan, 'autoPayment'>>();
+  for (const l of loans) {
+    if (l.linkedAccountId === id && l.scope !== scope && l.autoPayment) {
+      loansBack.set(l.id, { autoPayment: l.autoPayment });
+    }
+  }
+  const lines = readStorageValue<LineOfCredit[]>(KEYS.creditLines, []);
+  const linesBack = new Map<string, Pick<LineOfCredit, 'autoInterest' | 'postedThrough'>>();
+  for (const l of lines) {
+    if (l.linkedAccountId === id && l.scope !== scope && (l.autoInterest || l.postedThrough)) {
+      linesBack.set(l.id, { autoInterest: l.autoInterest, postedThrough: l.postedThrough });
+    }
+  }
+
   updateAccount(id, changedFields(account, next));
   for (const [cardId] of cardsBack) {
     updateAccount(cardId, { autoBilling: undefined, billingPostedThrough: undefined });
   }
   updateTransactions(edits);
+  if (loansBack.size > 0) {
+    writeStorageValue(
+      KEYS.loans,
+      loans.map((l) => (loansBack.has(l.id) ? { ...l, autoPayment: undefined } : l)),
+    );
+  }
+  if (linesBack.size > 0) {
+    writeStorageValue(
+      KEYS.creditLines,
+      lines.map((l) =>
+        linesBack.has(l.id) ? { ...l, autoInterest: undefined, postedThrough: undefined } : l,
+      ),
+    );
+  }
 
   // Holdings kept in an investment account go with it.
   const investments = readStorageValue<Investment[]>(KEYS.investments, []);
@@ -329,7 +393,7 @@ export function moveAccountToLedger(id: string, scope: Scope): LedgerMove | null
     writeStorageValue(
       KEYS.recurring,
       recurring.map((r) =>
-        itemsBack.has(r.id) ? { ...r, scope, cat: refile(r.cat, r.name, scope, ctx) } : r,
+        itemsBack.has(r.id) ? { ...r, scope, cat: refile(r.cat, r.name, scope, ctx, !r.toAcc) } : r,
       ),
     );
   }
@@ -340,6 +404,26 @@ export function moveAccountToLedger(id: string, scope: Scope): LedgerMove | null
       updateAccount(id, changedFields(next, account));
       for (const [cardId, patch] of cardsBack) updateAccount(cardId, patch);
       updateTransactions(back);
+      if (loansBack.size > 0) {
+        const now = readStorageValue<Loan[]>(KEYS.loans, []);
+        writeStorageValue(
+          KEYS.loans,
+          now.map((l) => {
+            const was = loansBack.get(l.id);
+            return was ? { ...l, ...was } : l;
+          }),
+        );
+      }
+      if (linesBack.size > 0) {
+        const now = readStorageValue<LineOfCredit[]>(KEYS.creditLines, []);
+        writeStorageValue(
+          KEYS.creditLines,
+          now.map((l) => {
+            const was = linesBack.get(l.id);
+            return was ? { ...l, ...was } : l;
+          }),
+        );
+      }
       if (carried.size > 0) {
         const now = readStorageValue<Investment[]>(KEYS.investments, []);
         writeStorageValue(
