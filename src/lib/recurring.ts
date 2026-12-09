@@ -5,7 +5,7 @@ import { useMode } from '@/components/ModeProvider';
 import { parseLocalDay } from '@/lib/dates';
 import { KEYS } from '@/lib/storage-keys';
 import { createListStore } from '@/lib/store-factory';
-import type { RecurringItem, Scope } from '@/lib/types';
+import type { Account, RecurringItem, Scope } from '@/lib/types';
 
 export const useAllRecurring = createListStore<RecurringItem>(KEYS.recurring, [], {
   validate: (data) =>
@@ -128,3 +128,101 @@ export function monthlyKRW(
 
 /** The app posts this item itself (자동이체). Card-paid and bundled items are only expected. */
 export const postsItself = (item: Pick<RecurringItem, 'mode'>) => (item.mode ?? 'post') === 'post';
+
+export type RecurringMode = NonNullable<RecurringItem['mode']>;
+
+/** 기록 방식, with the default for items saved before it existed. */
+export const modeOf = (item: Pick<RecurringItem, 'mode'>): RecurringMode => item.mode ?? 'post';
+
+/** A new item's 기록 방식: a card charge is recorded by the card notice, anything else by the app. */
+export const defaultModeFor = (account?: Pick<Account, 'type'>): RecurringMode =>
+  account?.type === 'card' ? 'card' : 'post';
+
+/**
+ * 구독: what 구독 정리 reviews — filed under 구독, or paid by card or bundled
+ * into another bill. Money moved into savings (적금 · 청약 · 공제) never is.
+ */
+export const isSubscription = (item: Pick<RecurringItem, 'cat' | 'mode' | 'toAcc'>) =>
+  !item.toAcc && (item.cat === 'subs' || item.mode === 'card' || item.mode === 'none');
+
+/** Yearly cost in won. */
+export const yearlyKRW = (
+  item: Pick<RecurringItem, 'amount' | 'usd' | 'everyMonths'>,
+  usdKrw?: number | null,
+) => monthlyKRW(item, usdKrw) * 12;
+
+/** '$48', '$9.99'. */
+export function usdLabel(usd: number): string {
+  return `$${usd.toLocaleString('en-US', {
+    minimumFractionDigits: Number.isInteger(usd) ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+/** '매월 14일' · '매년 3월 14일'. */
+export function cycleLabel(item: Pick<RecurringItem, 'day' | 'everyMonths' | 'month'>): string {
+  if ((item.everyMonths ?? 1) === 12) {
+    return item.month ? `매년 ${item.month}월 ${item.day}일` : `매년 ${item.day}일`;
+  }
+  return `매월 ${item.day}일`;
+}
+
+/**
+ * Occurrences the generator still has to settle: this month and the two
+ * before it (a long absence is not backfilled further), at or before `now`,
+ * after the item's cursor `settledMs`, while the item was running. Oldest first.
+ */
+export function dueOccurrences(
+  item: Pick<RecurringItem, 'day' | 'everyMonths' | 'month' | 'until' | 'cancelledAt'>,
+  now: Date,
+  settledMs: number,
+  monthsBack = 2,
+): Date[] {
+  const out: Date[] = [];
+  for (let k = monthsBack; k >= 0; k--) {
+    const d = occurrenceIn(item.day, now.getFullYear(), now.getMonth() - k);
+    if (!runsInMonth(item, d.getMonth())) continue;
+    if (d.getTime() > now.getTime() || d.getTime() <= settledMs) continue;
+    if (!isActiveAt(item, d)) continue;
+    out.push(d);
+  }
+  return out;
+}
+
+export type RecurringTotals = {
+  /** 구독 (isSubscription), still running: per month and per year. */
+  subsMonthly: number;
+  subsYearly: number;
+  /** Transfers into savings (toAcc), per month. */
+  savingMonthly: number;
+  /** Everything else still running (자동이체 bills), per month. */
+  otherMonthly: number;
+  /** A dollar item was priced at the fallback rate — the totals are estimates. */
+  estimated: boolean;
+};
+
+/** What the items still running at `at` cost, split the way the recurring screen shows it. */
+export function recurringTotals(
+  items: readonly RecurringItem[],
+  usdKrw: number | null,
+  at = new Date(),
+): RecurringTotals {
+  const out: RecurringTotals = {
+    subsMonthly: 0,
+    subsYearly: 0,
+    savingMonthly: 0,
+    otherMonthly: 0,
+    estimated: false,
+  };
+  for (const r of items) {
+    if (!isActiveAt(r, at)) continue;
+    const monthly = monthlyKRW(r, usdKrw);
+    if (r.usd && !usdKrw) out.estimated = true;
+    if (r.toAcc) out.savingMonthly += monthly;
+    else if (isSubscription(r)) {
+      out.subsMonthly += monthly;
+      out.subsYearly += monthly * 12;
+    } else out.otherMonthly += monthly;
+  }
+  return out;
+}

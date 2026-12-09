@@ -15,6 +15,9 @@ export type QuickText = {
 };
 
 const INCOME_WORDS = new Set(['수입', '입금', '받음', '환불', '환급']);
+/** Words a pasted notice puts before a figure that is not the payment: "잔액 12,000원", "누적 35만". */
+const BALANCE_WORD = /^(?:사용|이용)?(?:잔액|누적|한도|잔여|가능)+(?:금액)?[:：]?$/;
+const BALANCE_GLUED = /^(?:사용|이용)?(?:잔액|누적|한도|잔여|가능)+(?:금액)?[:：]?(?=[+\-₩\d])/;
 const EXPENSE_WORDS = new Set(['지출', '결제']);
 const DAY_WORDS = new Map([
   ['오늘', 0],
@@ -88,6 +91,13 @@ export function parseQuickText(raw: string, now: Date = new Date()): QuickText |
 
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
+    // "잔액 12,000원", "누적35만" — a balance or a running total, not what was paid.
+    if (BALANCE_WORD.test(t) && isAmountToken(tokens[i + 1])) {
+      i++;
+      continue;
+    }
+    const glued = BALANCE_GLUED.exec(t);
+    if (glued && isAmountToken(t.slice(glued[0].length))) continue;
     const daysAgo = DAY_WORDS.get(t);
     if (daysAgo !== undefined) {
       date = new Date(now);
@@ -127,8 +137,8 @@ export function parseQuickText(raw: string, now: Date = new Date()): QuickText |
     rest.push(t);
   }
 
-  // Pick the amount: a spelled-out one ("5천", "3,500원") beats a bare number;
-  // among bare numbers the largest ("아이폰 15 1500000").
+  // Pick the amount: the first spelled-out one ("5천", "3,500원") beats a bare
+  // number; among bare numbers the largest ("아이폰 15 1500000").
   let pick = -1;
   let amount = 0;
   let signed = '';
@@ -138,7 +148,7 @@ export function parseQuickText(raw: string, now: Date = new Date()): QuickText |
     const a = readAmount(t.replace(/^[+\-₩]+/, ''));
     if (!a) return;
     if (!a.unit && !sign && a.value < 10) return;
-    const better = a.unit || sign ? !spelled || i > pick : !spelled && a.value > amount;
+    const better = a.unit || sign ? !spelled : !spelled && a.value > amount;
     if (!better) return;
     pick = i;
     amount = a.value;
@@ -173,6 +183,22 @@ export function parseQuickText(raw: string, now: Date = new Date()): QuickText |
     .join(' ');
 
   return { amount, merchant: name || incomeWord, date, income };
+}
+
+const isAmountToken = (s?: string) => !!s && readAmount(s.replace(/^[+\-₩]+/, '')) !== null;
+
+/**
+ * "보류 에어팟 35만" — a purchase to write down and decide in 24 hours, not a
+ * payment. Null when the line doesn't start with 보류 or names no amount.
+ */
+export function parseHoldText(
+  raw: string,
+  now: Date = new Date(),
+): { name: string; amount: number } | null {
+  const m = /^\s*보류(?:\s+|[:：]\s*)([\s\S]+)$/.exec(raw);
+  if (!m) return null;
+  const q = parseQuickText(m[1], now);
+  return q ? { name: q.merchant, amount: q.amount } : null;
 }
 
 export type QuickResolved = { cat: string; type: 'expense' | 'income'; merchant: string };
@@ -215,7 +241,7 @@ export function resolveQuick(
       : 'income'
     : scope === 'business'
       ? 'biz_etc'
-      : 'living';
+      : 'etc';
   const cat = fits(guess) ? guess : fallback;
 
   return {

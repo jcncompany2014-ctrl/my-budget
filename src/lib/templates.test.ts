@@ -70,6 +70,26 @@ describe('deriveTemplates', () => {
     expect(r).toEqual([]);
   });
 
+  it('skips what records itself: card-notice rows and shops registered as 정기결제', () => {
+    const r = deriveTemplates(
+      [
+        ...Array.from({ length: 3 }, () => tx({ merchant: '스타벅스', source: 'notification' })),
+        ...Array.from({ length: 3 }, () => tx({ merchant: 'NETFLIX.COM', cat: 'subs' })),
+        ...Array.from({ length: 3 }, () => tx({ merchant: '동네빵집', cat: 'food' })),
+      ],
+      { ...opts, recurring: [{ name: '넷플릭스', scope: 'personal' }] },
+    );
+    expect(r.map((t) => t.merchant)).toEqual(['동네빵집']);
+  });
+
+  it('a 정기결제 of the other ledger does not hide a shop', () => {
+    const r = deriveTemplates(
+      Array.from({ length: 3 }, () => tx({ merchant: '쿠팡', cat: 'shopping' })),
+      { ...opts, recurring: [{ name: '쿠팡', scope: 'business' }] },
+    );
+    expect(r.map((t) => t.merchant)).toEqual(['쿠팡']);
+  });
+
   it('mines income templates when asked', () => {
     const r = deriveTemplates(
       Array.from({ length: 3 }, () => tx({ merchant: '과외', amount: 300_000, cat: 'side' })),
