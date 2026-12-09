@@ -605,6 +605,7 @@ async function runSync(key: string, force: boolean, drain: boolean): Promise<Syn
   });
   if (items.length > 0) {
     const done = settle(key, items, new Set(fresh.map((i) => i.id)));
+    settling = done.catch(() => {});
     if (drain) await done;
   }
   return summary;
@@ -616,6 +617,13 @@ async function runSync(key: string, force: boolean, drain: boolean): Promise<Syn
  * Until then they stay queued (this device skips them as seen), so a device
  * restored from an older backup still finds them waiting.
  */
+let settling: Promise<void> = Promise.resolve();
+
+/** Resolves once the last pull's acknowledgement (backup, then ack) has finished. */
+export function settled(): Promise<void> {
+  return settling;
+}
+
 async function settle(key: string, items: InboxItem[], fresh: ReadonlySet<string>) {
   const backup = await syncServerBackup({ force: true });
   // `failed`: not saved yet — try again next time. `held`: another copy of the

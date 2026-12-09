@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KEYS } from '@/lib/storage-keys';
 import type { Account } from '@/lib/types';
 
@@ -76,6 +76,13 @@ beforeEach(() => {
   put(KEYS.inboxKey, KEY);
   put(KEYS.accounts, [bank, card]);
   put(KEYS.transactions, []);
+});
+
+// A pull acknowledges in the background; let it finish inside its own test so
+// its requests never land in the next test's log.
+afterEach(async () => {
+  const { settled } = await import('@/lib/inbox');
+  await settled();
 });
 
 describe('syncInbox — paused', () => {
