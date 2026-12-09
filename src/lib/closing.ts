@@ -1,6 +1,10 @@
 import { localDayKey } from '@/lib/dates';
-import { expandByCategory, isExpense, isIncome } from '@/lib/format';
+import { expandByCategory, isExpense, isIncome, isPersonalInflow } from '@/lib/format';
 import type { Transaction } from '@/lib/types';
+
+/** Money in for the row's own ledger: personal counts 대표 보수, business counts revenue. */
+export const moneyIn = (t: Transaction) =>
+  (t.scope ?? 'personal') === 'personal' ? isPersonalInflow(t) : isIncome(t);
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -26,23 +30,33 @@ export type MonthlyClosing = {
   txCount: number;
 };
 
-const inMonth = (t: Transaction, y: number, m: number) => {
-  const d = new Date(t.date);
-  return d.getFullYear() === y && d.getMonth() === m;
-};
+/** 'YYYY-MM' of a month (0-based `month`; it may run past 11 or below 0). */
+export function monthKeyOf(year: number, month: number): string {
+  const d = new Date(year, month, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/** Rows of the month `key` ('YYYY-MM'), by local day — the day key of a row is cached. */
+export const rowsOfMonth = (tx: readonly Transaction[], key: string) =>
+  tx.filter((t) => localDayKey(t.date).startsWith(key));
 
 /**
  * Everything the 월말 결산 page shows, computed from raw transactions.
  * `tx` should already be scoped to the current mode.
  */
-export function monthlyClosing(tx: Transaction[], year: number, month: number): MonthlyClosing {
+export function monthlyClosing(
+  tx: readonly Transaction[],
+  year: number,
+  month: number,
+  now: Date = new Date(),
+): MonthlyClosing {
   const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const prevRef = new Date(year, month - 1, 1);
-  const monthTx = tx.filter((t) => inMonth(t, year, month));
-  const prevTx = tx.filter((t) => inMonth(t, prevRef.getFullYear(), prevRef.getMonth()));
+  const monthTx = rowsOfMonth(tx, monthKeyOf(year, month));
+  const prevTx = rowsOfMonth(tx, monthKeyOf(year, month - 1));
 
   const expenses = monthTx.filter(isExpense);
-  const income = monthTx.filter(isIncome).reduce((s, t) => s + t.amount, 0);
+  // Personal money in counts 대표 보수 (the owner lives on it); a 대납 settlement is not income.
+  const income = monthTx.reduce((s, t) => (moneyIn(t) ? s + t.amount : s), 0);
   const expense = expenses.reduce((s, t) => s + Math.abs(t.amount), 0);
   const net = income - expense;
   const prevExpense = prevTx.filter(isExpense).reduce((s, t) => s + Math.abs(t.amount), 0);
@@ -55,9 +69,9 @@ export function monthlyClosing(tx: Transaction[], year: number, month: number): 
     const k = localDayKey(t.date);
     spendByDay.set(k, (spendByDay.get(k) ?? 0) + Math.abs(t.amount));
   }
-  const now = new Date();
   const isCurrent = now.getFullYear() === year && now.getMonth() === month;
-  const elapsedDays = isCurrent ? now.getDate() : daysInMonth;
+  const isFuture = new Date(year, month, 1) > now;
+  const elapsedDays = isFuture ? 0 : isCurrent ? now.getDate() : daysInMonth;
   let noSpendDays = 0;
   for (let d = 1; d <= elapsedDays; d++) {
     if (!spendByDay.has(localDayKey(new Date(year, month, d)))) noSpendDays += 1;
