@@ -25,6 +25,7 @@ import {
   shownFigure,
   storedBalance,
 } from '@/lib/balance-check';
+import { businessCashNow } from '@/lib/biz-forecast';
 import { nextBill } from '@/lib/card-billing';
 import { computeMonthlyInterest, useCreditLines } from '@/lib/credit-lines';
 import { daysUntilKey, localDayKey } from '@/lib/dates';
@@ -179,6 +180,15 @@ export default function WalletPage() {
     return out;
   }, [recurring]);
 
+  // 사업 여유비: the one in 원칙, measured as the business home does — all
+  // business cash less rows dated later (`day`: they count once their day comes).
+  const day = localDayKey(new Date());
+  const bizCash = useMemo(
+    () => (mode === 'business' ? businessCashNow(accounts, recurring, allTx, new Date()) : null),
+    [mode, accounts, recurring, allTx, day],
+  );
+  const bizBuffer = principles.bizBuffer;
+
   if (!ready || !loansReady || !invReady) {
     return <SkeletonHome />;
   }
@@ -206,7 +216,15 @@ export default function WalletPage() {
               key={a.id}
               account={a}
               onCheck={setChecking}
-              note={a.target ? targetNote(a.balance, a.target) : undefined}
+              note={
+                a.scope === 'business'
+                  ? a.id === bizCash?.mainId && bizBuffer > 0
+                    ? targetNote(bizCash.start, bizBuffer)
+                    : undefined
+                  : a.target
+                    ? targetNote(a.balance, a.target)
+                    : undefined
+              }
             />
           ))}
         </Section>

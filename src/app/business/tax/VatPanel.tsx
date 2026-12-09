@@ -7,6 +7,7 @@ import { useToast } from '@/components/Toast';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Pill from '@/components/ui/Pill';
 import { useBusinessProfile, vatPrepaidFor } from '@/lib/business-profile';
+import { todayKey } from '@/lib/dates';
 import { fmt } from '@/lib/format';
 import { useAllTransactions } from '@/lib/storage';
 import { TAXPAYER_LABEL, type TaxpayerType, useTaxpayerType } from '@/lib/taxpayer';
@@ -36,10 +37,12 @@ export default function VatPanel() {
   const { value: profile, set: setProfile } = useBusinessProfile();
   const [offset, setOffset] = useState(0);
   const [switching, setSwitching] = useState(false);
+  const day = todayKey();
 
+  // `day`: left open past a due date, the screen moves on to the next return.
   const period: VatPeriod = useMemo(
     () => shiftVatPeriod(upcomingVatPeriod(new Date(), taxpayer), offset),
-    [taxpayer, offset],
+    [taxpayer, offset, day],
   );
   const prepaid = vatPrepaidFor(profile, period.key);
   // 일반과세자 get a 예정고지 (4/25 · 10/25), 간이과세자 a 예정부과 (7/25).
@@ -71,6 +74,9 @@ export default function VatPanel() {
 
   const other: TaxpayerType = taxpayer === 'general' ? 'simplified' : 'general';
   const refund = est.payable < 0;
+  // What is left once the 부가세 recorded as paid is taken off.
+  const left = est.payable > 0 ? Math.max(0, est.payable - est.paid) : est.payable;
+  const settled = est.payable > 0 && left === 0;
   const days = daysTo(period.due);
   const first = period.from;
   const last = period.to;
@@ -139,7 +145,9 @@ export default function VatPanel() {
                   : '납부 면제'
                 : refund
                   ? '환급 예상'
-                  : '납부 예상'}
+                  : settled
+                    ? '납부 완료'
+                    : '납부 예상'}
             </p>
             <span
               style={{
@@ -158,14 +166,16 @@ export default function VatPanel() {
             className="tnum mt-1.5 tracking-tight"
             style={{ color: '#fff', fontSize: 30, fontWeight: 900, letterSpacing: '-0.025em' }}
           >
-            {fmt(Math.abs(est.payable))}원
+            {fmt(Math.abs(settled ? est.payable : left))}원
           </p>
           <p
             className="tnum mt-1"
             style={{ color: 'rgba(255,255,255,0.85)', fontSize: 11, fontWeight: 600 }}
           >
             매출세액 {fmt(est.output)} · 매입세액 {fmt(est.input)}
+            {est.deemed > 0 ? ` · 의제매입 ${fmt(est.deemed)}` : ''}
             {est.prepaid > 0 ? ` · ${noticeWord} ${fmt(est.prepaid)}` : ''}
+            {est.paid > 0 && est.payable > 0 && !settled ? ` · 납부 ${fmt(est.paid)}` : ''}
           </p>
         </div>
         {est.capexRows > 0 && !est.simplified && (
@@ -189,6 +199,15 @@ export default function VatPanel() {
             value={est.input}
             tone="var(--color-primary)"
           />
+          {est.raw !== 0 && (
+            <>
+              <Row
+                label={est.deemedBase < est.raw ? '면세 원재료 (한도 적용)' : '면세 원재료'}
+                value={est.raw}
+              />
+              <Row label="의제매입세액 (4/104)" value={est.deemed} tone="var(--color-primary)" />
+            </>
+          )}
           <div
             className="flex items-center justify-between gap-3 px-4 py-2.5"
             style={{ borderBottom: '1px solid var(--color-divider)' }}
@@ -208,7 +227,7 @@ export default function VatPanel() {
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur();
               }}
-              placeholder="0"
+              placeholder={!prepaid && est.prepaid > 0 ? String(est.prepaid) : '0'}
               className="tnum h-9 w-36 rounded-lg px-3 text-right outline-none"
               style={{
                 background: 'var(--color-gray-100)',
@@ -218,14 +237,21 @@ export default function VatPanel() {
               }}
             />
           </div>
+          {est.paid > 0 && est.payable > 0 && <Row label="납부한 금액" value={est.paid} />}
           <div className="flex items-center justify-between px-4 py-3">
             <span
               style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
             >
-              {refund ? '환급 예상' : '납부 예상'}
+              {refund
+                ? '환급 예상'
+                : settled
+                  ? '납부 완료'
+                  : est.paid > 0
+                    ? '남은 납부'
+                    : '납부 예상'}
             </span>
             <Money
-              value={est.payable}
+              value={settled ? est.payable : left}
               sign="never"
               style={{
                 color: refund ? 'var(--color-primary)' : 'var(--color-text-1)',

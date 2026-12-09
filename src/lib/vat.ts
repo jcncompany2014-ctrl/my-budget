@@ -24,8 +24,8 @@ export const VAT_OUTPUT_CATS: ReadonlySet<string> = REVENUE_CATS;
  * 매입세액 공제 대상: purchases that carry VAT on a 세금계산서/카드 영수증.
  * 설비 counts here although it is outside 영업이익. Left out on purpose:
  * 접대비(식대), 보험·4대보험, 인건비, 세금, 대출 이자, 보증금, 출장·교통,
- * 대표 인출 and transfers. 원재료 counts at 1/11 like any taxed purchase —
- * 면세 원재료 (미가공 농축수산물) carry no VAT, and 의제매입세액 is not modelled.
+ * 대표 인출 and transfers (대납 정산 too). 원재료 (RAW_MATERIAL_CATS) are in
+ * the list for the 간이과세자 0.5%; a 일반과세자 gets 의제매입세액 on them instead.
  */
 export const VAT_INPUT_CATS = new Set([
   'biz_purchase',
@@ -41,6 +41,39 @@ export const VAT_INPUT_CATS = new Set([
   'biz_supplies',
   'biz_etc',
 ]);
+
+/**
+ * 원재료 bought VAT-exempt (미가공 농축수산물): there is no 1/11 in them. A
+ * 일반과세자 manufacturer claims 의제매입세액 instead — 4/104 of what was paid,
+ * up to a share of the period's 과세표준: 개인 50% when it is 2억 or less, 40%
+ * above (2026 on; the sources differ, so the lower reading).
+ * https://bolta.io/insight/deemed-input-tax-credit
+ * https://thr-tax.co.kr/columns/view/7277
+ * https://bolta.io/insight/deemed-input-vat-deduction-rate-guide
+ * 간이과세자 get none. 포장재 · 택배 · 검사 · 임대료 · 수수료 · 설비 are taxed
+ * purchases (1/11).
+ */
+export const RAW_MATERIAL_CATS: ReadonlySet<string> = new Set(['biz_purchase']);
+/** 의제매입세액 공제율 (중소 제조업 · 개인). */
+export const DEEMED_INPUT_RATE = 4 / 104;
+/** 의제매입 한도: the share of the period's 과세표준 the 원재료 may count up to. */
+export const deemedLimitRate = (base: number) => (base <= 200_000_000 ? 0.5 : 0.4);
+
+/** 예정고지 is not sent when half the last period's tax is under this. */
+export const VAT_NOTICE_MIN = 500_000;
+
+const VAT_NAME = /부가(가치)?세|vat/i;
+const INCOME_TAX_NAME = /소득세|종소세|종합소득/;
+/** 근로소득세 · 원천세 withheld from wages are part of 인건비, not the owner's tax. */
+const WAGE_TAX_NAME = /근로|원천/;
+
+/** What a 세금·공과 row pays, by its name: 부가세, 종합소득세 (지방소득세 too) or something else. */
+export function taxPaidKind(t: Pick<Transaction, 'merchant' | 'memo'>): 'vat' | 'income' | null {
+  const text = `${t.merchant ?? ''} ${t.memo ?? ''}`;
+  if (VAT_NAME.test(text)) return 'vat';
+  if (INCOME_TAX_NAME.test(text) && !WAGE_TAX_NAME.test(text)) return 'income';
+  return null;
+}
 
 /** 간이과세자: 업종별 부가가치율 — the 소매·음식점 rate as the default assumption. */
 export const SIMPLIFIED_VALUE_ADDED = 0.15;
@@ -137,14 +170,20 @@ export function upcomingVatPeriod(today: Date, taxpayer: TaxpayerType = 'general
 export type VatMonth = {
   /** 매출 (공급대가), signed — a refunded sale lowers it. */
   sales: number;
-  /** 공제 대상 매입 (공급대가), signed — a refund lowers it. */
+  /** 공제 대상 매입 (공급대가), signed — a refund lowers it. 원재료 included. */
   purchases: number;
+  /** 원재료 (면세) inside `purchases`. */
+  raw: number;
   /** 설비 purchases inside `purchases`. */
   capex: number;
   capexRows: number;
+  /** 부가세 paid this month (세금·공과 rows that name it), positive. */
+  paid: number;
 };
 
 const cache = new WeakMap<readonly Transaction[], Map<string, VatMonth>>();
+
+const ymOf = (d: Date) => ym(d.getFullYear(), d.getMonth());
 
 /**
  * Per-month VAT bases of the business ledger, one pass, cached per
@@ -160,12 +199,13 @@ export function vatByMonth(tx: readonly Transaction[]): Map<string, VatMonth> {
     let m: VatMonth | undefined;
     for (const part of expandByCategory(t)) {
       const output = VAT_OUTPUT_CATS.has(part.cat);
-      if (!output && !VAT_INPUT_CATS.has(part.cat)) continue;
+      const payment = part.cat === 'biz_tax' && part.amount < 0 && taxPaidKind(t) === 'vat';
+      if (!output && !payment && !VAT_INPUT_CATS.has(part.cat)) continue;
       if (!m) {
         const key = localDayKey(t.date).slice(0, 7);
         m = out.get(key);
         if (!m) {
-          m = { sales: 0, purchases: 0, capex: 0, capexRows: 0 };
+          m = { sales: 0, purchases: 0, raw: 0, capex: 0, capexRows: 0, paid: 0 };
           out.set(key, m);
         }
       }
@@ -173,7 +213,12 @@ export function vatByMonth(tx: readonly Transaction[]): Map<string, VatMonth> {
         m.sales += part.amount;
         continue;
       }
+      if (payment) {
+        m.paid -= part.amount;
+        continue;
+      }
       m.purchases -= part.amount;
+      if (RAW_MATERIAL_CATS.has(part.cat)) m.raw -= part.amount;
       if (part.cat === 'biz_capex') {
         m.capex -= part.amount;
         if (part.amount < 0) m.capexRows += 1;
@@ -187,23 +232,36 @@ export function vatByMonth(tx: readonly Transaction[]): Map<string, VatMonth> {
 export type VatEstimate = {
   simplified: boolean;
   sales: number;
+  /** 매입 credited at 1/11 (간이: at 0.5%, 원재료 included). */
   purchases: number;
+  /** 면세 원재료 (일반 only; 0 for 간이). */
+  raw: number;
+  /** The part of `raw` within the 한도 — what 의제매입세액 is worked out on. */
+  deemedBase: number;
+  /** 의제매입세액 (4/104). */
+  deemed: number;
   /** 매출세액 (간이: 매출 × 부가가치율 × 10%). */
   output: number;
   /** 매입세액 (간이: 매입 × 0.5%). */
   input: number;
-  /** output − input, signed (간이: never below 0). */
+  /** output − input − deemed, signed (간이: never below 0). */
   net: number;
-  /** 예정고지로 이미 낸 돈. */
+  /** 예정고지로 이미 낸 돈: the amount typed in, else 부가세 paid in the notice month. */
   prepaid: number;
   /** What the return settles: positive = 납부, negative = 환급. */
   payable: number;
+  /** 부가세 recorded as paid in the month the return is due. */
+  paid: number;
   capex: number;
   /** 설비 rows in the period — the return can be filed early (조기환급). */
   capexRows: number;
   /** 간이과세자 under the yearly threshold: nothing to pay. */
   exempt: boolean;
 };
+
+/** 부가세 recorded as paid in the month of `d`. */
+export const vatPaidInMonthOf = (months: ReadonlyMap<string, VatMonth>, d: Date) =>
+  months.get(ymOf(d))?.paid ?? 0;
 
 /** The return for `period` from the month bases. */
 export function estimateVat(
@@ -213,6 +271,7 @@ export function estimateVat(
 ): VatEstimate {
   let sales = 0;
   let purchases = 0;
+  let raw = 0;
   let capex = 0;
   let capexRows = 0;
   for (const key of period.months) {
@@ -220,40 +279,74 @@ export function estimateVat(
     if (!m) continue;
     sales += m.sales;
     purchases += m.purchases;
+    raw += m.raw;
     capex += m.capex;
     capexRows += m.capexRows;
   }
   const simplified = opts.taxpayer === 'simplified';
-  const raw = Number(opts.prepaid ?? 0);
-  const prepaid = Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
+  const typed = Number(opts.prepaid ?? 0);
+  const prepaid =
+    Number.isFinite(typed) && typed > 0
+      ? Math.round(typed)
+      : Math.round(vatPaidInMonthOf(months, period.notice));
   let output: number;
   let input: number;
   let net: number;
+  let deemedBase = 0;
+  let deemed = 0;
   let exempt = false;
   if (simplified) {
+    // 원재료 stay with the other purchases: no 의제매입 for a 간이과세자.
+    raw = 0;
     output = Math.round(sales * SIMPLIFIED_VALUE_ADDED * 0.1);
     input = Math.round(Math.max(0, purchases) * SIMPLIFIED_INPUT_RATE);
     net = Math.max(0, output - input);
     exempt = period.half === null && sales < SIMPLIFIED_EXEMPT_UNDER;
     if (exempt) net = 0;
   } else {
+    purchases -= raw;
     output = vatOf(sales);
     input = vatOf(purchases);
-    net = output - input;
+    // 과세표준: the period's sales without their VAT.
+    const base = sales - output;
+    if (base > 0 && raw > 0) {
+      deemedBase = Math.min(raw, Math.round(base * deemedLimitRate(base)));
+      deemed = Math.round(deemedBase * DEEMED_INPUT_RATE);
+    }
+    net = output - input - deemed;
   }
   return {
     simplified,
     sales,
     purchases,
+    raw,
+    deemedBase,
+    deemed,
     output,
     input,
     net,
     prepaid,
     payable: net - prepaid,
+    paid: Math.round(vatPaidInMonthOf(months, period.due)),
     capex,
     capexRows,
     exempt,
   };
+}
+
+/**
+ * The 예정고지 an individual 일반과세자 is sent for `period` (4/25 · 10/25):
+ * half the previous period's tax — none under 50만원, none for 간이과세자.
+ */
+export function vatNoticeFor(
+  months: ReadonlyMap<string, VatMonth>,
+  period: VatPeriod,
+  taxpayer: TaxpayerType = 'general',
+): number {
+  if (taxpayer === 'simplified' || period.half === null) return 0;
+  const prev = estimateVat(months, shiftVatPeriod(period, -1), { taxpayer });
+  const half = Math.floor(Math.max(0, prev.net) / 2);
+  return half >= VAT_NOTICE_MIN ? half : 0;
 }
 
 /** One-off: the return for `period` straight from rows (tests, small lists). */

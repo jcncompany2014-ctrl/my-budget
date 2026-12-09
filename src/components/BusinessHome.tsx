@@ -14,17 +14,18 @@ import Link from 'next/link';
 import { useMemo } from 'react';
 import RecentTransactions from '@/components/home/RecentTransactions';
 import NetWorthCard from '@/components/NetWorthCard';
-import UpcomingRecurring from '@/components/UpcomingRecurring';
+import UpcomingRecurring, { useUsdKrw } from '@/components/UpcomingRecurring';
 import { useAllAccounts } from '@/lib/accounts';
 import { type BusinessForecast, dipLine, forecastBusiness, mmdd } from '@/lib/biz-forecast';
 import { computePnl, pnlByMonth } from '@/lib/biz-pnl';
 import { useBusinessProfile, vatPrepaidFor } from '@/lib/business-profile';
 import { localDayKey, todayKey } from '@/lib/dates';
+import { useEmployees } from '@/lib/employees';
 import { fmtShort } from '@/lib/format';
-import { nextLoanDue, useLoans } from '@/lib/loans';
-import { isOwnerLoanDebt, ownerOwed } from '@/lib/owner-ledger';
+import { nextLoanDue, termsMissing, useLoans } from '@/lib/loans';
+import { isOwnerLoanDebt } from '@/lib/owner-ledger';
 import { usePrinciples } from '@/lib/principles';
-import { fxRateToKRW } from '@/lib/quotes';
+import { loansBesideOwner } from '@/lib/receivables';
 import { useAllRecurring } from '@/lib/recurring';
 import { useAllTransactions } from '@/lib/storage';
 import { useTaxpayerType } from '@/lib/taxpayer';
@@ -39,8 +40,8 @@ import {
 
 /**
  * Business cash for the next 60 days, from the stores — shared by the home
- * card and the 현금흐름 screen. Recomputed when the ledger, the accounts or
- * the day change.
+ * card and the 현금흐름 screen. Recomputed when the ledger, the accounts, the
+ * profile, the employees, the USD rate or the day change.
  */
 export function useBusinessForecast(horizonDays = 60): {
   forecast: BusinessForecast;
@@ -50,12 +51,13 @@ export function useBusinessForecast(horizonDays = 60): {
   const { accounts } = useAllAccounts();
   const { items: recurring } = useAllRecurring();
   const { items: loans } = useLoans();
+  const { items: employees } = useEmployees();
   const { value: principles } = usePrinciples();
   const { value: taxpayer } = useTaxpayerType();
   const { value: profile } = useBusinessProfile();
+  const usdKrw = useUsdKrw(recurring.some((r) => r.scope === 'business' && !!r.usd));
   const day = todayKey();
   const buffer = principles.bizBuffer;
-  const prepaid = profile.vatPrepaid;
   const forecast = useMemo(
     () =>
       forecastBusiness({
@@ -67,10 +69,23 @@ export function useBusinessForecast(horizonDays = 60): {
         horizonDays,
         buffer,
         taxpayer,
-        vatPrepaid: prepaid,
-        usdKrw: fxRateToKRW('USD'),
+        vatPrepaid: profile.vatPrepaid,
+        usdKrw,
+        payroll: { profile, employees },
       }),
-    [accounts, recurring, loans, tx, buffer, taxpayer, prepaid, horizonDays, day],
+    [
+      accounts,
+      recurring,
+      loans,
+      tx,
+      buffer,
+      taxpayer,
+      profile,
+      employees,
+      usdKrw,
+      horizonDays,
+      day,
+    ],
   );
   return { forecast, buffer };
 }
@@ -154,25 +169,35 @@ export function BufferSummary({
 
 const vatText = (period: VatPeriod, est: VatEstimate) => {
   const due = `${period.due.getMonth() + 1}/${period.due.getDate()}`;
-  if (est.exempt) return { text: '납부 면제 (간이)', tone: 'var(--color-text-2)' };
+  if (est.exempt) {
+    // An exempt year still gets its 예정부과 back.
+    return est.payable < 0
+      ? { text: `납부 면제 · 환급 ${fmtShort(-est.payable)}`, tone: 'var(--color-primary)' }
+      : { text: '납부 면제 (간이)', tone: 'var(--color-text-2)' };
+  }
   if (est.payable < 0)
     return { text: `환급 예상 ${fmtShort(-est.payable)}`, tone: 'var(--color-primary)' };
-  if (est.payable > 0)
-    return { text: `납부 예상 ${fmtShort(est.payable)} · ${due}`, tone: 'var(--color-text-1)' };
-  return { text: `0 · ${due}`, tone: 'var(--color-text-2)' };
+  if (est.payable > 0) {
+    const left = est.payable - est.paid;
+    if (left <= 0) return { text: '납부 완료', tone: 'var(--color-text-3)' };
+    return { text: `납부 예상 ${fmtShort(left)} · ${due}`, tone: 'var(--color-text-1)' };
+  }
+  const none = est.sales === 0 && est.purchases === 0 && est.raw === 0;
+  return { text: `${none ? '기록 없음' : '납부 0원'} · ${due}`, tone: 'var(--color-text-2)' };
 };
 
 /** The top card of the business home: 여유비, what the business owes me, this month, what is next. */
 function BusinessMoneyCard() {
   const { tx } = useAllTransactions();
-  const { accounts } = useAllAccounts();
   const { items: loans } = useLoans();
   const { value: taxpayer } = useTaxpayerType();
   const { value: profile } = useBusinessProfile();
   const { forecast, buffer } = useBusinessForecast();
   const day = todayKey();
 
-  const owed = useMemo(() => ownerOwed(tx, accounts), [tx, accounts]);
+  // The same debt the 현금흐름 screen shows — the 대표 차입금 too when there is
+  // no 사업자 대여금 account mirroring it.
+  const owed = forecast.owed;
   const month = useMemo(() => computePnl(pnlByMonth(tx), [day.slice(0, 7)]), [tx, day]);
   const vat = useMemo(() => {
     const period = upcomingVatPeriod(new Date(), taxpayer);
@@ -184,21 +209,27 @@ function BusinessMoneyCard() {
   }, [tx, taxpayer, profile, day]);
   const bankLoans = useMemo(
     () =>
-      loans
-        .filter((l) => l.scope === 'business' && !isOwnerLoanDebt(l) && l.remaining > 0)
-        .map((l) => {
-          const due = l.paymentDay ? nextLoanDue(l) : null;
-          if (!due) return { id: l.id, name: l.name, text: '조건 미입력', known: false };
-          const pay = due.interest + due.principal;
-          const what = due.principal > 0 ? '상환' : '이자';
-          return {
-            id: l.id,
-            name: l.name,
-            text: `다음 ${what} ${mmdd(localDayKey(due.date))} 약 ${fmtShort(pay)}`,
-            known: true,
-          };
-        }),
-    [loans, day],
+      // The 대표 차입금 sits inside 대표에게 갚을 돈 while it is counted there.
+      loansBesideOwner(
+        loans.filter((l) => l.scope === 'business' && l.remaining > 0),
+        { loans: owed.loan },
+      ).listed.map((l) => {
+        if (isOwnerLoanDebt(l)) {
+          return { id: l.id, name: l.name, text: `남은 ${fmtShort(l.remaining)}`, known: true };
+        }
+        // A rate of 0 is not entered, as on the wallet: nothing to work out.
+        const due = termsMissing(l) ? null : nextLoanDue(l);
+        if (!due) return { id: l.id, name: l.name, text: '조건 미입력', known: false };
+        const pay = due.interest + due.principal;
+        const what = due.principal > 0 ? '상환' : '이자';
+        return {
+          id: l.id,
+          name: l.name,
+          text: `다음 ${what} ${mmdd(localDayKey(due.date))} 약 ${fmtShort(pay)}`,
+          known: true,
+        };
+      }),
+    [loans, owed.loan, day],
   );
   const next = forecast.events.find((e) => e.amount < 0);
   const cost = month.cogs + month.fixed + month.variable;
@@ -234,7 +265,7 @@ function BusinessMoneyCard() {
 
         <Row
           href="/business/cashflow"
-          label="다음 고정비"
+          label="다음 나갈 돈"
           value={next ? `${mmdd(next.date)} ${next.name} ${fmtShort(-next.amount)}` : '없음'}
           tone={next ? 'var(--color-text-1)' : 'var(--color-text-3)'}
         />

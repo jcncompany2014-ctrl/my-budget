@@ -13,6 +13,7 @@ import {
   computePnl,
   drawShare,
   monthKeys,
+  outsideRows,
   pnlByMonth,
   quarterKeys,
   SALES_GROUP_COLOR,
@@ -65,12 +66,8 @@ export default function PnLPage() {
   const ratio = (v: number) =>
     data.revenue > 0 ? `${Math.round((v / data.revenue) * 100)}%` : '—';
   const share = drawShare(data.ownerDraw, data.operating);
-  const outside = [
-    { label: '설비 투자', value: data.capex },
-    { label: '보증금', value: data.deposit },
-    { label: '투자·출자금', value: data.capital },
-    { label: '환급·이자', value: data.nonop },
-  ].filter((r) => r.value !== 0);
+  // Each named for the way the money went: a 보증금 back reads 회수.
+  const outside = outsideRows(data);
 
   return (
     <>

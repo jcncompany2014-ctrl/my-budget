@@ -12,7 +12,14 @@ import {
 } from '@/lib/format';
 import { ledgerIndex, monthAgg } from '@/lib/ledger-index';
 import type { Account, Loan, RecurringItem, Transaction } from '@/lib/types';
-import { taxCalendar, VAT_INPUT_CATS, VAT_OUTPUT_CATS, vatFromRows, vatPeriod } from '@/lib/vat';
+import {
+  taxCalendar,
+  VAT_INPUT_CATS,
+  VAT_OUTPUT_CATS,
+  vatFromRows,
+  vatOf,
+  vatPeriod,
+} from '@/lib/vat';
 
 const key = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -212,11 +219,13 @@ describe('손익 and 종합소득세', () => {
         row('biz_sales_sub', 9_000_000, { date: new Date(2027, 0, 5, 12).toISOString() }),
       ]),
     );
-    expect(t.revenue).toBe(40_000_000);
+    // 일반과세자: 총수입 without the 1/11 in the sales; 면세 원재료 in full.
+    const revenue = 40_000_000 - vatOf(40_000_000);
+    expect(t.revenue).toBe(revenue);
     expect(t.costs).toBe(10_000_000);
-    expect(t.income).toBe(30_000_000);
-    expect(t.taxable).toBe(28_500_000);
-    expect(t.tax).toBe(incomeTaxOn(28_500_000));
+    expect(t.income).toBe(revenue - 10_000_000);
+    expect(t.taxable).toBe(revenue - 11_500_000);
+    expect(t.tax).toBe(incomeTaxOn(revenue - 11_500_000));
   });
 
   it('부가세: hidden legacy sales are 매출, 투자금 · 환급 never; a refund is negative', () => {

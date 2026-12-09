@@ -7,15 +7,21 @@ import { useAllAccounts } from '@/lib/accounts';
 import { DEPRECIATION_YEARS, incomeTaxFor, pnlByMonth, umbrellaPaidIn } from '@/lib/biz-pnl';
 import { fmt, fmtShort } from '@/lib/format';
 import { useAllTransactions } from '@/lib/storage';
+import { useTaxpayerType } from '@/lib/taxpayer';
 
-/** 종합소득세 on the business income (추정): revenue only, 설비 as depreciation, 기본공제. */
+/**
+ * 종합소득세 on the business income (추정): revenue only, 설비 as depreciation,
+ * 기본공제 — for a 일반과세자 on supply values (without the 부가세).
+ */
 export default function IncomeTaxPanel() {
   const { tx } = useAllTransactions();
   const { accounts } = useAllAccounts();
+  const { value: taxpayer } = useTaxpayerType();
   const thisYear = new Date().getFullYear();
   const [year, setYear] = useState(thisYear);
 
-  const t = useMemo(() => incomeTaxFor(year, pnlByMonth(tx)), [tx, year]);
+  const t = useMemo(() => incomeTaxFor(year, pnlByMonth(tx), taxpayer), [tx, year, taxpayer]);
+  const net = taxpayer !== 'simplified';
   const umbrella = useMemo(() => umbrellaPaidIn(tx, accounts, year), [tx, accounts, year]);
   const [gross, setGross] = useState('');
   const grossNum = Number(gross) || 0;
@@ -105,8 +111,12 @@ export default function IncomeTaxPanel() {
 
       <section className="px-5 pb-3">
         <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
-          <Row label="총수입 (매출)" value={t.revenue} />
-          <Row label="(−) 필요경비 (설비·보증금 제외)" value={t.costs} muted />
+          <Row label={net ? '총수입 (매출, 부가세 제외)' : '총수입 (매출)'} value={t.revenue} />
+          <Row
+            label={net ? '(−) 필요경비 (부가세·설비 제외)' : '(−) 필요경비 (설비·보증금 제외)'}
+            value={t.costs}
+            muted
+          />
           <Row
             label={`(−) 감가상각 (설비 ${DEPRECIATION_YEARS}년, 추정)`}
             value={t.depreciation}
