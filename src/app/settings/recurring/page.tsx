@@ -27,6 +27,7 @@ import {
   recurringTotals,
   resumeCursor,
   savingCat,
+  transferWaits,
   usdLabel,
   useRecurring,
 } from '@/lib/recurring';
@@ -48,7 +49,7 @@ export default function RecurringSettingsPage() {
   const toast = useToast();
   const { mode } = useMode();
   const { items, ready, add, upsert, remove } = useRecurring();
-  const { accounts } = useAccounts();
+  const { accounts, allAccounts } = useAccounts();
   const { tx } = useAllTransactions();
   const [editing, setEditing] = useState<RecurringItem | null>(null);
   const [creating, setCreating] = useState(false);
@@ -151,9 +152,13 @@ export default function RecurringSettingsPage() {
         <section className="space-y-2 px-5 pb-3 pt-2">
           {list.map(({ r, days, active }) => {
             const m = modeOf(r);
-            const where = r.toAcc
-              ? `→ ${accountName(r.toAcc) ?? '계좌'}`
-              : `${accountName(r.acc) ?? '주거래'} · ${MODE_SHORT[m]}`;
+            // Not posted until it has somewhere to land (see ensureAutoRecurring).
+            const waits = active && m === 'post' && transferWaits(r, allAccounts);
+            const where = waits
+              ? '입금 계좌를 다시 골라 주세요'
+              : r.toAcc
+                ? `→ ${accountName(r.toAcc) ?? '계좌'}`
+                : `${accountName(r.acc) ?? '주거래'} · ${MODE_SHORT[m]}`;
             const urgent = active && days !== null && days <= 3;
             const badge = !active
               ? r.cancelledAt
@@ -186,7 +191,10 @@ export default function RecurringSettingsPage() {
                   <div className="mt-0.5 flex items-center gap-1.5">
                     <span
                       className="truncate"
-                      style={{ color: 'var(--color-text-3)', fontSize: 11 }}
+                      style={{
+                        color: waits ? 'var(--color-danger)' : 'var(--color-text-3)',
+                        fontSize: 11,
+                      }}
                     >
                       {cycleLabel(r)} · {where}
                     </span>

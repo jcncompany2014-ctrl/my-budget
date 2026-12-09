@@ -129,6 +129,33 @@ export function monthlyKRW(
 /** The app posts this item itself (자동이체). Card-paid and bundled items are only expected. */
 export const postsItself = (item: Pick<RecurringItem, 'mode'>) => (item.mode ?? 'post') === 'post';
 
+/** The account an item is paid from: its own, else its ledger's main one, else any of its ledger. */
+export function payingAccount<A extends Pick<Account, 'id' | 'scope' | 'main'>>(
+  item: Pick<RecurringItem, 'acc' | 'scope'>,
+  accounts: readonly A[],
+): A | undefined {
+  return (
+    accounts.find((a) => a.id === item.acc) ??
+    accounts.find((a) => a.scope === item.scope && a.main) ??
+    accounts.find((a) => a.scope === item.scope) ??
+    accounts[0]
+  );
+}
+
+/**
+ * A transfer with nowhere to land — its 입금 계좌 is gone, or is the account it
+ * leaves — is not posted until the 입금 계좌 is set again.
+ */
+export function transferWaits(
+  item: Pick<RecurringItem, 'acc' | 'scope' | 'toAcc'>,
+  accounts: readonly Pick<Account, 'id' | 'scope' | 'main'>[],
+): boolean {
+  if (!item.toAcc) return false;
+  return (
+    !accounts.some((a) => a.id === item.toAcc) || item.toAcc === payingAccount(item, accounts)?.id
+  );
+}
+
 export type RecurringMode = NonNullable<RecurringItem['mode']>;
 
 /** 기록 방식, with the default for items saved before it existed. */

@@ -1,6 +1,8 @@
 'use client';
 
+import { findBrand } from '@/lib/brands';
 import { isTransferCategory } from '@/lib/categories';
+import { isHistoryOnly } from '@/lib/integrity';
 import { fxRateToKRW } from '@/lib/quotes';
 import {
   chargeKRW,
@@ -8,12 +10,14 @@ import {
   isActiveAt,
   modeOf,
   occurrenceIn,
+  payingAccount,
   runsInMonth,
   savingCat,
+  transferWaits,
   usdLabel,
 } from '@/lib/recurring';
-import { sameCharge } from '@/lib/same-charge';
-import { allTransactions, commitGenerated, patchTransactions } from '@/lib/storage';
+import { sameCharge, sameMerchant } from '@/lib/same-charge';
+import { allTransactions, commitGenerated, updateTransactions } from '@/lib/storage';
 import { KEYS } from '@/lib/storage-keys';
 import { readStorageValue, writeStorageValue } from '@/lib/store-factory';
 import type { Account, RecurringItem, Transaction } from '@/lib/types';
@@ -31,6 +35,60 @@ const CARD_TOLERANCE = 0.1;
 const BILL_TOLERANCE = 0.1;
 /** A dollar price charged in won without the dollar figure: the rate's drift. */
 const USD_TOLERANCE = 0.07;
+
+/** A bill whose amount moves month to month: 통신비, 관리비, 전기·가스·수도, a business's 공과금. */
+const movesEachMonth = (r: RecurringItem) =>
+  r.cat === 'telecom' || r.cat === 'biz_utility' || /관리비|전기|가스|수도/.test(r.name);
+
+/** Named like the item: the same shop, or the same brand under another spelling. */
+function namedLike(t: Transaction, r: RecurringItem): boolean {
+  if (sameMerchant(t.merchant, r.name)) return true;
+  const brand = findBrand(r.name);
+  return !!brand && brand.id === findBrand(t.merchant)?.id;
+}
+
+/**
+ * Filed like a bill that moves, and recorded by the bank — its notice or a
+ * statement row, not a purchase typed in — under no other shop's brand.
+ */
+function billLike(t: Transaction, r: RecurringItem): boolean {
+  if (!movesEachMonth(r) || t.cat !== r.cat) return false;
+  if (t.source !== 'notification' && !isHistoryOnly(t)) return false;
+  const brand = findBrand(t.merchant);
+  return !brand || brand.id === findBrand(r.name)?.id;
+}
+
+/**
+ * Recorded rows that are a payment the app would have posted — the bank's
+ * notice, a statement row or a hand entry — become that payment: they take its
+ * id (`recur-…`, `loan-…`) and count as posted by the app, so every screen that
+ * looks for the payment (고정·저축, 구독, a loan's 원금) finds it, and a later
+ * run never hands the row to another item. The amount and account stay (the
+ * balance already moved), a history-only row stays history-only, and the inbox
+ * entry that recorded the row follows it to its new id.
+ */
+export function adoptRecorded(
+  edits: readonly [from: Transaction, patch: Partial<Transaction> & { id: string }][],
+) {
+  if (edits.length === 0) return;
+  // An edit that names a new id renames the row; amount and account are kept, so no balance moves.
+  updateTransactions(
+    edits.map(([t, patch]): [string, Partial<Transaction>] => [
+      t.id,
+      { recurring: true, ...(isHistoryOnly(t) ? { opening: true } : {}), ...patch },
+    ]),
+  );
+  const moved = new Map(edits.map(([t, patch]) => [t.id, patch.id] as const));
+  const log = readStorageValue<{ txId?: string }[]>(KEYS.inboxLog, []);
+  if (!log.some((e) => e.txId && moved.has(e.txId))) return;
+  writeStorageValue(
+    KEYS.inboxLog,
+    log.map((e) => {
+      const to = e.txId ? moved.get(e.txId) : undefined;
+      return to ? { ...e, txId: to } : e;
+    }),
+  );
+}
 
 type Due = { item: RecurringItem; at: Date };
 type Candidate = { t: Transaction; at: number };
@@ -56,11 +114,12 @@ function cursorOf(r: RecurringItem, lastRun: number): number {
  *
  * - '통장 자동이체' items (mode 'post', the default) are posted: one row, or a
  *   transfer pair when the money goes into another of my accounts — unless a
- *   notice or a hand entry already recorded the charge: at its price, or about
- *   it for a bill that moves (the recorded figure stands). A savings transfer
- *   already recorded as the 출금 becomes the pair's out-leg; only the deposit
- *   is posted. One whose 입금 계좌 is gone, or is the account it leaves,
- *   waits until that is set again.
+ *   notice or a hand entry already recorded the charge. That row becomes the
+ *   payment (adoptRecorded): at its price, or about it under the item's name —
+ *   or, for a bill that moves, the bank's own record filed alike (the recorded
+ *   figure stands). A savings transfer already recorded as the 출금 becomes the
+ *   pair's out-leg; only the deposit is posted. One whose 입금 계좌 is gone, or
+ *   is the account it leaves, waits until that is set again.
  * - '카드 결제' items (mode 'card') are never posted — the card notice records
  *   them. Their cursor moves to a day once its charge is in the ledger (up to
  *   three days either side of it, so a charge that comes early settles its day
@@ -107,8 +166,8 @@ export function ensureAutoRecurring() {
 
   const postedItems = new Set<string>();
   const rows: Transaction[] = [];
-  // Recorded 출금 rows that become a savings transfer's out-leg.
-  const relinked: [string, Omit<Partial<Transaction>, 'id' | 'amount' | 'acc'>][] = [];
+  // Recorded rows that become the payment (a savings transfer's out-leg among them).
+  const adopted: [Transaction, Partial<Transaction> & { id: string }][] = [];
   const accounts =
     posts.length > 0 || checks.length > 0 ? readStorageValue<Account[]>(KEYS.accounts, []) : [];
 
@@ -124,7 +183,7 @@ export function ensureAutoRecurring() {
     const postedIds = new Set<string>();
     const candidates: Candidate[] = [];
     for (const t of allTransactions()) {
-      // A pair's out-leg may be a recorded 출금 that kept its own id.
+      // A pair whose recorded 출금 was not renamed yet (a run cut short) has its deposit leg.
       if (t.transferPairId?.startsWith('recur-')) postedIds.add(t.transferPairId);
       if (t.recurring) {
         if (t.id.startsWith('recur-')) postedIds.add(t.id);
@@ -170,8 +229,18 @@ export function ensureAutoRecurring() {
     /** At the item's price — in dollars when the row carries them; a transfer's out of another account. */
     const atPrice = (p: Post) => (t: Transaction) =>
       t.acc !== p.to?.id && (p.r.usd ? fxMatches(t, p.r.usd) : -t.amount === p.amount);
-    /** About it: a bill that moves; a dollar price charged in won without its dollar figure. */
+    /**
+     * About it — a bill that moves, a dollar price charged in won without its
+     * dollar figure: on the account it is paid from (with none of its own, the
+     * one it falls back to, never a card), under its name or, for a bill that
+     * moves, recorded by the bank and filed alike. A row merely filed alike is
+     * a coincidence, and taking it would drop the payment without a trace.
+     */
     const aboutPrice = (p: Post) => (t: Transaction) => {
+      if (!accById.has(p.r.acc ?? '') && (t.acc !== p.from.id || p.from.type === 'card')) {
+        return false;
+      }
+      if (!namedLike(t, p.r) && !billLike(t, p.r)) return false;
       const gap = Math.abs(-t.amount - p.amount);
       if (!p.r.usd) return gap <= Math.max(1_000, p.amount * BILL_TOLERANCE);
       return !(t.fxCurrency === 'USD' && t.fxAmount) && gap <= p.amount * USD_TOLERANCE;
@@ -184,15 +253,11 @@ export function ensureAutoRecurring() {
 
     const open: Post[] = [];
     for (const { item: r, at } of posts) {
-      const from =
-        accById.get(r.acc ?? '') ??
-        accounts.find((a) => a.scope === r.scope && a.main) ??
-        accounts.find((a) => a.scope === r.scope) ??
-        accounts[0];
-      const to = r.toAcc ? accById.get(r.toAcc) : undefined;
+      const from = payingAccount(r, accounts) as Account;
       // Money that reaches no other account of mine is no transfer: wait until
       // the 입금 계좌 is set again (it was deleted, or is the paying account).
-      if (r.toAcc && (!to || to.id === from.id)) continue;
+      if (transferWaits(r, accounts)) continue;
+      const to = r.toAcc ? accById.get(r.toAcc) : undefined;
       postedItems.add(r.id);
       const id = `recur-${at.getFullYear()}-${at.getMonth()}-${r.id}`;
       // Posted by an earlier run whose cursor never landed.
@@ -203,8 +268,8 @@ export function ensureAutoRecurring() {
     // Already in the ledger — recorded from a notice or typed in — so the day is
     // settled without being posted a second time. Rows at the price first, so a
     // row is never taken by another item it only comes near; then rows about the
-    // price, for a bill that moves (the recorded figure stands). A savings
-    // transfer is matched at its price only.
+    // price (the recorded figure stands). A savings transfer is matched at its
+    // price only.
     const recorded = new Map<Post, Transaction>();
     for (const exact of [true, false]) {
       for (const p of open) {
@@ -217,13 +282,17 @@ export function ensureAutoRecurring() {
     for (const p of open) {
       const { r, at, id, amount, from, to } = p;
       const twin = recorded.get(p);
-      if (twin && !to) continue;
+      // The row recorded is this day's payment: it takes the id the app would have posted.
+      if (twin && !to) {
+        adopted.push([twin, { id }]);
+        continue;
+      }
       const memo = r.usd ? `${usdLabel(r.usd)}${rate ? '' : ' (환율 추정)'}` : '정기결제 (자동)';
       // Not r.cat — a '저축' deposit leg would count the same saving twice.
       const inCat = to?.scope === 'business' ? 'biz_transfer' : 'transfer';
       if (twin && to) {
         // The 출금 already recorded is the transfer's out-leg; only the deposit is new.
-        relinked.push([twin.id, { cat: savingCat(r, to), transferPairId: id, transferTo: to.id }]);
+        adopted.push([twin, { id, cat: savingCat(r, to), transferPairId: id, transferTo: to.id }]);
         rows.push({
           id: `${id}-in`,
           date: twin.date,
@@ -236,6 +305,8 @@ export function ensureAutoRecurring() {
           recurring: true,
           transferPairId: id,
           transferTo: twin.acc,
+          // Both legs of a transfer the balances already held are history.
+          ...(isHistoryOnly(twin) ? { opening: true } : {}),
         });
         continue;
       }
@@ -288,7 +359,7 @@ export function ensureAutoRecurring() {
   // in between finds its rows by id and never posts them twice.
   commitGenerated(rows);
   // After the deposit legs: a run cut short here leaves the money right.
-  for (const [id, patch] of relinked) patchTransactions([id], patch);
+  adoptRecorded(adopted);
   const stamp = now.toISOString();
   writeStorageValue(
     KEYS.recurring,

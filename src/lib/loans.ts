@@ -2,6 +2,7 @@
 
 import { CATEGORIES } from '@/lib/categories';
 import { localDayKey, parseLocalDay } from '@/lib/dates';
+import { isOwnerLoanDebt } from '@/lib/owner-ledger';
 import { KEYS } from '@/lib/storage-keys';
 import { createListStore } from '@/lib/store-factory';
 import type { Loan, Scope } from '@/lib/types';
@@ -121,9 +122,12 @@ export type LoanDue = { date: Date; daysUntil: number; interest: number; princip
 const dueDateIn = (y: number, m: number, paymentDay: number) =>
   new Date(y, m, Math.min(paymentDay, new Date(y, m + 1, 0).getDate()), 9, 0, 0);
 
-/** The next payment that has not been posted yet, or null without a payment day. */
+/**
+ * The next payment that has not been posted yet, or null without a payment day.
+ * The 대표 차입금 never falls due on a day: it is repaid through 정산.
+ */
 export function nextLoanDue(loan: Loan, now: Date = new Date()): LoanDue | null {
-  if (!loan.paymentDay || loan.remaining <= 0) return null;
+  if (!loan.paymentDay || loan.remaining <= 0 || isOwnerLoanDebt(loan)) return null;
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const settled = loan.autoPayment && loan.postedThrough ? Date.parse(loan.postedThrough) : 0;
   for (let i = 0; i <= 24; i++) {

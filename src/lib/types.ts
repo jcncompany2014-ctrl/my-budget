@@ -124,11 +124,6 @@ export type Transaction = {
    * when `paidBefore` was set — without it that part is counted from the row's date.
    */
   installment?: { months: number; paidBefore?: number; firstDue?: string };
-  /**
-   * The id the app would have posted this payment under (`loan-…`): a bank notice
-   * or hand entry the auto payment found and re-filed instead of posting it again.
-   */
-  autoId?: string;
 
   /**
    * Opening row: its amount was already part of the account balance when the

@@ -8,7 +8,13 @@ import {
 } from '@/lib/card-billing';
 import { fmtShort, isExpense } from '@/lib/format';
 import { interestCategory } from '@/lib/loans';
-import { FALLBACK_USD_KRW, postingHourPassed, resumeCursor, savingCat } from '@/lib/recurring';
+import {
+  FALLBACK_USD_KRW,
+  postingHourPassed,
+  resumeCursor,
+  savingCat,
+  transferWaits,
+} from '@/lib/recurring';
 import { KEYS } from '@/lib/storage-keys';
 import type { Account, LineOfCredit, Loan, RecurringItem, Transaction } from '@/lib/types';
 
@@ -83,24 +89,27 @@ describe('C02 · a loan payment the ledger already records is re-filed, not post
     put(KEYS.loans, [loan()]);
     put(KEYS.accounts, [account('kb', 1_640_000, { main: true })]);
     put(KEYS.transactions, [notice()]);
+    put(KEYS.inboxLog, [
+      { id: '1', at: iso(2026, 11, 17, 8), raw: '', status: 'added', summary: '', txId: 'ntf-1' },
+    ]);
     vi.setSystemTime(new Date(2026, 11, 17, 10));
     const { ensureAutoLoanPayment } = await import('@/lib/auto-loan-payment');
     ensureAutoLoanPayment();
 
-    expect(txs().some((t) => t.id.startsWith('loan-'))).toBe(false);
-    expect(txs()).toHaveLength(2);
+    // The payment's own rows, out of the notice: what the app would have posted, at the bank's figure.
+    expect(txs().map((t) => t.id)).toEqual(['loan-2026-11-car-p', 'loan-2026-11-car']);
     expect(balance('kb')).toBe(1_640_000);
-    const interest = txs().find((t) => t.id === 'ntf-1');
-    const principal = txs().find((t) => t.id !== 'ntf-1');
+    const interest = txs().find((t) => t.id === 'loan-2026-11-car');
     expect(interest).toMatchObject({
       amount: -60_000,
       cat: 'loan_payment',
-      autoId: 'loan-2026-11-car',
+      recurring: true,
+      source: 'notification',
     });
-    expect(principal).toMatchObject({
+    expect(txs().find((t) => t.id === 'loan-2026-11-car-p')).toMatchObject({
       amount: -300_000,
       cat: 'loan_principal',
-      autoId: 'loan-2026-11-car-p',
+      recurring: true,
       merchant: '한빛캐피탈',
       acc: 'kb',
       date: notice().date,
@@ -108,8 +117,10 @@ describe('C02 · a loan payment the ledger already records is re-filed, not post
     expect(isExpense(interest as Transaction)).toBe(true);
     expect(loans()[0].remaining).toBe(11_700_000);
     expect(loans()[0].postedThrough).toBe(iso(2026, 11, 17, 10));
+    // The inbox entry that recorded it points at it still.
+    expect(read<{ txId?: string }[]>(KEYS.inboxLog, [])[0].txId).toBe('loan-2026-11-car');
 
-    // Again — and on a launch whose cursor was lost: found by autoId, nothing more.
+    // Again — and on a launch whose cursor was lost: found by its id, nothing more.
     ensureAutoLoanPayment();
     put(KEYS.loans, [loan({ remaining: 11_700_000 })]);
     vi.resetModules();
@@ -117,6 +128,70 @@ describe('C02 · a loan payment the ledger already records is re-filed, not post
     expect(txs()).toHaveLength(2);
     expect(balance('kb')).toBe(1_640_000);
     expect(loans()[0].remaining).toBe(11_700_000);
+  });
+
+  it('the 고정·저축 card finds the payment, and deleting its 원금 gives it back to the loan', async () => {
+    put(KEYS.loans, [loan()]);
+    put(KEYS.accounts, [account('kb', 1_640_000, { main: true })]);
+    put(KEYS.transactions, [notice()]);
+    vi.setSystemTime(new Date(2026, 11, 17, 10));
+    (await import('@/lib/auto-loan-payment')).ensureAutoLoanPayment();
+
+    const { loanCharges } = await import('@/lib/budgets');
+    const ids = new Set(txs().map((t) => t.id));
+    const [charge] = loanCharges(loans(), 'personal', '2026-12');
+    expect(charge.rowIds.some((id) => ids.has(id))).toBe(true);
+
+    const storage = await import('@/lib/storage');
+    storage.removeTransaction('loan-2026-11-car-p');
+    expect(loans()[0].remaining).toBe(12_000_000);
+    expect(balance('kb')).toBe(1_940_000);
+  });
+
+  it('restoring a copy made before it was re-filed counts the debit once', async () => {
+    put(KEYS.loans, [loan()]);
+    put(KEYS.accounts, [account('kb', 1_640_000, { main: true })]);
+    put(KEYS.transactions, [notice()]);
+    vi.setSystemTime(new Date(2026, 11, 17, 10));
+    const { exportAll, applyBackup } = await import('@/lib/backup');
+    // The auto backup runs just before the generators.
+    const copy = JSON.parse(JSON.stringify(exportAll()));
+    const { ensureAutoLoanPayment } = await import('@/lib/auto-loan-payment');
+    ensureAutoLoanPayment();
+
+    applyBackup(copy);
+    expect(txs().map((t) => [t.id, t.amount])).toEqual([['ntf-1', -360_000]]);
+    expect(balance('kb')).toBe(1_640_000);
+    vi.resetModules();
+    (await import('@/lib/auto-loan-payment')).ensureAutoLoanPayment();
+    expect(txs().reduce((s, t) => s + t.amount, 0)).toBe(-360_000);
+    expect(balance('kb')).toBe(1_640_000);
+    expect(loans()[0].remaining).toBe(11_700_000);
+  });
+
+  it('two loans due a day apart: each debit goes to the loan it is closest to', async () => {
+    const a = loan({ id: 'a', name: '자동차 할부', paymentDay: 14, monthlyPayment: 460_000 });
+    const b = loan({ id: 'b', name: '오토론', paymentDay: 15, monthlyPayment: 440_000 });
+    put(KEYS.loans, [
+      { ...b, remaining: 10_000_000, postedThrough: iso(2026, 10, 15, 12) },
+      { ...a, remaining: 10_000_000, postedThrough: iso(2026, 10, 14, 12) },
+    ]);
+    put(KEYS.accounts, [account('kb', 2_000_000, { main: true })]);
+    put(KEYS.transactions, [notice({ id: 'ntf-a', date: iso(2026, 11, 14, 8), amount: -460_000 })]);
+    vi.setSystemTime(new Date(2026, 11, 15, 10));
+    (await import('@/lib/auto-loan-payment')).ensureAutoLoanPayment();
+
+    const at = (id: string) => txs().find((t) => t.id === id)?.amount;
+    // A's own debit, re-filed as A's payment.
+    expect([at('loan-2026-11-a'), at('loan-2026-11-a-p')]).toEqual([-50_000, -410_000]);
+    expect(txs().find((t) => t.id === 'loan-2026-11-a')?.date).toBe(iso(2026, 11, 14, 8));
+    // B's not in yet: posted on its day.
+    expect([at('loan-2026-11-b'), at('loan-2026-11-b-p')]).toEqual([-50_000, -390_000]);
+    expect(balance('kb')).toBe(2_000_000 - 440_000);
+    expect(loans().map((l) => [l.id, l.remaining])).toEqual([
+      ['b', 9_610_000],
+      ['a', 9_590_000],
+    ]);
   });
 
   it('a business quarter’s interest debit, a day late, settles the quarter as interest', async () => {
@@ -158,13 +233,15 @@ describe('C02 · a loan payment the ledger already records is re-filed, not post
 
     expect(txs()).toHaveLength(1);
     expect(txs()[0]).toMatchObject({
-      id: 'ntf-q',
+      id: 'loan-2026-11-ops',
       amount: -300_000,
       cat: interestCategory('business'),
-      autoId: 'loan-2026-11-ops',
+      recurring: true,
     });
     expect(balance('biz')).toBe(700_000);
     expect(loans()[0].remaining).toBe(30_000_000);
+    const { loanCharges } = await import('@/lib/budgets');
+    expect(loanCharges(loans(), 'business', '2026-12')[0].rowIds).toContain('loan-2026-11-ops');
   });
 
   it('a same-sized row that is not the loan, or a debit days off, leaves the payment to post', async () => {
@@ -187,7 +264,16 @@ describe('C02 · a loan payment the ledger already records is re-filed, not post
       ['loan-2026-11-car', -60_000],
       ['loan-2026-11-car-p', -300_000],
     ]);
-    expect(txs().filter((t) => t.autoId)).toHaveLength(0);
+    expect(
+      txs()
+        .filter((t) => !t.id.startsWith('loan-'))
+        .map((t) => [t.id, t.amount, !!t.recurring])
+        .sort(),
+    ).toEqual([
+      ['early', -360_000, false],
+      ['shop', -360_000, false],
+      ['small', -200_000, false],
+    ]);
     expect(balance('kb')).toBe(1_640_000);
   });
 });
@@ -227,6 +313,14 @@ describe('C78 · the 대표 차입금 never pays itself', () => {
     put(KEYS.loans, [{ ...owner, ownerLoan: false }]);
     ensureAutoLoanPayment();
     expect(txs().map((t) => [t.id, t.amount])).toEqual([['loan-2026-11-owner', -250_000]]);
+
+    // Nor is it shown as a payment coming up.
+    const { nextLoanDue } = await import('@/lib/loans');
+    expect(nextLoanDue(owner, new Date(2026, 11, 1))).toBeNull();
+    expect(nextLoanDue({ ...owner, ownerLoan: false }, new Date(2026, 11, 1))).toMatchObject({
+      daysUntil: 9,
+      principal: 250_000,
+    });
   });
 });
 
@@ -274,10 +368,23 @@ const postedRecur = () =>
 const cursorOf = (id: string) =>
   read<RecurringItem[]>(KEYS.recurring, []).find((r) => r.id === id)?.postedThrough;
 
+/** Rows the generator wrote or took over this run: [id, amount], ids sorted. */
+const recurRows = () =>
+  txs()
+    .filter((t) => t.id.startsWith('recur-'))
+    .map((t) => [t.id, t.amount, t.source ?? 'app'])
+    .sort();
+
 describe('C03 · a 정기결제 the ledger already records is not posted again', () => {
-  it('a bill that moves: the notice within 10% settles the day', async () => {
+  it('a bill that moves: the notice within 10% settles the day and becomes its payment', async () => {
     await runRecurring([recurringItem()], [bankRow()]);
-    expect(postedRecur()).toEqual([]);
+    expect(txs()).toHaveLength(1);
+    expect(txs()[0]).toMatchObject({
+      id: 'recur-2026-11-kt',
+      amount: -98_760,
+      recurring: true,
+      source: 'notification',
+    });
     expect(balance('kb')).toBe(1_000_000);
     expect(cursorOf('kt')).toBe(iso(2026, 11, 25, 10));
   });
@@ -293,7 +400,11 @@ describe('C03 · a 정기결제 the ledger already records is not posted again',
         bankRow({ id: 'n2', merchant: '수도요금', cat: 'living', amount: -21_000 }),
       ],
     );
-    expect(postedRecur()).toEqual([['recur-2026-11-water', -30_000]]);
+    expect(recurRows()).toEqual([
+      ['recur-2026-11-gas', -8_900, 'notification'],
+      ['recur-2026-11-water', -30_000, 'app'],
+    ]);
+    expect(txs().find((t) => t.id === 'n2')?.recurring).toBeUndefined();
   });
 
   it('rows at the price are taken first, so a bill that moves never takes another item’s row', async () => {
@@ -304,7 +415,10 @@ describe('C03 · a 정기결제 the ledger already records is not posted again',
       ],
       [bankRow({ id: 'n-b', merchant: '화재보험', cat: 'insurance', amount: -95_000 })],
     );
-    expect(postedRecur()).toEqual([['recur-2026-11-ins-a', -100_000]]);
+    expect(recurRows()).toEqual([
+      ['recur-2026-11-ins-a', -100_000, 'app'],
+      ['recur-2026-11-ins-b', -95_000, 'notification'],
+    ]);
   });
 
   it('a dollar price: compared in dollars when the row has them, else within 7% in won', async () => {
@@ -328,7 +442,134 @@ describe('C03 · a 정기결제 the ledger already records is not posted again',
       ],
       [account('a1', 0, { main: true }), account('a2', 0), account('a3', 0)],
     );
-    expect(postedRecur()).toEqual([['recur-2026-11-g3', -expected]]);
+    expect(recurRows()).toEqual([
+      ['recur-2026-11-g1', -27_100, 'notification'],
+      ['recur-2026-11-g2', -29_800, 'notification'],
+      ['recur-2026-11-g3', -expected, 'app'],
+    ]);
+    expect(txs().find((t) => t.id === 'r3')?.recurring).toBeUndefined();
+  });
+
+  it('a purchase filed alike near the price is not the bill: 관리비 still posts', async () => {
+    const item = recurringItem({ id: 'mgmt', name: '관리비', amount: 150_000, cat: 'living' });
+    const typed = (id: string, merchant: string, amount: number) =>
+      bankRow({
+        id,
+        merchant,
+        cat: 'living',
+        amount,
+        date: iso(2026, 11, 23, 15),
+        source: undefined,
+      });
+    await runRecurring(
+      [item],
+      [typed('ikea', '이케아', -139_000), typed('shop', '가구 할인매장', -141_000)],
+    );
+    expect(recurRows()).toEqual([['recur-2026-11-mgmt', -150_000, 'app']]);
+    expect(balance('kb')).toBe(850_000);
+  });
+
+  it('the bank’s own record of a bill that moves, filed alike, settles it under any name', async () => {
+    const item = recurringItem({ id: 'mgmt', name: '관리비', amount: 150_000, cat: 'living' });
+    await runRecurring(
+      [item],
+      [bankRow({ id: 'ntf-m', merchant: '한빛아파트관리사무소', cat: 'living', amount: -152_300 })],
+    );
+    expect(recurRows()).toEqual([['recur-2026-11-mgmt', -152_300, 'notification']]);
+    expect(balance('kb')).toBe(1_000_000);
+  });
+
+  it('a statement row settles it too, and stays history under the payment’s id', async () => {
+    const item = recurringItem({ id: 'mgmt', name: '관리비', amount: 150_000, cat: 'living' });
+    const row = bankRow({
+      id: 'imp-1',
+      merchant: '한빛아파트관리사무소',
+      cat: 'living',
+      amount: -152_300,
+      source: undefined,
+    });
+    await runRecurring([item], [row]);
+    expect(txs()).toHaveLength(1);
+    expect(txs()[0]).toMatchObject({
+      id: 'recur-2026-11-mgmt',
+      amount: -152_300,
+      recurring: true,
+      opening: true,
+    });
+    expect(balance('kb')).toBe(1_000_000);
+    // Its amount was in the balance before it was recorded: taking it out moves nothing.
+    (await import('@/lib/storage')).removeTransaction('recur-2026-11-mgmt');
+    expect(balance('kb')).toBe(1_000_000);
+  });
+
+  it('an item with no account of its own never takes another shop’s card charge', async () => {
+    // 멜론 is paid from the main account; 티빙's card charge is 티빙's.
+    const melon = recurringItem({
+      id: 'melon',
+      name: '멜론',
+      amount: 13_500,
+      cat: 'subs',
+      acc: undefined,
+    });
+    const tving = recurringItem({
+      id: 'tving',
+      name: '티빙',
+      amount: 13_900,
+      cat: 'subs',
+      acc: 'card',
+      mode: 'card',
+    });
+    await runRecurring(
+      [melon, tving],
+      [bankRow({ id: 'ntf-t', merchant: '티빙', cat: 'subs', acc: 'card', amount: -13_900 })],
+      [account('kb', 1_000_000, { main: true }), account('card', -13_900, { type: 'card' })],
+    );
+    expect(recurRows()).toEqual([['recur-2026-11-melon', -13_500, 'app']]);
+    expect(balance('kb')).toBe(986_500);
+    expect(cursorOf('tving')).toBe(iso(2026, 11, 25));
+    expect(txs().find((t) => t.id === 'ntf-t')?.recurring).toBeUndefined();
+  });
+
+  it('a row taken by one bill stays that bill’s: the next bill days later still posts', async () => {
+    const mgmt = recurringItem({
+      id: 'mgmt',
+      name: '관리비',
+      amount: 150_000,
+      cat: 'living',
+      day: 24,
+    });
+    const gas = recurringItem({
+      id: 'gas',
+      name: '도시가스',
+      amount: 145_000,
+      cat: 'living',
+      day: 26,
+    });
+    put(KEYS.recurring, [
+      { ...mgmt, postedThrough: iso(2026, 10, 24, 12) },
+      { ...gas, postedThrough: iso(2026, 10, 26, 12) },
+    ]);
+    put(KEYS.accounts, [account('kb', 1_000_000, { main: true })]);
+    put(KEYS.transactions, [
+      bankRow({
+        id: 'ntf-m',
+        merchant: '관리비',
+        cat: 'living',
+        amount: -150_000,
+        date: iso(2026, 11, 24, 8),
+      }),
+    ]);
+    vi.setSystemTime(new Date(2026, 11, 24, 10));
+    const { ensureAutoRecurring } = await import('@/lib/auto-recurring');
+    ensureAutoRecurring();
+    vi.setSystemTime(new Date(2026, 11, 26, 10));
+    ensureAutoRecurring();
+
+    expect(recurRows()).toEqual([
+      ['recur-2026-11-gas', -145_000, 'app'],
+      ['recur-2026-11-mgmt', -150_000, 'notification'],
+    ]);
+    expect(balance('kb')).toBe(855_000);
   });
 });
 
@@ -355,10 +596,11 @@ describe('BACKLOG2 · a savings transfer already recorded as the 출금', () => 
     await runRecurring([item], [out], accounts);
 
     expect(txs()).toHaveLength(2);
-    expect(txs().find((t) => t.id === 'ntf-sv')).toMatchObject({
+    expect(txs().find((t) => t.id === 'recur-2026-11-sv')).toMatchObject({
       amount: -300_000,
       acc: 'kb',
       cat: 'saving',
+      recurring: true,
       transferPairId: 'recur-2026-11-sv',
       transferTo: 'save',
     });
@@ -372,6 +614,9 @@ describe('BACKLOG2 · a savings transfer already recorded as the 출금', () => 
     expect(balance('kb')).toBe(1_700_000);
     expect(balance('save')).toBe(1_300_000);
     expect(txs().some(isExpense)).toBe(false);
+    // The 고정·저축 card counts it as paid.
+    const { matchFixed } = await import('@/lib/budgets');
+    expect(matchFixed(txs(), [item], '2026-12').paid.has('sv')).toBe(true);
 
     // A launch whose cursor was lost finds the pair, and posts nothing more.
     put(KEYS.recurring, [item]);
@@ -452,6 +697,21 @@ describe('C58 · a transfer whose 입금 계좌 is the paying account, or gone, 
     ]);
     expect(balance('kb')).toBe(700_000);
     expect(balance('save')).toBe(300_000);
+  });
+
+  it('transferWaits: what the list flags is what the generator holds back', () => {
+    const accounts = [
+      account('kb', 0, { main: true }),
+      account('save', 0),
+      account('biz', 0, { scope: 'business', main: true }),
+    ];
+    const item = (extra: Partial<RecurringItem>) => recurringItem({ acc: undefined, ...extra });
+    expect(transferWaits(item({ toAcc: 'save' }), accounts)).toBe(false);
+    expect(transferWaits(item({ toAcc: 'gone' }), accounts)).toBe(true);
+    // No account of its own: it leaves the ledger's main account.
+    expect(transferWaits(item({ toAcc: 'kb' }), accounts)).toBe(true);
+    expect(transferWaits(item({ toAcc: 'kb', scope: 'business' }), accounts)).toBe(false);
+    expect(transferWaits(item({ toAcc: undefined }), accounts)).toBe(false);
   });
 });
 
