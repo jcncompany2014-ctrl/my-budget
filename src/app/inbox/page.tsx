@@ -25,8 +25,9 @@ import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import EmptyState from '@/components/ui/EmptyState';
+import Sheet from '@/components/ui/Sheet';
 import { useAllAccounts } from '@/lib/accounts';
-import { useBudgets } from '@/lib/budgets';
+import { useLedgerBudgets } from '@/lib/budgets';
 import { CATEGORIES } from '@/lib/categories';
 import { useCustomCategories } from '@/lib/customCategories';
 import { localDayKey } from '@/lib/dates';
@@ -37,6 +38,7 @@ import {
   forceAddLogEntry,
   pendingCards,
   recategorize,
+  recordLogEntry,
   restoreCancelled,
   syncInbox,
   useInboxKey,
@@ -104,11 +106,14 @@ export default function InboxPage() {
   const { value: paused } = useInboxPaused();
   const { tx } = useAllTransactions();
   const { accounts } = useAllAccounts();
-  const { budgets } = useBudgets();
+  // The quick categories are my own ledger's, whichever ledger is on screen.
+  const { budgets } = useLedgerBudgets('personal');
   const { items: customCats } = useCustomCategories();
   const health = useCaptureHealth();
   const [syncing, setSyncing] = useState(false);
   const [always, setAlways] = useState<{ tx: Transaction; cat: string } | null>(null);
+  // A notice 기록 is waiting on the amount it did not say.
+  const [asking, setAsking] = useState<InboxLogEntry | null>(null);
 
   const txById = useMemo(() => new Map(tx.map((t) => [t.id, t])), [tx]);
   const accountName = useMemo(() => new Map(accounts.map((a) => [a.id, a.name])), [accounts]);
@@ -174,6 +179,39 @@ export default function InboxPage() {
         variant: 'info',
         haptic: false,
       });
+  };
+
+  /**
+   * 기록 on a notice it could not read: read again the way a sync reads it, so
+   * the row has the notice's own date and the entry closes. Without an amount
+   * to read, the amount is asked for first.
+   */
+  const record = async (entry: InboxLogEntry, amount?: number) => {
+    const r = await recordLogEntry(entry, amount);
+    if (r.ok) {
+      if (r.entry.status === 'duplicate') toast.show('이미 있는 거래예요', 'info');
+      else toast.show('기록했어요', 'success');
+      return;
+    }
+    if (r.reason === 'amount' && amount === undefined) {
+      setAsking(entry);
+      return;
+    }
+    if (r.reason === 'account') {
+      toast.show('기록할 계좌가 없어요', {
+        variant: 'error',
+        action: { label: '계좌 추가', onClick: () => router.push('/settings/accounts') },
+      });
+      return;
+    }
+    // Not a payment the card reader can take, even with an amount: by hand.
+    toast.show('알림을 읽지 못했어요', {
+      variant: 'error',
+      action: {
+        label: '직접 입력',
+        onClick: () => router.push(`/quick-add?text=${encodeURIComponent(entry.raw)}`),
+      },
+    });
   };
 
   const broken = health.state !== 'ok' && health.state !== 'off';
@@ -293,6 +331,7 @@ export default function InboxPage() {
                     accountName={t ? accountName.get(t.acc) : undefined}
                     cancelledLater={!!e.txId && cancelledTxIds.has(e.txId)}
                     onRemove={() => remove(e.id)}
+                    onRecord={() => void record(e)}
                     fix={fix}
                     last={i === g.entries.length - 1}
                   />
@@ -330,7 +369,88 @@ export default function InboxPage() {
           }
         }}
       />
+      {asking && <AmountSheet entry={asking} onClose={() => setAsking(null)} onSave={record} />}
     </>
+  );
+}
+
+/** The amount a notice did not say (or not in won), for its 기록. */
+function AmountSheet({
+  entry,
+  onClose,
+  onSave,
+}: {
+  entry: InboxLogEntry;
+  onClose: () => void;
+  onSave: (entry: InboxLogEntry, amount: number) => Promise<void>;
+}) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const amount = Number(text);
+
+  const save = async () => {
+    if (!(amount > 0) || busy) return;
+    setBusy(true);
+    await onSave(entry, amount);
+    onClose();
+  };
+
+  return (
+    <Sheet
+      open
+      onClose={onClose}
+      keep={text !== ''}
+      title={entry.reason === 'no-rate' ? '원화 금액' : '결제 금액'}
+    >
+      <p
+        className="mb-3 line-clamp-4 whitespace-pre-wrap break-all rounded-xl px-3 py-2.5"
+        style={{
+          background: 'var(--color-gray-50)',
+          color: 'var(--color-text-2)',
+          fontSize: 11.5,
+          lineHeight: 1.5,
+        }}
+      >
+        {entry.raw}
+      </p>
+      <div
+        className="flex items-center rounded-xl px-4"
+        style={{ background: 'var(--color-gray-100)' }}
+      >
+        <input
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          value={text ? Number(text).toLocaleString('ko-KR') : ''}
+          onChange={(e) => setText(e.target.value.replace(/[^0-9]/g, '').slice(0, 12))}
+          placeholder="0"
+          // biome-ignore lint/a11y/noAutofocus: the sheet opens to type an amount
+          autoFocus
+          className="tnum h-14 w-full min-w-0 bg-transparent outline-none"
+          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 800 }}
+        />
+        <span
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-base)', fontWeight: 700 }}
+        >
+          원
+        </span>
+      </div>
+      <button
+        type="button"
+        disabled={!(amount > 0) || busy}
+        onClick={() => void save()}
+        className="tap mt-4 flex h-12 w-full items-center justify-center rounded-2xl"
+        style={{
+          background: 'var(--color-primary)',
+          color: '#fff',
+          fontSize: 15,
+          fontWeight: 800,
+          opacity: amount > 0 ? 1 : 0.4,
+        }}
+      >
+        기록
+      </button>
+    </Sheet>
   );
 }
 
@@ -340,6 +460,7 @@ function LogRow({
   accountName,
   cancelledLater,
   onRemove,
+  onRecord,
   fix,
   last,
 }: {
@@ -349,6 +470,8 @@ function LogRow({
   /** This entry's row was later deleted by a 승인취소. */
   cancelledLater: boolean;
   onRemove: () => void;
+  /** 기록 on a notice it could not read. */
+  onRecord: () => void;
   fix: Fix;
   last: boolean;
 }) {
@@ -401,13 +524,15 @@ function LogRow({
       },
     });
   }
-  if (unrecorded) {
+  if (entry.status === 'unparsed') {
+    actions.push({ label: '기록', primary: true, run: onRecord });
+    actions.push({ label: '지우기', run: onRemove });
+  } else if (unrecorded) {
+    // The card reader says this is no payment at all: a row by hand, from its text.
     actions.push({
       label: '기록',
-      primary: entry.status === 'unparsed',
       run: () => router.push(`/quick-add?text=${encodeURIComponent(entry.raw)}`),
     });
-    if (entry.status === 'unparsed') actions.push({ label: '지우기', run: onRemove });
   }
 
   // A card payment recorded in the last two days, still in my own ledger: one

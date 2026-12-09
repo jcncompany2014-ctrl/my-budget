@@ -5,23 +5,24 @@ import { useRouter } from 'next/navigation';
 import { useMemo } from 'react';
 import BankIcon from '@/components/icons/BankIcon';
 import CardIcon from '@/components/icons/CardIcon';
-import { useMode } from '@/components/ModeProvider';
 import { useToast } from '@/components/Toast';
 import { editAccountNext, useAllAccounts } from '@/lib/accounts';
 import { issuerKind } from '@/lib/card-notification';
 import { ignoreCard, linkCard, type PendingCard, pendingAccountId } from '@/lib/inbox';
 import { cardLabel } from '@/lib/inbox-import';
+import type { Scope } from '@/lib/types';
+
+const LEDGER: Record<Scope, string> = { personal: '개인', business: '사업' };
 
 /**
  * A card a notification named that no account is known to own. One tap says
- * which account it is (or adds it as a new one, in the ledger on screen); the
- * account remembers the card and the rows recorded meanwhile move there.
- * 무시 stops asking — the rows stay where they are.
+ * which account it is, or adds it as a new 개인 or 사업 one — the chip names
+ * the ledger, whichever is on screen. The account remembers the card and the
+ * rows recorded meanwhile move there. 무시 stops asking — the rows stay where they are.
  */
 export default function CardAsk({ pending }: { pending: PendingCard }) {
   const toast = useToast();
   const router = useRouter();
-  const { mode } = useMode();
   const { accounts } = useAllAccounts();
   const { card, entries } = pending;
   const current = useMemo(() => pendingAccountId(pending), [pending]);
@@ -36,11 +37,14 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
       .sort((a, b) => rank(a) - rank(b));
   }, [accounts, isBank, current]);
 
-  const pick = (target: string) => {
-    const r = linkCard(card, target, { scope: mode });
+  const kind = isBank ? '계좌' : '카드';
+
+  const pick = (target: string, scope: Scope = 'personal') => {
+    const r = linkCard(card, target, { scope });
     // A card just added has no payment day yet — its editor is one tap away.
     const setUp = r.created && !isBank;
-    toast.show(r.moved > 0 ? `${r.name}에 연결 · ${r.moved}건 옮김` : `${r.name}에 연결했어요`, {
+    const done = r.created ? `${LEDGER[scope]} ${kind}로 추가` : `${r.name}에 연결`;
+    toast.show(r.moved > 0 ? `${done} · ${r.moved}건 옮김` : `${done}했어요`, {
       variant: 'success',
       durationMs: setUp ? 7000 : undefined,
       action: setUp
@@ -63,11 +67,12 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
     });
   };
 
-  const add = (
+  // A new one goes in the ledger the chip names — never silently the one on screen.
+  const add = (['personal', 'business'] as const).map((scope) => (
     <button
-      key="new"
+      key={`new-${scope}`}
       type="button"
-      onClick={() => pick('new')}
+      onClick={() => pick('new', scope)}
       className="tap flex h-10 shrink-0 items-center gap-1 rounded-full pl-2.5 pr-3.5"
       style={{
         background: 'var(--color-text-1)',
@@ -77,9 +82,9 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
       }}
     >
       <Plus size={15} strokeWidth={2.8} />
-      {isBank ? '새 계좌' : '새 카드'}
+      {`${LEDGER[scope]} ${kind}`}
     </button>
-  );
+  ));
 
   return (
     <div className="rounded-2xl px-4 pb-3.5 pt-3.5" style={{ background: 'var(--color-card)' }}>
@@ -137,10 +142,23 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
                 <BankIcon name={a.bank || a.name} size={22} />
               )}
               {a.name}
+              {a.scope === 'business' && (
+                <span
+                  className="rounded-full px-1.5 py-px"
+                  style={{
+                    background: 'var(--color-text-1)',
+                    color: 'var(--color-card)',
+                    fontSize: 10,
+                    fontWeight: 800,
+                  }}
+                >
+                  사업
+                </span>
+              )}
             </button>
           );
-          // Second in the row, so it is on screen without scrolling.
-          return i === 0 ? [chip, add] : [chip];
+          // Right after the first, so they are on screen without scrolling.
+          return i === 0 ? [chip, ...add] : [chip];
         })}
         {choices.length === 0 && add}
       </div>

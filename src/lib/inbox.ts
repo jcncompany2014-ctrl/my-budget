@@ -1,8 +1,10 @@
 'use client';
 
-import { parseServerQueues, type ServerQueues } from '@/lib/capture-health';
+import { ensureAutoRecurring } from '@/lib/auto-recurring';
+import { SERVER_BACKUP_KEY } from '@/lib/backup';
+import { BACKUP_STALLED, parseServerQueues, type ServerQueues } from '@/lib/capture-health';
 import { issuerKind, type ParseResult, parseCardNotification } from '@/lib/card-notification';
-import { CATEGORY_RULES_KEY, type CategoryRule } from '@/lib/category-rules';
+import { CATEGORY_RULES_KEY, type CategoryRule, withRule } from '@/lib/category-rules';
 import {
   accountedIds,
   cardLabel,
@@ -19,9 +21,14 @@ import {
 } from '@/lib/inbox-import';
 import { colorFor } from '@/lib/institutions';
 import { adjustAccountBalance, isHistoryOnly } from '@/lib/integrity';
-import { fxRateToKRW } from '@/lib/quotes';
+import { fxIdOf, fxRateToKRW, latestQuoteTs } from '@/lib/quotes';
 import { canReimburse, toBusinessPatch } from '@/lib/reimburse';
-import { type BackupResult, forgetServerBackups, syncServerBackup } from '@/lib/server-backup';
+import {
+  type BackupResult,
+  forgetServerBackups,
+  type ServerBackupState,
+  syncServerBackup,
+} from '@/lib/server-backup';
 import {
   addTransactions,
   allTransactions,
@@ -47,7 +54,11 @@ import type { Account, CardRef, CustomCategory, Scope, Transaction } from '@/lib
 export type InboxStatus = {
   lastSyncAt?: string;
   lastDeepAt?: string;
-  /** 'not-configured' | 'network' | 'http-<code>' | 'import-failed' from the last attempt. */
+  /**
+   * 'not-configured' | 'network' | 'http-<code>' | 'import-failed' from the
+   * last attempt — or 'backup' (BACKUP_STALLED): the pulls work, but the server
+   * backup has stopped taking the ledger, so imported notices stay queued.
+   */
   lastError?: string;
   /** When pulls started failing — cleared by the next one that works. */
   errorSince?: string;
@@ -138,8 +149,39 @@ function failStatus(error: string) {
   writeStorageValue<InboxStatus>(KEYS.inboxStatus, {
     ...cur,
     lastError: error,
-    errorSince: cur.errorSince ?? new Date().toISOString(),
+    // A backup that stopped is not a pull that failed: the pulls' clock starts now.
+    errorSince: (cur.lastError !== BACKUP_STALLED && cur.errorSince) || new Date().toISOString(),
   });
+}
+
+/** Failures in a row after which the server backup gives up (server-backup.ts GIVE_UP_AFTER). */
+const BACKUP_GIVE_UP = 5;
+/** Answers trying again does not change (server-backup.ts upload): too large, bad request, no store. */
+const BACKUP_UNUSABLE = /^http-(400|413|503)$/;
+
+/**
+ * Whether the server backup has stopped taking this ledger, from its own
+ * state. Once marked it stays so until an upload goes through; before that,
+ * only a backup that has given up counts — a retry under way is not news.
+ * Switched off or waiting on the user's pick (home says that one itself): no.
+ */
+function backupStalled(marked: boolean): boolean {
+  const st = readStorageValue<ServerBackupState>(SERVER_BACKUP_KEY, {});
+  if (st.off || st.held || !st.lastError) return false;
+  return marked || (st.fails ?? 0) >= BACKUP_GIVE_UP || BACKUP_UNUSABLE.test(st.lastError);
+}
+
+/** What an upload said, for capture health: a refused one is shown, one that went through clears it. */
+function noteBackup(result: BackupResult) {
+  const cur = readStatus();
+  if (result === 'refused') {
+    // A pull's own failure says more, and is shown first.
+    if (!cur.lastError) {
+      patchStatus({ lastError: BACKUP_STALLED, errorSince: new Date().toISOString() });
+    }
+  } else if (result !== 'failed' && cur.lastError === BACKUP_STALLED) {
+    patchStatus({ lastError: undefined, errorSince: undefined });
+  }
 }
 
 /** Close a capture-health row for this occurrence (it comes back with the next one). */
@@ -224,7 +266,6 @@ const fetchedFx: Record<string, number> = {};
 
 async function prefetchFx(currencies: string[]) {
   if (currencies.length === 0) return;
-  const { fxIdOf, latestQuoteTs } = await import('@/lib/quotes');
   // A cached rate serves while it is under a day old; missing or older, the
   // day's rate is fetched for these notices.
   const maxAgeMs = 24 * 3_600_000;
@@ -271,7 +312,8 @@ function buildContext(): ImportContext {
     history: allTransactions(),
     rules: readStorageValue<CategoryRule[]>(CATEGORY_RULES_KEY, []),
     customCategories: readStorageValue<CustomCategory[]>(KEYS.customCategories, []),
-    fxRate: (c) => fxRateToKRW(c) ?? fetchedFx[c] ?? null,
+    // A rate fetched for these notices is there only because the cached one was missing or stale.
+    fxRate: (c) => fetchedFx[c] ?? fxRateToKRW(c) ?? null,
     // Recent entries only: a repeat cancellation notice arrives within minutes.
     log: log.slice(0, 30),
     claimed: log.flatMap((e) => (e.status === 'duplicate' && e.txId ? [e.txId] : [])),
@@ -312,7 +354,8 @@ function applyLearned(learn: ImportPlan['learn']): string[] {
   return linked;
 }
 
-function applyPlan(plan: ImportPlan): string[] {
+/** What the plan does to the accounts and the ledger (its log is the caller's). */
+function applyRows(plan: ImportPlan): string[] {
   const linked = applyLearned(plan.learn);
   for (const id of plan.remove) {
     for (const t of removeTransaction(id)) {
@@ -323,6 +366,13 @@ function applyPlan(plan: ImportPlan): string[] {
     }
   }
   addTransactions(plan.add);
+  // A card row can be the charge a 정기결제 item waits for: its cursor moves now, not at the next launch.
+  if (plan.add.length > 0) ensureAutoRecurring();
+  return linked;
+}
+
+function applyPlan(plan: ImportPlan): string[] {
+  const linked = applyRows(plan);
   prependLog([...plan.log].reverse()); // newest first
   return linked;
 }
@@ -402,7 +452,7 @@ export function pendingAccountId(p: PendingCard): string | undefined {
 /**
  * Settle which account a card is: the account remembers the card, and the rows
  * recorded while it was unknown move there. `'new'` adds the card as an
- * account — in `scope` (the ledger on screen), personal by default.
+ * account in `scope` — personal unless the user picked 사업.
  */
 export function linkCard(
   card: CardRef,
@@ -513,7 +563,11 @@ export function fileAsBusiness(id: string): (() => void) | null {
   const t = all.find((x) => x.id === id);
   if (!t || !canReimburse(t, readAccounts())) return null;
   const before: Partial<Transaction> = { scope: t.scope, cat: t.cat, reimburse: t.reimburse };
-  updateTransaction(id, toBusinessPatch(t, all));
+  // Filed the way my business rules file the shop, like every other move to the business.
+  updateTransaction(
+    id,
+    toBusinessPatch(t, all, readStorageValue<CategoryRule[]>(CATEGORY_RULES_KEY, [])),
+  );
   return () => updateTransaction(id, before);
 }
 
@@ -529,12 +583,18 @@ export function recategorize(id: string, cat: string, always = false): (() => vo
   const rules = readStorageValue<CategoryRule[]>(CATEGORY_RULES_KEY, []);
   const match = t.merchant.trim();
   if (always && match) {
-    // One rule per shop: a newer choice replaces the older one (the first match wins).
-    const others = rules.filter((r) => r.match.toLowerCase() !== match.toLowerCase());
-    writeStorageValue(CATEGORY_RULES_KEY, [
-      { id: `rule-${Date.now().toString(36)}`, match, cat },
-      ...others,
-    ]);
+    // One rule per shop, ledger and side: a newer choice replaces only that one —
+    // the shop's rule in the other ledger, or for its refunds, stays.
+    writeStorageValue(
+      CATEGORY_RULES_KEY,
+      withRule(rules, {
+        id: `rule-${Date.now().toString(36)}`,
+        match,
+        cat,
+        scope: t.scope ?? 'personal',
+        exact: true,
+      }),
+    );
   }
   return () => {
     if (prev !== cat) patchTransactions([id], { cat: prev });
@@ -572,26 +632,49 @@ export function syncInbox(
   return inFlight;
 }
 
-async function runSync(key: string, force: boolean, drain: boolean): Promise<SyncSummary | null> {
-  const status = readStatus();
-  const deep =
-    force || !status.lastDeepAt || Date.now() - Date.parse(status.lastDeepAt) > DEEP_EVERY_MS;
-  let items: InboxItem[];
+/** One address's queue as a pull found it. */
+type Box = { key: string; items: InboxItem[] };
+
+type Pulled = { ok: true; items: InboxItem[] } | { ok: false; error: string };
+
+async function pull(key: string, deep: boolean): Promise<Pulled> {
   try {
     // The address goes in a header: it also names the ledger's backup, and URLs end up in request logs.
     const r = await fetch(`/api/inbox${deep ? '?deep=1' : ''}`, {
       headers: { 'x-inbox-key': key },
       cache: 'no-store',
     });
-    if (!r.ok) {
-      failStatus(r.status === 503 ? 'not-configured' : `http-${r.status}`);
-      return null;
-    }
-    items = ((await r.json()) as { items?: InboxItem[] }).items ?? [];
+    if (!r.ok)
+      return { ok: false, error: r.status === 503 ? 'not-configured' : `http-${r.status}` };
+    return { ok: true, items: ((await r.json()) as { items?: InboxItem[] }).items ?? [] };
   } catch {
-    failStatus('network');
+    return { ok: false, error: 'network' };
+  }
+}
+
+async function runSync(key: string, force: boolean, drain: boolean): Promise<SyncSummary | null> {
+  const status = readStatus();
+  const deep =
+    force || !status.lastDeepAt || Date.now() - Date.parse(status.lastDeepAt) > DEEP_EVERY_MS;
+  const own = await pull(key, deep);
+  if (!own.ok) {
+    failStatus(own.error);
     return null;
   }
+  const boxes: Box[] = [{ key, items: own.items }];
+  // What the Shortcut still sends to a replaced address comes in the same way.
+  const retired = retiredToRead(key, deep);
+  if (retired.length > 0) {
+    const got = await Promise.all(retired.map((r) => pull(r.key, deep)));
+    retired.forEach((r, i) => {
+      const g = got[i];
+      if (g.ok) boxes.push({ key: r.key, items: g.items });
+    });
+    noteRetired(boxes.slice(1), deep);
+    // Read means its waiting flag is down: home's "예전 주소" line goes with it.
+    if (boxes.some((b, i) => i > 0 && b.items.length > 0)) void checkServerQueues({ force: true });
+  }
+  const items = boxes.flatMap((b) => b.items);
 
   const seen = readStorageValue<string[]>(KEYS.inboxSeen, []);
   const seenSet = new Set(seen);
@@ -612,15 +695,21 @@ async function runSync(key: string, force: boolean, drain: boolean): Promise<Syn
   }
   const now = new Date().toISOString();
   const newest = fresh.reduce<string>((m, i) => (i.at > m ? i.at : m), status.lastImportAt ?? '');
+  // The pulls work; what is left to say is whether the server backup takes the ledger.
+  const cur = readStatus();
+  const stalled = backupStalled(cur.lastError === BACKUP_STALLED);
   patchStatus({
     lastSyncAt: now,
     lastDeepAt: deep ? now : status.lastDeepAt,
-    lastError: undefined,
-    errorSince: undefined,
+    lastError: stalled ? BACKUP_STALLED : undefined,
+    errorSince: stalled ? (cur.lastError === BACKUP_STALLED && cur.errorSince) || now : undefined,
     lastImportAt: newest || undefined,
   });
   if (items.length > 0) {
-    const done = settle(key, items, new Set(fresh.map((i) => i.id)));
+    const done = settle(
+      boxes.filter((b) => b.items.length > 0),
+      new Set(fresh.map((i) => i.id)),
+    );
     settling = done.catch(() => {});
     if (drain) await done;
   }
@@ -640,23 +729,101 @@ export function settled(): Promise<void> {
   return settling;
 }
 
-async function settle(key: string, items: InboxItem[], fresh: ReadonlySet<string>) {
+async function settle(boxes: readonly Box[], fresh: ReadonlySet<string>) {
   const backup = await syncServerBackup({ force: true });
-  // `failed`: not saved yet — try again next time. `held`: another copy of the
-  // app owns the newest backup, and it is the one that should take these.
-  if (backup === 'failed' || backup === 'held') return;
+  noteBackup(backup);
+  // Only once the server copy holds the rows. `failed`: not saved yet — tried
+  // again next time. `refused`: it keeps failing, or cannot take this ledger
+  // at all — the notices wait on the server, where a re-added app finds them.
+  // `held`: another copy of the app owns the newest backup and should take these.
+  if (backup !== 'saved' && backup !== 'current' && backup !== 'off') return;
   const known = new Set(fresh);
   for (const e of readStorageValue<InboxLogEntry[]>(KEYS.inboxLog, [])) known.add(e.id);
   const rows = new Set<string>();
   for (const t of allTransactions()) if (t.id.startsWith('ntf-')) rows.add(t.id);
-  const ids = accountedIds(items, (txId) => rows.has(txId), known);
-  if (ids.length === 0) return;
-  await fetch('/api/inbox', {
-    method: 'DELETE',
-    headers: { 'Content-Type': 'application/json', 'x-inbox-key': key },
-    body: JSON.stringify({ ids }),
-    keepalive: true,
-  }).catch(() => {});
+  await Promise.all(
+    boxes.map(async (box) => {
+      const ids = accountedIds(box.items, (txId) => rows.has(txId), known);
+      if (ids.length === 0) return;
+      await fetch('/api/inbox', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json', 'x-inbox-key': box.key },
+        body: JSON.stringify({ ids }),
+        keepalive: true,
+      }).catch(() => {});
+    }),
+  );
+}
+
+// ── Replaced addresses ───────────────────────────────────────────
+
+/**
+ * An address 주소 재발급 replaced. Until the Shortcut has the new URL it still
+ * posts there, so the old address is kept on this device (never in a backup)
+ * and its queue read like this one's.
+ */
+type RetiredAddress = {
+  key: string;
+  /** When it was replaced. */
+  at: string;
+  /** Arrival of the newest notice read from it since. */
+  hitAt?: string;
+};
+
+const RETIRED_MAX = 3;
+/** A replaced address whose queue has stayed empty this long is let go. */
+const RETIRED_IDLE_MS = 30 * 24 * 3_600_000;
+
+function readRetired(): RetiredAddress[] {
+  const list = readStorageValue<RetiredAddress[]>(KEYS.inboxRetired, []);
+  return Array.isArray(list)
+    ? list.filter((r) => !!r && typeof r.key === 'string' && typeof r.at === 'string')
+    : [];
+}
+
+/** The server answer the replaced addresses were last read for. */
+let retiredReadFor = 0;
+
+/**
+ * Replaced addresses to read with this pull: all of them on the full read,
+ * otherwise once for each server answer saying a replaced queue is waiting —
+ * a queue that is not waiting costs nothing to skip.
+ */
+function retiredToRead(key: string, deep: boolean): RetiredAddress[] {
+  const all = readRetired();
+  // An address taken back into use is this one again.
+  const list = all.filter((r) => r.key !== key);
+  if (list.length !== all.length) writeStorageValue(KEYS.inboxRetired, list);
+  if (list.length === 0) return [];
+  const q = getServerQueues(key);
+  const waiting = !!q && q.at !== retiredReadFor && (q.others ?? []).some((o) => o.retired);
+  if (!deep && !waiting) return [];
+  if (q) retiredReadFor = q.at;
+  return list;
+}
+
+/** Which replaced addresses still get notices; one whose queue stayed empty a month is let go. */
+function noteRetired(read: readonly Box[], deep: boolean) {
+  const byKey = new Map(read.map((b) => [b.key, b.items]));
+  const now = Date.now();
+  let changed = false;
+  const next: RetiredAddress[] = [];
+  for (const r of readRetired()) {
+    const items = byKey.get(r.key);
+    if (items && items.length > 0) {
+      const hitAt = items.reduce((m, i) => (i.at > m ? i.at : m), r.hitAt ?? '');
+      changed ||= hitAt !== r.hitAt;
+      next.push({ ...r, hitAt });
+      continue;
+    }
+    // Only a full read says the queue is empty.
+    if (items && deep && now - Date.parse(r.hitAt ?? r.at) > RETIRED_IDLE_MS) {
+      changed = true;
+      continue;
+    }
+    next.push(r);
+  }
+  if (changed) writeStorageValue(KEYS.inboxRetired, next);
 }
 
 // ── The address's lifecycle ──────────────────────────────────────
@@ -681,14 +848,23 @@ export type RotateResult =
 /**
  * 주소 재발급. Nothing is left behind under the old address: its queue is
  * drained first, then it is retired (a Shortcut still posting there is told to
- * change its URL — and its notices are kept), and only then is the new one
- * used. The old address's backups are forgotten once the new one holds one.
+ * change its URL) and kept on this device, so what still arrives there is
+ * imported too; only then is the new one used. The old address's backups are
+ * forgotten once the new one holds one.
  */
 export async function rotateAddress(): Promise<RotateResult> {
   const old = getInboxKey();
   if (!old) return { ok: false, reason: 'no-key' };
   if ((await syncInbox({ drain: true })) === null) return { ok: false, reason: 'drain' };
   if (!(await retireAddress(old, true))) return { ok: false, reason: 'retire' };
+  // Kept before the new address replaces it, so it can never be lost in between.
+  writeStorageValue(
+    KEYS.inboxRetired,
+    [
+      { key: old, at: new Date().toISOString() },
+      ...readRetired().filter((r) => r.key !== old),
+    ].slice(0, RETIRED_MAX),
+  );
   const key = generateInboxKey();
   writeStorageValue(KEYS.inboxKey, key);
   const backup = await syncServerBackup({ force: true, fresh: true });
@@ -722,6 +898,77 @@ export function restoreCancelled(entry: InboxLogEntry): boolean {
   return true;
 }
 
+export type RecordResult =
+  | { ok: true; entry: InboxLogEntry }
+  | {
+      ok: false;
+      /** `amount`: none it can read (or none in won) — ask for it. `account`: nowhere to put it. */
+      reason: 'amount' | 'account' | 'not-payment';
+    };
+
+/** Room for the amount line inside the log's 500 characters of the notice. */
+const RAW_MAX = 500;
+
+/**
+ * 기록 on a notice the import could not record: it is read again exactly as a
+ * sync reads it — with `amount` (won) added when it had none to read — so the
+ * row gets the notice's own time and card, a twin already in the ledger is
+ * found, and its entry closes in place.
+ */
+export async function recordLogEntry(entry: InboxLogEntry, amount?: number): Promise<RecordResult> {
+  const won = amount !== undefined && Number.isFinite(amount) ? Math.round(amount) : 0;
+  const line = won > 0 ? `\n${won.toLocaleString('ko-KR')}원` : '';
+  const item: InboxItem = {
+    id: entry.id,
+    at: entry.at,
+    text: line ? `${entry.raw.slice(0, RAW_MAX - line.length)}${line}` : entry.raw,
+  };
+  await prefetchFx(currenciesNeeded([item]));
+  const ctx = buildContext();
+  // Recorded meanwhile (a sync, an earlier tap): only the entry was behind.
+  const row = ctx.history.find((t) => t.id === `ntf-${entry.id}`);
+  if (row) {
+    const closed: InboxLogEntry = {
+      ...entry,
+      status: row.amount > 0 ? 'refund' : 'added',
+      reason: undefined,
+      txId: row.id,
+    };
+    replaceLogEntry(closed);
+    return { ok: true, entry: closed };
+  }
+  const plan = planImport([item], ctx);
+  const next = plan.log[0];
+  if (!next || next.status === 'unparsed' || next.status === 'skipped') {
+    return {
+      ok: false,
+      reason:
+        next?.reason === 'no-account'
+          ? 'account'
+          : next?.status === 'unparsed'
+            ? 'amount'
+            : 'not-payment',
+    };
+  }
+  applyRows(plan);
+  // Its raw text keeps the amount it was recorded with: 그래도 추가 reads it again.
+  replaceLogEntry(next);
+  return { ok: true, entry: next };
+}
+
+/** An entry read again: it keeps its place in the log (and so its day). */
+function replaceLogEntry(next: InboxLogEntry) {
+  const log = readStorageValue<InboxLogEntry[]>(KEYS.inboxLog, []);
+  if (!log.some((e) => e.id === next.id)) {
+    prependLog([next]);
+    return;
+  }
+  writeStorageValue(
+    KEYS.inboxLog,
+    log.map((e) => (e.id === next.id ? next : e)),
+  );
+}
+
 function updateLogEntry(id: string, patch: Partial<InboxLogEntry>) {
   const log = readStorageValue<InboxLogEntry[]>(KEYS.inboxLog, []);
   writeStorageValue(
@@ -741,8 +988,13 @@ export function previewNotification(text: string): {
   const ctx = buildContext();
   const account = resolveAccount(result.notice, ctx.accounts);
   let cat: string | undefined;
-  if (result.notice.kind === 'cancel') cat = account?.scope === 'business' ? 'biz_other' : 'refund';
-  else if (account) cat = resolveCategory(result.notice.merchant, account.scope, ctx);
+  if (result.notice.kind === 'cancel') {
+    // A business refund lowers the cost it came back from — it is not 매출.
+    cat =
+      account?.scope === 'business'
+        ? resolveCategory(result.notice.merchant, 'business', ctx)
+        : 'refund';
+  } else if (account) cat = resolveCategory(result.notice.merchant, account.scope, ctx);
   return { result, account, cat };
 }
 

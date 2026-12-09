@@ -44,6 +44,8 @@ export const KEYS = {
   cardIgnore: 'asset/card-ignore/v1',
   /** Auto-record paused: the address is kept (and the server backup with it), the queue is not pulled. */
   inboxPaused: 'asset/inbox-paused/v1',
+  /** Addresses replaced by 주소 재발급, still read for what the Shortcut sends there. Device-local, never backed up. */
+  inboxRetired: 'asset/inbox-retired/v1',
   // Generators' last run, plain text (lib/auto-recurring.ts, lib/auto-loan-payment.ts)
   autoRecurringLast: 'asset/auto-recurring-last/v1',
   autoLoanLast: 'asset/auto-loan-last/v1',
