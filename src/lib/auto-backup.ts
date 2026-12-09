@@ -1,6 +1,7 @@
 'use client';
 
-import { applyBackup, exportAll } from '@/lib/backup';
+import { applyBackup } from '@/lib/backup';
+import { backupDocument, serverBackupActive } from '@/lib/server-backup';
 
 const KEY = 'asset/auto-backup/v1';
 const META_KEY = 'asset/auto-backup-meta/v1';
@@ -19,11 +20,11 @@ export function shouldAutoBackup(): boolean {
   }
 }
 
+/** A second copy of everything, inside the same ~5 MB — spliced from the stored strings, not re-serialised. */
 export function performAutoBackup() {
   if (typeof window === 'undefined') return;
   try {
-    const data = exportAll();
-    window.localStorage.setItem(KEY, JSON.stringify(data));
+    window.localStorage.setItem(KEY, backupDocument({ withInboxKey: true }).text);
     window.localStorage.setItem(META_KEY, new Date().toISOString());
   } catch {
     // ignore
@@ -54,8 +55,19 @@ export function restoreLastAutoBackup(): boolean {
   }
 }
 
-/** Run on app start. Silently saves a snapshot if none in last week. */
+/**
+ * Run on app start. Saves a local snapshot if none in the last week — unless a
+ * server backup was saved within the last three days: that copy is newer and
+ * kept elsewhere, and the local one only halves the storage quota, so it is
+ * removed instead (and comes back once the server backup lapses).
+ */
 export function ensureAutoBackup() {
+  if (typeof window === 'undefined') return;
+  if (serverBackupActive()) {
+    window.localStorage.removeItem(KEY);
+    window.localStorage.removeItem(META_KEY);
+    return;
+  }
   if (shouldAutoBackup()) {
     performAutoBackup();
   }

@@ -1,7 +1,7 @@
 'use client';
 
 import { computeMonthlyInterest } from '@/lib/credit-lines';
-import { applyTxToAccounts } from '@/lib/integrity';
+import { allTransactions, commitGenerated } from '@/lib/storage';
 import { KEYS } from '@/lib/storage-keys';
 import { readStorageValue, writeStorageValue } from '@/lib/store-factory';
 import type { Account, LineOfCredit, Transaction } from '@/lib/types';
@@ -12,6 +12,8 @@ const isOn = (l: LineOfCredit) =>
   !!l.interestDay &&
   l.interestDay >= 1 &&
   l.interestDay <= 31;
+
+type Charge = { line: LineOfCredit; id: string; date: Date };
 
 /**
  * For every line of credit with autoInterest enabled, debit the linked
@@ -24,6 +26,9 @@ const isOn = (l: LineOfCredit) =>
  * line entered today was charged three months of interest at once. Switching
  * auto interest off drops the cursor, so switching it back on starts fresh.
  *
+ * The cursors are worked out first; when no cursor moves, nothing else is
+ * read. Rows go through commitGenerated (rows first, balances in one write).
+ *
  * v1 'account mode' only: interest leaves linkedAccount, used is unchanged.
  * Categorised as 'loan_payment' (대출 이자); the memo tells it apart.
  */
@@ -33,13 +38,9 @@ export function ensureAutoCreditLine() {
   const lines = readStorageValue<LineOfCredit[]>(KEYS.creditLines, []);
   if (lines.length === 0) return;
 
-  const accounts = readStorageValue<Account[]>(KEYS.accounts, []);
-  const txs = readStorageValue<Transaction[]>(KEYS.transactions, []);
-  const existingIds = new Set(txs.map((t) => t.id));
   const now = new Date();
   const stamp = now.toISOString();
-
-  const newTxs: Transaction[] = [];
+  const charges: Charge[] = [];
   let changed = false;
 
   const next = lines.map((line): LineOfCredit => {
@@ -62,21 +63,34 @@ export function ensureAutoCreditLine() {
       const m = new Date(now.getFullYear(), now.getMonth() - monthBack, 1);
       const lastDayOfMonth = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
       const targetDay = Math.min(line.interestDay ?? 1, lastDayOfMonth);
-      const targetDate = new Date(m.getFullYear(), m.getMonth(), targetDay, 9, 0, 0);
-      if (targetDate > now || targetDate.getTime() <= settled) continue;
+      const date = new Date(m.getFullYear(), m.getMonth(), targetDay, 9, 0, 0);
+      if (date > now || date.getTime() <= settled) continue;
       // The day has passed either way: a month with nothing drawn must not be
       // charged later at whatever the balance has become by then.
       due = true;
+      charges.push({ line, id: `loc-${m.getFullYear()}-${m.getMonth()}-${line.id}`, date });
+    }
+    if (!due) return line;
+    changed = true;
+    return { ...line, postedThrough: stamp };
+  });
 
-      const id = `loc-${m.getFullYear()}-${m.getMonth()}-${line.id}`;
-      if (existingIds.has(id)) continue;
+  if (!changed) return;
+
+  const rows: Transaction[] = [];
+  if (charges.length > 0) {
+    const wanted = new Set(charges.map((c) => c.id));
+    const existing = new Set<string>();
+    for (const t of allTransactions()) if (wanted.has(t.id)) existing.add(t.id);
+    const accounts = readStorageValue<Account[]>(KEYS.accounts, []);
+    for (const { line, id, date } of charges) {
+      if (existing.has(id)) continue;
       if (!accounts.some((a) => a.id === line.linkedAccountId)) continue;
       const interest = computeMonthlyInterest(line.used, line.rate);
       if (interest <= 0) continue;
-
-      newTxs.push({
+      rows.push({
         id,
-        date: targetDate.toISOString(),
+        date: date.toISOString(),
         amount: -interest,
         cat: 'loan_payment',
         merchant: line.name,
@@ -86,15 +100,9 @@ export function ensureAutoCreditLine() {
         recurring: true,
       });
     }
-    if (!due) return line;
-    changed = true;
-    return { ...line, postedThrough: stamp };
-  });
-
-  if (newTxs.length > 0) {
-    // Rows first: a failed save must not leave a balance moved by a row that is gone.
-    writeStorageValue(KEYS.transactions, [...newTxs, ...txs]);
-    newTxs.forEach(applyTxToAccounts);
   }
-  if (changed) writeStorageValue(KEYS.creditLines, next);
+
+  // Rows (and their balances) first: a failed save must not leave a cursor past a charge that is gone.
+  commitGenerated(rows);
+  writeStorageValue(KEYS.creditLines, next);
 }

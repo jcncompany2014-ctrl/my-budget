@@ -1,8 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-
-const KEY = 'asset/profile/v1';
+import { KEYS } from '@/lib/storage-keys';
+import { createValueStore, readStorageValue, writeStorageValue } from '@/lib/store-factory';
 
 export type Profile = {
   name: string;
@@ -10,38 +9,33 @@ export type Profile = {
 
 const DEFAULT: Profile = { name: '' };
 
-function load(): Profile {
-  if (typeof window === 'undefined') return DEFAULT;
-  try {
-    const raw = window.localStorage.getItem(KEY);
-    if (raw) return { ...DEFAULT, ...(JSON.parse(raw) as Profile) };
-  } catch {
-    // fall through
-  }
-  return DEFAULT;
+/** A stored profile over the default — a missing or malformed name reads as ''. */
+export function normalizeProfile(data: unknown): Profile {
+  const o = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  const name = (o as { name?: unknown }).name;
+  return { ...o, name: typeof name === 'string' ? name : '' };
 }
 
-function save(p: Profile) {
-  if (typeof window === 'undefined') return;
-  window.localStorage.setItem(KEY, JSON.stringify(p));
+/**
+ * Read synchronously from the shared store: a screen has the name on its first
+ * client render (no empty-then-filled second render), a change made on one
+ * screen reaches the others, and the write is seen by the background uploads.
+ */
+const useProfileStore = createValueStore<Profile>(KEYS.profile, DEFAULT, {
+  validate: normalizeProfile,
+});
+
+/** Current profile for non-React callers. */
+export function readProfile(): Profile {
+  return normalizeProfile(readStorageValue<unknown>(KEYS.profile, null));
+}
+
+/** Over what is stored now — other fields are kept. */
+export function setProfileName(name: string) {
+  writeStorageValue<Profile>(KEYS.profile, { ...readProfile(), name });
 }
 
 export function useProfile() {
-  const [profile, setProfileState] = useState<Profile>(DEFAULT);
-  const [ready, setReady] = useState(false);
-
-  useEffect(() => {
-    setProfileState(load());
-    setReady(true);
-  }, []);
-
-  const setName = (name: string) => {
-    setProfileState((p) => {
-      const next = { ...p, name };
-      save(next);
-      return next;
-    });
-  };
-
-  return { profile, ready, setName };
+  const { value: profile, ready } = useProfileStore();
+  return { profile, ready, setName: setProfileName };
 }

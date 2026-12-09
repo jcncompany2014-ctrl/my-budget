@@ -11,6 +11,7 @@ import { ensureAutoPayroll } from '@/lib/auto-payroll';
 import { ensureAutoRecurring } from '@/lib/auto-recurring';
 import { runDataFixes } from '@/lib/data-fixes';
 import { todayKey } from '@/lib/dates';
+import { ensureMonthlySnapshot } from '@/lib/money-check';
 import { isFullscreenRoute } from '@/lib/nav';
 import { STORAGE_FULL_EVENT } from '@/lib/safe-storage';
 import BottomNav from './BottomNav';
@@ -19,17 +20,30 @@ import InboxSync from './InboxSync';
 import ServerBackupSync from './ServerBackupSync';
 import ServiceWorker from './ServiceWorker';
 
-// Idempotent maintenance: today's backup snapshot and anything due today
-// (정기결제 · 대출 상환 · 이자 · 인건비 · 카드대금).
+// Idempotent maintenance, in order: one-off data fixes, the local backup copy,
+// anything due today (인건비 · 정기결제 · 대출 상환 · 이자 · 카드대금), then
+// last month's 돈 점검 record. Each step is on its own: one that throws is
+// tried again on the next launch and does not keep the others from running.
+const MAINTENANCE: (() => void)[] = [
+  runDataFixes,
+  ensureAutoBackup,
+  ensureAutoPayroll,
+  ensureAutoRecurring,
+  ensureAutoLoanPayment,
+  ensureAutoCreditLine,
+  // Last of the generators: the bill is what the card owes after everything else has posted.
+  ensureAutoCardPayment,
+  ensureMonthlySnapshot,
+];
+
 function runMaintenance() {
-  runDataFixes();
-  ensureAutoBackup();
-  ensureAutoPayroll();
-  ensureAutoRecurring();
-  ensureAutoLoanPayment();
-  ensureAutoCreditLine();
-  // Last: the bill is what the card owes after everything else has posted.
-  ensureAutoCardPayment();
+  for (const step of MAINTENANCE) {
+    try {
+      step();
+    } catch (e) {
+      console.error('maintenance step failed', e);
+    }
+  }
 }
 
 export default function AppShell({ children }: { children: React.ReactNode }) {

@@ -3,8 +3,16 @@
 import { ensureAutoCardPayment } from '@/lib/auto-card-payment';
 import { ensureAutoLoanPayment } from '@/lib/auto-loan-payment';
 import { ensureAutoRecurring } from '@/lib/auto-recurring';
-import { applyTxToAccounts, reverseTxFromAccounts } from '@/lib/integrity';
+import { generationOf, keyGeneration } from '@/lib/dirty';
 import { MIRRORED, REMOTE_LISTS, REMOTE_VALUES } from '@/lib/persisted-keys';
+import { storedJson } from '@/lib/server-backup';
+import {
+  addTransactions,
+  allTransactions,
+  patchTransactions,
+  removeTransactions,
+  updateTransaction,
+} from '@/lib/storage';
 import { KEYS } from '@/lib/storage-keys';
 import { createValueStore, readStorageValue, writeStorageValue } from '@/lib/store-factory';
 import type { Transaction } from '@/lib/types';
@@ -12,11 +20,18 @@ import type { Transaction } from '@/lib/types';
 /**
  * Cloud mirror + remote edit queue (Supabase RPC `budget_sync`).
  *
- * The device stays the source of truth. Each tick uploads the keys that
- * changed since the last one and pulls the edits queued for this device —
- * written by Claude from a chat session — applies them through the same
- * storage paths the UI uses, and acknowledges them. Until the device's vault
- * is approved on the server, nothing is uploaded and nothing is served.
+ * The device stays the source of truth. Each round trip uploads the keys that
+ * were written since they were last pushed and pulls the edits queued for this
+ * device — written by Claude from a chat session — applies them through the
+ * same storage primitives the UI uses, and acknowledges them. Until the
+ * device's vault is approved on the server, nothing is uploaded and nothing is
+ * served.
+ *
+ * Cheap in the background: which keys changed comes from the write
+ * generations in lib/dirty.ts. After a launch each key is compared once with
+ * the fingerprint stored when it was last pushed; from then on a key that was
+ * not written is not even read. Changed values are spliced into the request as
+ * stored — never parsed and serialised again.
  */
 
 const BASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -95,30 +110,65 @@ function fingerprint(raw: string): string {
   return `${raw.length}:${h >>> 0}`;
 }
 
-function changedState(): { state: Record<string, unknown>; marks: Record<string, string> } {
-  const pushed = readStorageValue<Record<string, string>>(KEYS.syncPushed, {});
-  const state: Record<string, unknown> = {};
-  const marks: Record<string, string> = {};
-  for (const key of MIRRORED) {
-    const raw = window.localStorage.getItem(key);
-    if (raw === null) continue;
-    const mark = fingerprint(raw);
-    if (pushed[key] === mark) continue;
-    try {
-      state[key] = JSON.parse(raw);
-      marks[key] = mark;
-    } catch {
-      // not JSON — nothing the mirror can hold
-    }
+/**
+ * Per mirrored key: the write generation the mirror is known to hold (pushed,
+ * or found equal to the pushed fingerprint). Empty after a launch.
+ */
+const mirrored = new Map<string, number>();
+/** generationOf(MIRRORED) at a moment every mirrored key was known to be held. */
+let allHeldAt = -1;
+
+function noteAllHeld() {
+  if (MIRRORED.every((key) => mirrored.get(key) === keyGeneration(key))) {
+    allHeldAt = generationOf(MIRRORED);
   }
-  return { state, marks };
 }
 
-async function call(
-  state: Record<string, unknown>,
-  acks: Ack[],
-  keepalive: boolean,
-): Promise<ServerReply | null> {
+type Upload = {
+  /** The `p_state` object as JSON text. */
+  state: string;
+  marks: Record<string, string>;
+  gens: Map<string, number>;
+};
+const NOTHING: Upload = { state: '{}', marks: {}, gens: new Map() };
+
+function changedState(): Upload {
+  // Nothing mirrored was written since everything was last known to be held.
+  if (generationOf(MIRRORED) === allHeldAt) return NOTHING;
+  const pushed = readStorageValue<Record<string, string>>(KEYS.syncPushed, {});
+  const parts: string[] = [];
+  const marks: Record<string, string> = {};
+  const gens = new Map<string, number>();
+  for (const key of MIRRORED) {
+    const gen = keyGeneration(key);
+    // Not written since it was pushed or checked: not even read.
+    if (mirrored.get(key) === gen) continue;
+    const raw = window.localStorage.getItem(key);
+    const mark = raw === null ? null : fingerprint(raw);
+    // Absent, unchanged since it was pushed, or not JSON — nothing to send.
+    const json = mark === null || pushed[key] === mark ? null : storedJson(raw);
+    if (json === null || mark === null) {
+      mirrored.set(key, gen);
+      continue;
+    }
+    parts.push(`${JSON.stringify(key)}:${json}`);
+    marks[key] = mark;
+    gens.set(key, gen);
+  }
+  if (parts.length === 0) noteAllHeld();
+  return parts.length === 0 ? NOTHING : { state: `{${parts.join(',')}}`, marks, gens };
+}
+
+/** keepalive requests are capped at 64 KB. */
+const KEEPALIVE_BYTES = 60_000;
+
+async function call(state: string, acks: Ack[], keepalive: boolean): Promise<ServerReply | null> {
+  // Spliced, not serialised: `state` is already JSON text.
+  const body = `{"p_key":${JSON.stringify(deviceKey())},"p_label":${JSON.stringify(deviceLabel())},"p_state":${state},"p_acks":${JSON.stringify(acks)}}`;
+  const small =
+    keepalive &&
+    body.length < KEEPALIVE_BYTES &&
+    new TextEncoder().encode(body).length < KEEPALIVE_BYTES;
   try {
     const res = await fetch(`${BASE_URL}/rest/v1/rpc/budget_sync`, {
       method: 'POST',
@@ -127,14 +177,9 @@ async function call(
         Authorization: `Bearer ${API_KEY}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({
-        p_key: deviceKey(),
-        p_label: deviceLabel(),
-        p_state: state,
-        p_acks: acks,
-      }),
-      // keepalive bodies are capped at 64KB; the caller only sets it for small ones.
-      keepalive,
+      body,
+      // keepalive bodies are capped at 64KB; only a small one is sent that way.
+      keepalive: small,
     });
     if (!res.ok) return null;
     return (await res.json()) as ServerReply;
@@ -143,17 +188,38 @@ async function call(
   }
 }
 
+/* ─── Backoff ────────────────────────────────────────────────────────── */
+
+/** Failed round trips in a row; scheduled syncs wait until `retryAt`. */
+let failures = 0;
+let retryAt = 0;
+/** 20 s, 40 s, 80 s … capped at 10 minutes. */
+export const cloudBackoffMs = (fails: number) => Math.min(10 * 60_000, 20_000 * 2 ** (fails - 1));
+
+function noteResult(ok: boolean) {
+  if (ok) {
+    failures = 0;
+    retryAt = 0;
+    return;
+  }
+  failures++;
+  retryAt = Date.now() + cloudBackoffMs(failures);
+}
+
 /** One round trip: upload what changed, send pending acks, return the server's reply. */
 async function exchange(approved: boolean, keepalive = false): Promise<ServerReply | null> {
-  const { state, marks } = approved ? changedState() : { state: {}, marks: {} };
+  const upload = approved ? changedState() : NOTHING;
   const acks = readStorageValue<Ack[]>(KEYS.syncAcks, []);
-  const small = JSON.stringify(state).length < 60_000;
-  const reply = await call(state, acks, keepalive && small);
+  const reply = await call(upload.state, acks, keepalive);
+  noteResult(reply !== null);
   if (!reply) return null;
   if (reply.status === 'approved') {
-    if (Object.keys(marks).length > 0) {
+    if (upload.gens.size > 0) {
       const pushed = readStorageValue<Record<string, string>>(KEYS.syncPushed, {});
-      window.localStorage.setItem(KEYS.syncPushed, JSON.stringify({ ...pushed, ...marks }));
+      window.localStorage.setItem(KEYS.syncPushed, JSON.stringify({ ...pushed, ...upload.marks }));
+      // A key written while the request was out has a newer generation: it goes next time.
+      for (const [key, gen] of upload.gens) mirrored.set(key, gen);
+      noteAllHeld();
     }
     if (acks.length > 0) {
       // Keep any ack recorded while the request was in flight.
@@ -176,8 +242,14 @@ let inFlight: Promise<AppliedBatch | null> | null = null;
 /**
  * Sync with the cloud. Resolves to the batch of remote edits it applied, if any.
  * Single-flight; a no-op when not configured or switched off.
+ *
+ * `scheduled` — a timer or the app changing visibility, not a person or the
+ * network coming back: it waits out the backoff after failed round trips.
+ * `keepalive` — the app is leaving the screen; a small upload may outlive it.
  */
-export function syncCloud(opts: { keepalive?: boolean } = {}): Promise<AppliedBatch | null> {
+export function syncCloud(
+  opts: { keepalive?: boolean; scheduled?: boolean } = {},
+): Promise<AppliedBatch | null> {
   if (typeof window === 'undefined' || !cloudSyncConfigured() || cloudSyncOff()) {
     return Promise.resolve(null);
   }
@@ -186,10 +258,22 @@ export function syncCloud(opts: { keepalive?: boolean } = {}): Promise<AppliedBa
     return Promise.resolve(null);
   }
   if (inFlight) return inFlight;
+  if (opts.scheduled && Date.now() < retryAt) return Promise.resolve(null);
   inFlight = run(opts.keepalive ?? false).finally(() => {
     inFlight = null;
   });
   return inFlight;
+}
+
+/** Steps that must not stop the ones after them when they throw. */
+function each(steps: (() => void)[]) {
+  for (const step of steps) {
+    try {
+      step();
+    } catch {
+      // the next launch tries again
+    }
+  }
 }
 
 async function run(keepalive: boolean): Promise<AppliedBatch | null> {
@@ -217,9 +301,7 @@ async function run(keepalive: boolean): Promise<AppliedBatch | null> {
     log.push({ at: new Date().toISOString(), note: o.note || '수정', result });
   }
   // An edit may add an item that is already due (e.g. today's loan payment).
-  ensureAutoRecurring();
-  ensureAutoLoanPayment();
-  ensureAutoCardPayment();
+  each([ensureAutoRecurring, ensureAutoLoanPayment, ensureAutoCardPayment]);
   writeStorageValue(
     KEYS.syncLog,
     [...log.reverse(), ...readStorageValue<CloudLogEntry[]>(KEYS.syncLog, [])].slice(0, 30),
@@ -264,21 +346,6 @@ const isTx = (v: unknown): v is Transaction =>
   typeof v.merchant === 'string';
 
 /**
- * Apply one remote edit. Returns 'ok' or 'error: …' — never throws, so one bad
- * edit can't block the queue behind it.
- *
- *   { type: 'upsert', key, items: [{ id, … }] }      insert or replace by id
- *   { type: 'patch',  key, id, patch: { … } }        merge fields into one item
- *   { type: 'remove', key, ids: [...] }
- *   { type: 'set',    key, value }                   replace a whole collection / value
- *   { type: 'tx.add',    items: [Transaction], keepBalances? }  moves account balances unless keepBalances
- *   { type: 'tx.patch',  id, patch }                 re-applies balances if amount/acc change
- *   { type: 'tx.remove', ids, keepBalances? }        reverses balances unless keepBalances
- *
- * `key` is a collection name (accounts, loans, recurring, investments, goals, …)
- * or, for `set`, also budgets / profile / businessProfile / yearlyGoals / taxpayerType.
- */
-/**
  * A loan or 정기결제 that arrives without a cursor would be back-filled for the
  * past three months by its generator; one added here starts counting from now.
  */
@@ -292,45 +359,67 @@ function stampNew<T extends { id: string }>(key: string, items: T[], known: Set<
   );
 }
 
+/**
+ * Apply one remote edit. Returns 'ok' or 'error: …' — never throws, so one bad
+ * edit can't block the queue behind it.
+ *
+ *   { type: 'upsert', key, items: [{ id, … }] }      insert or replace by id
+ *   { type: 'patch',  key, id, patch: { … } }        merge fields into one item
+ *   { type: 'remove', key, ids: [...] }
+ *   { type: 'set',    key, value }                   replace a whole collection / value
+ *   { type: 'tx.add',    items: [Transaction], keepBalances? }
+ *   { type: 'tx.patch',  id, patch }
+ *   { type: 'tx.remove', ids, keepBalances? }
+ *
+ * Transaction edits go through the same storage primitives as the screens, so
+ * balances, 대납 settlements and loan principal follow them. `keepBalances`
+ * rows are history only: added ones are marked `opening` (their amount is
+ * already in the balance), removed ones are marked so first — a transfer's
+ * other leg with them.
+ *
+ * `key` is a collection name (accounts, loans, recurring, investments, goals, …)
+ * or, for `set`, also budgets / profile / businessProfile / yearlyGoals / taxpayerType.
+ */
 export function applyRemoteOp(op: unknown): string {
   try {
     if (!isObject(op) || typeof op.type !== 'string') return 'error: not an op';
 
     if (op.type === 'tx.add') {
       if (!Array.isArray(op.items) || !op.items.every(isTx)) return 'error: bad transactions';
-      const cur = readStorageValue<Transaction[]>(KEYS.transactions, []);
-      const have = new Set(cur.map((t) => t.id));
-      const fresh = (op.items as Transaction[]).filter((t) => !have.has(t.id));
-      if (op.keepBalances !== true) fresh.forEach(applyTxToAccounts);
-      writeStorageValue(KEYS.transactions, [...fresh, ...cur]);
+      const have = new Set(allTransactions().map((t) => t.id));
+      const fresh: Transaction[] = [];
+      for (const t of op.items as Transaction[]) {
+        if (have.has(t.id)) continue;
+        have.add(t.id);
+        fresh.push(op.keepBalances === true ? { ...t, opening: true } : t);
+      }
+      addTransactions(fresh);
       return 'ok';
     }
     if (op.type === 'tx.remove') {
       if (!isIds(op.ids)) return 'error: bad ids';
-      const ids = new Set(op.ids);
-      const cur = readStorageValue<Transaction[]>(KEYS.transactions, []);
-      if (op.keepBalances !== true) cur.filter((t) => ids.has(t.id)).forEach(reverseTxFromAccounts);
-      writeStorageValue(
-        KEYS.transactions,
-        cur.filter((t) => !ids.has(t.id)),
-      );
+      if (op.keepBalances === true) {
+        const ids = new Set(op.ids);
+        const all = allTransactions();
+        const pairs = new Set(
+          all.filter((t) => ids.has(t.id) && t.transferPairId).map((t) => t.transferPairId),
+        );
+        const legs = all
+          .filter((t) => ids.has(t.id) || (!!t.transferPairId && pairs.has(t.transferPairId)))
+          .map((t) => t.id);
+        patchTransactions(legs, { opening: true });
+      }
+      removeTransactions(op.ids);
       return 'ok';
     }
     if (op.type === 'tx.patch') {
       if (typeof op.id !== 'string' || !isObject(op.patch)) return 'error: bad patch';
-      const cur = readStorageValue<Transaction[]>(KEYS.transactions, []);
-      const old = cur.find((t) => t.id === op.id);
+      const old = allTransactions().find((t) => t.id === op.id);
       if (!old) return `error: no transaction ${op.id}`;
-      const next = { ...old, ...op.patch, id: old.id } as Transaction;
-      if (!isTx(next)) return 'error: bad patch';
-      if (next.amount !== old.amount || next.acc !== old.acc) {
-        reverseTxFromAccounts(old);
-        applyTxToAccounts(next);
-      }
-      writeStorageValue(
-        KEYS.transactions,
-        cur.map((t) => (t.id === old.id ? next : t)),
-      );
+      const patch = { ...op.patch } as Partial<Transaction>;
+      delete patch.id;
+      if (!isTx({ ...old, ...patch, id: old.id })) return 'error: bad patch';
+      updateTransaction(old.id, patch);
       return 'ok';
     }
 

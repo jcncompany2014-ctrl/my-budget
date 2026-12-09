@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyBayes, tokenize, trainBayes } from './bayes';
+import { type BayesModel, classifyBayes, tokenize, trainBayes } from './bayes';
 import type { Transaction } from './types';
 
 function tx(merchant: string, cat: string): Transaction {
@@ -114,5 +114,72 @@ describe('trainBayes + classifyBayes', () => {
     const clear = classifyBayes('스타벅스', m);
     const ambig = classifyBayes('어딘가의 가게', m);
     expect(clear?.confidence).toBeGreaterThan(ambig?.confidence ?? 0);
+  });
+});
+
+/** The trainer as it was: every row tokenized and counted on its own. */
+function trainRowByRow(rows: Transaction[], scope: 'personal' | 'business'): BayesModel {
+  const docCount = new Map<string, number>();
+  const wordCount = new Map<string, Map<string, number>>();
+  const totalWordsByCat = new Map<string, number>();
+  const vocab = new Set<string>();
+  for (const t of rows) {
+    if ((t.scope ?? 'personal') !== scope) continue;
+    const tokens = tokenize(t.merchant);
+    if (tokens.length === 0) continue;
+    docCount.set(t.cat, (docCount.get(t.cat) ?? 0) + 1);
+    let cm = wordCount.get(t.cat);
+    if (!cm) {
+      cm = new Map();
+      wordCount.set(t.cat, cm);
+    }
+    for (const w of tokens) {
+      cm.set(w, (cm.get(w) ?? 0) + 1);
+      vocab.add(w);
+    }
+    totalWordsByCat.set(t.cat, (totalWordsByCat.get(t.cat) ?? 0) + tokens.length);
+  }
+  let totalDocs = 0;
+  docCount.forEach((c) => {
+    totalDocs += c;
+  });
+  return { docCount, wordCount, totalWordsByCat, vocabSize: vocab.size, totalDocs };
+}
+
+describe('trainBayes groups rows by name — the same model as row by row', () => {
+  const rows: Transaction[] = [
+    tx('스타벅스 강남점', 'cafe'),
+    tx('스타벅스 강남점', 'cafe'),
+    tx('스타벅스 강남점', 'food'),
+    tx('스타스타', 'cafe'), // a repeated bigram counts twice
+    tx('...', 'etc'), // no tokens: never a document
+    tx('CGV 강남', 'culture'),
+    tx('cgv 강남', 'culture'),
+    tx('교촌치킨 강남', 'food'),
+    { ...tx('스타벅스 사업장', 'biz_meal'), scope: 'business' },
+    tx('메가커피', 'cafe'),
+    tx('메가커피', 'cafe'),
+  ];
+  const sortedWords = (m: BayesModel) =>
+    [...m.wordCount].map(([cat, words]) => [cat, [...words].sort()] as const);
+
+  it('counts, vocabulary and category order are identical', () => {
+    for (const scope of ['personal', 'business'] as const) {
+      const grouped = trainBayes(rows, scope);
+      const reference = trainRowByRow(rows, scope);
+      expect([...grouped.docCount]).toEqual([...reference.docCount]);
+      expect([...grouped.totalWordsByCat]).toEqual([...reference.totalWordsByCat]);
+      expect(sortedWords(grouped)).toEqual(sortedWords(reference));
+      expect(grouped.vocabSize).toBe(reference.vocabSize);
+      expect(grouped.totalDocs).toBe(reference.totalDocs);
+    }
+  });
+
+  it('and so classifies the same', () => {
+    const grouped = trainBayes(rows, 'personal');
+    const reference = trainRowByRow(rows, 'personal');
+    for (const q of ['스타벅스 종로점', 'CGV', '강남', '메가커피 합정', '교촌', '스타']) {
+      expect(classifyBayes(q, grouped)).toEqual(classifyBayes(q, reference));
+    }
   });
 });
