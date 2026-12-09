@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowLeftRight, Check, Globe, Lightbulb, Star, Zap } from 'lucide-react';
+import { ArrowLeftRight, Check, Lightbulb, Star, Zap } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useState } from 'react';
@@ -10,26 +10,40 @@ import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import Keypad from '@/components/Keypad';
 import { useMode } from '@/components/ModeProvider';
 import { useToast } from '@/components/Toast';
-import { IconDisplay } from '@/components/ui/IconPicker';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { useAccounts } from '@/lib/accounts';
 import { autoCategorize, detectDuplicate, suggestAmount } from '@/lib/auto-categorize';
 import { useBusinessProfile } from '@/lib/business-profile';
 import { CATEGORIES, expenseCategoriesByScope, incomeCategoriesByScope } from '@/lib/categories';
 import { applyRules, useCategoryRules } from '@/lib/category-rules';
+import { localTimeHHMM } from '@/lib/dates';
 import { defaultAccountId } from '@/lib/default-account';
+import { notificationTwin } from '@/lib/dup-guard';
 import { useFavorites } from '@/lib/favorites';
-import { fmt, fmtShort } from '@/lib/format';
+import { fmt, fmtShort, isSpendingCategory } from '@/lib/format';
 import { haptics } from '@/lib/haptics';
-import { useLocations } from '@/lib/locations';
-import { addTransactions, useAllTransactions } from '@/lib/storage';
+import { addHold, decideAtLabel, makeHold, useHolds } from '@/lib/holds';
+import { usePrinciples } from '@/lib/principles';
+import { useAllRecurring } from '@/lib/recurring';
+import { toBusinessPatch } from '@/lib/reimburse';
+import { addTransactions, allTransactions, useAllTransactions } from '@/lib/storage';
 import { deriveTemplates, type TxTemplate } from '@/lib/templates';
 import { buildTransferLegs } from '@/lib/transfers';
-import type { Transaction } from '@/lib/types';
+import type { Scope, Transaction } from '@/lib/types';
 import { useVendors } from '@/lib/vendors';
 
 const QUICK_AMOUNTS = [1000, 5000, 10000, 50000];
+/** 할부: 1 is 일시불. */
+const INSTALLMENTS = [1, 2, 3, 6, 10, 12];
+/** 투자·출자금: who put the money in, written to the memo. */
+const CAPITAL_PARTIES = ['대표', '공동대표', '투자자'];
 
 type TxType = 'expense' | 'income';
+
+const sameDay = (a: Date, b: Date) =>
+  a.getFullYear() === b.getFullYear() &&
+  a.getMonth() === b.getMonth() &&
+  a.getDate() === b.getDate();
 
 export default function AddPageWrap() {
   return (
@@ -49,28 +63,41 @@ function AddPage() {
   const { add: addFav } = useFavorites();
   const { items: rules } = useCategoryRules();
   const { items: vendors } = useVendors();
-  const { items: locations } = useLocations();
+  const { items: recurring } = useAllRecurring();
+  const { remove: removeHold } = useHolds();
+  const { value: principles } = usePrinciples();
   const { value: bizProfile } = useBusinessProfile();
   const toast = useToast();
 
   const expenseList = useMemo(() => expenseCategoriesByScope(mode), [mode]);
   const incomeList = useMemo(() => incomeCategoriesByScope(mode), [mode]);
 
+  // ?amount=&merchant=&cat= arrive from the 보류함 ('살게요'): straight to step 2.
+  const [prefill] = useState(() => {
+    const n = Math.round(Number(search.get('amount')));
+    const c = search.get('cat');
+    return {
+      amount: n > 0 ? String(n) : '',
+      merchant: search.get('merchant') ?? '',
+      cat: c && CATEGORIES[c] ? c : null,
+    };
+  });
+
   const [type, setType] = useState<TxType>(initialType);
-  const [amount, setAmount] = useState('');
-  const [cat, setCat] = useState<string>(expenseList[0]?.id ?? 'food');
-  const [merchant, setMerchant] = useState('');
+  const [amount, setAmount] = useState(prefill.amount);
+  const [cat, setCat] = useState<string>(prefill.cat ?? expenseList[0]?.id ?? 'food');
+  const [merchant, setMerchant] = useState(prefill.merchant);
   const [memo, setMemo] = useState('');
   const [accId, setAccId] = useState<string>('');
   const [accTouched, setAccTouched] = useState(false);
-  const [step, setStep] = useState<1 | 2>(1);
-  const [catTouched, setCatTouched] = useState(false);
+  const [step, setStep] = useState<1 | 2>(prefill.amount ? 2 : 1);
+  const [catTouched, setCatTouched] = useState(prefill.cat !== null);
   const [vendorId, setVendorId] = useState<string>('');
-  const [locationId, setLocationId] = useState<string>('');
-  const [outstanding, setOutstanding] = useState<boolean>(false);
-  const [hasReceipt, setHasReceipt] = useState<boolean>(false);
   const [continueAfterSave, setContinueAfterSave] = useState(false);
-  // Pickable date — defaults to today, can be any past/future date.
+  const [installment, setInstallment] = useState(1);
+  const [reimburse, setReimburse] = useState(false);
+  // A card notice that already recorded this payment, waiting for "그래도 추가".
+  const [twin, setTwin] = useState<{ row: Transaction; favorite: boolean } | null>(null);
   // ?date=YYYY-MM-DD arrives from the calendar: that day, at the current time of day.
   const [txDate, setTxDate] = useState<Date>(() => {
     const now = new Date();
@@ -80,6 +107,10 @@ function AddPage() {
     d.setFullYear(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
     return Number.isNaN(d.getTime()) ? now : d;
   });
+  // Untouched, the row is stamped at the moment it is saved — not when the screen opened.
+  const [dateTouched, setDateTouched] = useState(() =>
+    /^\d{4}-\d{2}-\d{2}$/.test(search.get('date') ?? ''),
+  );
 
   // Recent merchant suggestions for autocomplete
   const recentMerchants = useMemo(() => {
@@ -117,10 +148,10 @@ function AddPage() {
     [merchant, mode, history],
   );
 
-  // Habitual entries mined from history — chip → step 2 → 저장
+  // Habitual hand entries mined from history — chip → step 2 → 저장
   const templates = useMemo(
-    () => deriveTemplates(history, { scope: mode, kind: type }),
-    [history, mode, type],
+    () => deriveTemplates(history, { scope: mode, kind: type, recurring }),
+    [history, mode, type, recurring],
   );
 
   // Start on the account the last hand-entered row of this kind used (then the
@@ -158,13 +189,41 @@ function AddPage() {
     return [...list].sort((a, b) => (usage.get(b.id) ?? 0) - (usage.get(a.id) ?? 0));
   }, [type, expenseList, incomeList, history, mode]);
 
+  const account = accounts.find((a) => a.id === accId);
+  const isCard = type === 'expense' && account?.type === 'card';
+  // 사업 대납: a business cost paid with my own money.
+  const canReimburse =
+    mode === 'personal' &&
+    type === 'expense' &&
+    account?.scope === 'personal' &&
+    isSpendingCategory(cat);
+  const asReimburse = canReimburse && reimburse;
+  // 큰 지출 룰: from this amount a purchase can be held for 24 hours first.
+  const holdScope: Scope = asReimburse ? 'business' : mode;
+  const bigSpend = principles.bigSpend[holdScope];
+  const canHold =
+    type === 'expense' && isSpendingCategory(cat) && bigSpend > 0 && Number(amount) >= bigSpend;
+
+  const resetForNext = () => {
+    setAmount('');
+    setMerchant('');
+    setMemo('');
+    // Let the next merchant suggest its own category again.
+    setCatTouched(false);
+    setInstallment(1);
+    setReimburse(false);
+    setStep(1);
+    if (!dateTouched) setTxDate(new Date());
+  };
+
   const submit = (saveAsFavorite = false, force = false) => {
     if (!valid) return;
     const numericAmount = Number(amount);
-    // txDate already a state — use as-is (may be today / yesterday / custom)
+    const now = new Date();
+    const when = !dateTouched || sameDay(txDate, now) ? now : txDate;
     const tx: Transaction = {
-      id: 'tn' + Date.now().toString(36),
-      date: txDate.toISOString(),
+      id: 'tn' + now.getTime().toString(36),
+      date: when.toISOString(),
       amount: type === 'expense' ? -numericAmount : numericAmount,
       cat,
       merchant: merchant.trim() || CATEGORIES[cat]?.name || '거래',
@@ -173,8 +232,18 @@ function AddPage() {
       scope: mode,
     };
 
-    // Duplicate detection
     if (!force) {
+      // The card notice may have recorded this payment already.
+      const rows = allTransactions();
+      const draft = { amount: tx.amount, date: tx.date };
+      const notice =
+        notificationTwin(rows, { ...draft, scope: mode }) ??
+        (asReimburse ? notificationTwin(rows, { ...draft, scope: 'business' }) : undefined);
+      if (notice) {
+        haptics.warn();
+        setTwin({ row: notice, favorite: saveAsFavorite });
+        return;
+      }
       const dup = detectDuplicate(tx, history);
       if (dup) {
         haptics.warn();
@@ -206,7 +275,7 @@ function AddPage() {
           fromAcc,
           toAcc: savingsAcc,
           amount: numericAmount,
-          date: txDate.toISOString(),
+          date: when.toISOString(),
           memo: memo.trim() || `저축 자동 이체 → ${savingsAcc.name}`,
         });
         // Override category to keep this in the saving bucket for analytics,
@@ -227,34 +296,22 @@ function AddPage() {
             },
           },
         });
-        if (continueAfterSave) {
-          setAmount('');
-          setMerchant('');
-          setMemo('');
-          setCatTouched(false);
-          setStep(1);
-        } else {
-          router.back();
-        }
+        if (continueAfterSave) resetForNext();
+        else router.back();
         return;
       }
     }
 
     if (mode === 'business') {
       tx.vendor = vendorId || undefined;
-      tx.location = locationId || undefined;
-      tx.outstanding = outstanding || undefined;
-      tx.hasReceipt = hasReceipt || undefined;
-
-      // Card / delivery fee auto-suggestion: when category is biz_sales_card or biz_sales_app and user enters gross amount, hint expected net after fees
+      // Card sales: note the expected PG fee on the gross amount.
       if (cat === 'biz_sales_card' && bizProfile.cardFeeRate > 0) {
         const fee = Math.round((numericAmount * bizProfile.cardFeeRate) / 100);
         tx.memo = (tx.memo ?? '') + (tx.memo ? ' · ' : '') + `카드 수수료 약 ${fmt(fee)}원`;
-      } else if (cat === 'biz_sales_app' && bizProfile.deliveryFeeRate > 0) {
-        const fee = Math.round((numericAmount * bizProfile.deliveryFeeRate) / 100);
-        tx.memo = (tx.memo ?? '') + (tx.memo ? ' · ' : '') + `배달앱 수수료 약 ${fmt(fee)}원`;
       }
     }
+    if (isCard && installment > 1) tx.installment = { months: installment };
+    if (asReimburse) Object.assign(tx, toBusinessPatch(tx, history));
 
     add(tx);
     if (saveAsFavorite && CATEGORIES[cat]) {
@@ -269,33 +326,45 @@ function AddPage() {
         type,
       });
     }
-    toast.show(saveAsFavorite ? '저장 + 즐겨찾기 등록' : '저장 완료', {
-      variant: 'success',
-      durationMs: 4500,
-      action: {
-        label: '되돌리기',
-        onClick: () => {
-          remove(tx.id);
-          toast.show('취소됨', 'info');
+    toast.show(
+      asReimburse ? '사업 대납으로 저장' : saveAsFavorite ? '저장 + 즐겨찾기 등록' : '저장 완료',
+      {
+        variant: 'success',
+        durationMs: 4500,
+        action: {
+          label: '되돌리기',
+          onClick: () => {
+            remove(tx.id);
+            toast.show('취소됨', 'info');
+          },
         },
       },
-    });
-    if (continueAfterSave) {
-      setAmount('');
-      setMerchant('');
-      setMemo('');
-      // Let the next merchant suggest its own category again.
-      setCatTouched(false);
-      setOutstanding(false);
-      setHasReceipt(false);
-      setStep(1);
-    } else {
-      // Back to wherever + was pressed (home, list, calendar…), not always home.
-      router.back();
-    }
+    );
+    // Back to wherever + was pressed (home, list, calendar…), not always home.
+    if (continueAfterSave) resetForNext();
+    else router.back();
   };
   const submitOnEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && !e.nativeEvent.isComposing) submit(false);
+  };
+
+  // 큰 지출 룰: written down now, decided after 24 hours in the 보류함.
+  const holdIt = () => {
+    if (!valid || !canHold) return;
+    const h = makeHold({
+      name: merchant.trim() || CATEGORIES[cat]?.name || '큰 지출',
+      amount: Number(amount),
+      scope: holdScope,
+      cat: holdScope === mode ? cat : undefined,
+    });
+    addHold(h);
+    toast.show(`보류함에 넣었어요 · ${decideAtLabel(h.createdAt)} 이후 결정`, {
+      variant: 'success',
+      durationMs: 5000,
+      action: { label: '되돌리기', onClick: () => removeHold(h.id) },
+    });
+    if (continueAfterSave) resetForNext();
+    else router.back();
   };
 
   const addQuick = (n: number) => {
@@ -321,6 +390,13 @@ function AddPage() {
     }
     return type === 'expense' ? '소비처' : '받은 곳';
   }, [mode, type]);
+
+  const chipStyle = (on: boolean) => ({
+    background: on ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+    color: on ? 'var(--color-primary)' : 'var(--color-text-3)',
+    fontSize: 'var(--text-xs)',
+    fontWeight: 700,
+  });
 
   return (
     <div className="flex min-h-dvh flex-col" style={{ background: 'var(--color-card)' }}>
@@ -562,6 +638,44 @@ function AddPage() {
             </div>
           </section>
 
+          {isCard && (
+            <section className="px-4 pb-3">
+              <label
+                className="mb-2.5 block text-[13px] font-semibold"
+                style={{ color: 'var(--color-text-2)' }}
+              >
+                할부
+              </label>
+              <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
+                {INSTALLMENTS.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setInstallment(n)}
+                    className="tap shrink-0 rounded-full px-3 py-1.5"
+                    style={chipStyle(installment === n)}
+                  >
+                    {n === 1 ? '일시불' : `${n}개월`}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {canReimburse && (
+            <section className="px-4 pb-3">
+              <button
+                type="button"
+                onClick={() => setReimburse(!reimburse)}
+                className="tap inline-flex items-center gap-1.5 rounded-full px-3 py-1.5"
+                style={chipStyle(reimburse)}
+              >
+                {reimburse && <Check size={12} strokeWidth={3} aria-hidden />}
+                <span>사업 대납</span>
+              </button>
+            </section>
+          )}
+
           <section className="px-4 pb-3">
             <label
               className="mb-2.5 block text-[13px] font-semibold"
@@ -666,6 +780,24 @@ function AddPage() {
                 {memo.length}/100
               </span>
             </div>
+            {mode === 'business' && type === 'income' && cat === 'biz_capital' && (
+              <div className="mb-2 flex gap-1.5">
+                {CAPITAL_PARTIES.map((p) => {
+                  const on = memo.trim() === p;
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setMemo(on ? '' : p)}
+                      className="tap rounded-full px-3 py-1.5"
+                      style={chipStyle(on)}
+                    >
+                      {p}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <input
               value={memo}
               onChange={(e) => setMemo(e.target.value.slice(0, 100))}
@@ -683,7 +815,13 @@ function AddPage() {
             />
           </section>
 
-          <DatePickerSection date={txDate} onChange={setTxDate} />
+          <DatePickerSection
+            date={txDate}
+            onChange={(d) => {
+              setTxDate(d);
+              setDateTouched(true);
+            }}
+          />
 
           <section className="px-4 pb-3">
             <button
@@ -717,207 +855,100 @@ function AddPage() {
             </button>
           </section>
 
-          {mode === 'business' && (
-            <>
-              {vendors.filter((v) => v.scope === 'business').length > 0 && (
-                <section className="px-4 pb-3">
-                  <label
-                    className="mb-2.5 block"
-                    style={{
-                      color: 'var(--color-text-2)',
-                      fontSize: 'var(--text-sm)',
-                      fontWeight: 600,
-                    }}
-                  >
-                    거래처
-                  </label>
-                  <div className="flex gap-2 overflow-x-auto pb-1">
-                    <button
-                      type="button"
-                      onClick={() => setVendorId('')}
-                      className="tap shrink-0 rounded-2xl px-4 py-2"
-                      style={{
-                        background: !vendorId ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                        color: !vendorId ? '#fff' : 'var(--color-text-2)',
-                        fontSize: 'var(--text-xs)',
-                        fontWeight: 700,
-                      }}
-                    >
-                      없음
-                    </button>
-                    {vendors
-                      .filter((v) => v.scope === 'business')
-                      .map((v) => {
-                        const sel = vendorId === v.id;
-                        return (
-                          <button
-                            key={v.id}
-                            type="button"
-                            onClick={() => setVendorId(v.id)}
-                            className="tap shrink-0 rounded-2xl px-4 py-2"
-                            style={{
-                              background: sel ? `${v.color}22` : 'var(--color-gray-100)',
-                              color: sel ? v.color : 'var(--color-text-2)',
-                              border: `1.5px solid ${sel ? v.color : 'transparent'}`,
-                              fontSize: 'var(--text-xs)',
-                              fontWeight: 700,
-                            }}
-                          >
-                            {v.name}
-                          </button>
-                        );
-                      })}
-                  </div>
-                </section>
-              )}
-
-              {locations.length > 0 && (
-                <section className="px-4 pb-3">
-                  <label
-                    className="mb-2.5 block"
-                    style={{
-                      color: 'var(--color-text-2)',
-                      fontSize: 'var(--text-sm)',
-                      fontWeight: 600,
-                    }}
-                  >
-                    사업장
-                  </label>
-                  <div className="flex gap-2 overflow-x-auto pb-1">
-                    <button
-                      type="button"
-                      onClick={() => setLocationId('')}
-                      className="tap inline-flex shrink-0 items-center gap-1 rounded-2xl px-4 py-2"
-                      style={{
-                        background: !locationId ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                        color: !locationId ? '#fff' : 'var(--color-text-2)',
-                        fontSize: 'var(--text-xs)',
-                        fontWeight: 700,
-                      }}
-                    >
-                      <Globe size={13} strokeWidth={2.4} aria-hidden />
-                      <span>전체</span>
-                    </button>
-                    {locations.map((l) => {
-                      const sel = locationId === l.id;
-                      return (
-                        <button
-                          key={l.id}
-                          type="button"
-                          onClick={() => setLocationId(l.id)}
-                          className="tap inline-flex shrink-0 items-center gap-1 rounded-2xl px-4 py-2"
-                          style={{
-                            background: sel ? `${l.color}22` : 'var(--color-gray-100)',
-                            color: sel ? l.color : 'var(--color-text-2)',
-                            border: `1.5px solid ${sel ? l.color : 'transparent'}`,
-                            fontSize: 'var(--text-xs)',
-                            fontWeight: 700,
-                          }}
-                        >
-                          <IconDisplay
-                            value={l.emoji}
-                            size={13}
-                            color={sel ? l.color : 'var(--color-text-2)'}
-                          />
-                          <span>{l.name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-
-              <section className="px-4 pb-3">
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setOutstanding(!outstanding)}
-                    className="tap inline-flex items-center gap-1.5 rounded-full px-3 py-1.5"
-                    style={{
-                      background: outstanding
-                        ? 'var(--color-primary-soft)'
-                        : 'var(--color-gray-100)',
-                      color: outstanding ? 'var(--color-primary)' : 'var(--color-text-3)',
-                      fontSize: 'var(--text-xs)',
-                      fontWeight: 700,
-                    }}
-                  >
-                    {outstanding && <Check size={12} strokeWidth={3} aria-hidden />}
-                    <span>외상 (미수/미지급)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setHasReceipt(!hasReceipt)}
-                    className="tap inline-flex items-center gap-1.5 rounded-full px-3 py-1.5"
-                    style={{
-                      background: hasReceipt
-                        ? 'var(--color-primary-soft)'
-                        : 'var(--color-gray-100)',
-                      color: hasReceipt ? 'var(--color-primary)' : 'var(--color-text-3)',
-                      fontSize: 'var(--text-xs)',
-                      fontWeight: 700,
-                    }}
-                  >
-                    {hasReceipt && <Check size={12} strokeWidth={3} aria-hidden />}
-                    <span>증빙 있음</span>
-                  </button>
-                </div>
-              </section>
-
-              {(cat === 'biz_sales_card' || cat === 'biz_sales_app') && Number(amount) > 0 && (
-                <section className="px-4 pb-3">
-                  <div
-                    className="rounded-xl px-3 py-2"
-                    style={{ background: 'var(--color-primary-soft)' }}
-                  >
-                    <p
-                      style={{
-                        color: 'var(--color-primary)',
-                        fontSize: 'var(--text-xxs)',
-                        fontWeight: 700,
-                      }}
-                    >
-                      {cat === 'biz_sales_card' ? '카드 수수료 추정' : '배달앱 수수료 추정'}
-                    </p>
-                    <p
-                      className="tnum mt-1"
-                      style={{
-                        color: 'var(--color-text-1)',
-                        fontSize: 'var(--text-sm)',
-                        fontWeight: 700,
-                      }}
-                    >
-                      약{' '}
-                      {fmt(
-                        Math.round(
-                          (Number(amount) *
-                            (cat === 'biz_sales_card'
-                              ? bizProfile.cardFeeRate
-                              : bizProfile.deliveryFeeRate)) /
-                            100,
-                        ),
-                      )}
-                      원 (
-                      {cat === 'biz_sales_card'
-                        ? bizProfile.cardFeeRate
-                        : bizProfile.deliveryFeeRate}
-                      %)
-                      <span
+          {mode === 'business' && vendors.filter((v) => v.scope === 'business').length > 0 && (
+            <section className="px-4 pb-3">
+              <label
+                className="mb-2.5 block"
+                style={{
+                  color: 'var(--color-text-2)',
+                  fontSize: 'var(--text-sm)',
+                  fontWeight: 600,
+                }}
+              >
+                거래처
+              </label>
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                <button
+                  type="button"
+                  onClick={() => setVendorId('')}
+                  className="tap shrink-0 rounded-2xl px-4 py-2"
+                  style={{
+                    background: !vendorId ? 'var(--color-primary)' : 'var(--color-gray-100)',
+                    color: !vendorId ? '#fff' : 'var(--color-text-2)',
+                    fontSize: 'var(--text-xs)',
+                    fontWeight: 700,
+                  }}
+                >
+                  없음
+                </button>
+                {vendors
+                  .filter((v) => v.scope === 'business')
+                  .map((v) => {
+                    const sel = vendorId === v.id;
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => setVendorId(v.id)}
+                        className="tap shrink-0 rounded-2xl px-4 py-2"
                         style={{
-                          color: 'var(--color-text-3)',
-                          fontSize: 'var(--text-xxs)',
-                          fontWeight: 500,
+                          background: sel ? `${v.color}22` : 'var(--color-gray-100)',
+                          color: sel ? v.color : 'var(--color-text-2)',
+                          border: `1.5px solid ${sel ? v.color : 'transparent'}`,
+                          fontSize: 'var(--text-xs)',
+                          fontWeight: 700,
                         }}
                       >
-                        {' '}
-                        · 메모에 자동 기록
-                      </span>
-                    </p>
-                  </div>
-                </section>
-              )}
-            </>
+                        {v.name}
+                      </button>
+                    );
+                  })}
+              </div>
+            </section>
           )}
+
+          {mode === 'business' &&
+            cat === 'biz_sales_card' &&
+            bizProfile.cardFeeRate > 0 &&
+            Number(amount) > 0 && (
+              <section className="px-4 pb-3">
+                <div
+                  className="rounded-xl px-3 py-2"
+                  style={{ background: 'var(--color-primary-soft)' }}
+                >
+                  <p
+                    style={{
+                      color: 'var(--color-primary)',
+                      fontSize: 'var(--text-xxs)',
+                      fontWeight: 700,
+                    }}
+                  >
+                    카드 수수료 추정
+                  </p>
+                  <p
+                    className="tnum mt-1"
+                    style={{
+                      color: 'var(--color-text-1)',
+                      fontSize: 'var(--text-sm)',
+                      fontWeight: 700,
+                    }}
+                  >
+                    약 {fmt(Math.round((Number(amount) * bizProfile.cardFeeRate) / 100))}원 (
+                    {bizProfile.cardFeeRate}%)
+                    <span
+                      style={{
+                        color: 'var(--color-text-3)',
+                        fontSize: 'var(--text-xxs)',
+                        fontWeight: 500,
+                      }}
+                    >
+                      {' '}
+                      · 메모에 자동 기록
+                    </span>
+                  </p>
+                </div>
+              </section>
+            )}
 
           <div className="flex-1" />
 
@@ -932,7 +963,7 @@ function AddPage() {
             <button
               type="button"
               onClick={() => setStep(1)}
-              className="tap h-14 w-16 rounded-2xl"
+              className={`tap h-14 rounded-2xl ${canHold ? 'w-14' : 'w-16'}`}
               style={{
                 background: 'var(--color-gray-100)',
                 color: 'var(--color-text-1)',
@@ -945,7 +976,7 @@ function AddPage() {
             <button
               type="button"
               onClick={() => submit(true)}
-              className="tap flex h-14 w-16 items-center justify-center rounded-2xl"
+              className={`tap flex h-14 items-center justify-center rounded-2xl ${canHold ? 'w-14' : 'w-16'}`}
               style={{
                 background: 'var(--color-primary-soft)',
                 color: 'var(--color-primary)',
@@ -954,6 +985,21 @@ function AddPage() {
             >
               <Star size={22} strokeWidth={2.2} fill="currentColor" />
             </button>
+            {canHold && (
+              <button
+                type="button"
+                onClick={holdIt}
+                className="tap h-14 shrink-0 rounded-2xl px-3"
+                style={{
+                  background: 'var(--color-gray-100)',
+                  color: 'var(--color-text-1)',
+                  fontSize: 'var(--text-sm)',
+                  fontWeight: 800,
+                }}
+              >
+                24시간 보류
+              </button>
+            )}
             <button
               type="button"
               onClick={() => submit(false)}
@@ -970,6 +1016,22 @@ function AddPage() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={twin !== null}
+        title={
+          twin
+            ? `${localTimeHHMM(twin.row.date)}에 자동 기록된 ${fmt(twin.row.amount)}원(${twin.row.merchant})이 있어요`
+            : ''
+        }
+        confirmLabel="그래도 추가"
+        onCancel={() => setTwin(null)}
+        onConfirm={() => {
+          const pending = twin;
+          setTwin(null);
+          if (pending) submit(pending.favorite, true);
+        }}
+      />
     </div>
   );
 }

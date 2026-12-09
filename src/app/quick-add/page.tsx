@@ -8,15 +8,19 @@ import Money from '@/components/Money';
 import { AccountSheet, CategorySheet } from '@/components/PickerSheets';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { useAccounts } from '@/lib/accounts';
 import { CATEGORIES, expenseCategoriesByScope, incomeCategoriesByScope } from '@/lib/categories';
 import { useCategoryRules } from '@/lib/category-rules';
+import { localTimeHHMM } from '@/lib/dates';
 import { defaultAccountId } from '@/lib/default-account';
+import { notificationTwin } from '@/lib/dup-guard';
 import { useFavorites } from '@/lib/favorites';
 import { fmt } from '@/lib/format';
+import { addHold, decideAtLabel, makeHold, useHolds } from '@/lib/holds';
 import { previewNotification } from '@/lib/inbox';
-import { parseQuickText, resolveQuick } from '@/lib/quick-parse';
-import { useAllTransactions } from '@/lib/storage';
+import { parseHoldText, parseQuickText, resolveQuick } from '@/lib/quick-parse';
+import { allTransactions, useAllTransactions } from '@/lib/storage';
 import type { Transaction } from '@/lib/types';
 
 type Parsed = {
@@ -39,7 +43,7 @@ function parseNotificationText(raw: string): Parsed | null {
     amount: n.amount,
     merchant: n.merchant,
     date: n.date ?? new Date(),
-    cat: cat ?? 'living',
+    cat: cat ?? 'etc',
     type: n.kind === 'cancel' ? 'income' : 'expense',
     acc: account?.id,
   };
@@ -62,8 +66,15 @@ function QuickAddPage() {
   const { tx: history, add, remove } = useAllTransactions();
   const { items: favorites } = useFavorites();
   const { items: rules } = useCategoryRules();
+  const { remove: removeHold } = useHolds();
   const [text, setText] = useState('');
   const deferredText = useDeferredValue(text);
+  // A row a card notice already recorded, waiting for "그래도 추가".
+  const [twin, setTwin] = useState<{
+    row: Transaction;
+    tx: Transaction;
+    message: string;
+  } | null>(null);
   // ?text= arrives from the auto-record inbox ("못 읽은 알림 → 직접 입력"). Applied
   // after mount: parsing reads accounts from localStorage, which the server render lacks.
   const presetText = search.get('text');
@@ -71,13 +82,17 @@ function QuickAddPage() {
     if (presetText) setText(presetText);
   }, [presetText]);
 
+  // "보류 에어팟 35만": written down for the 보류함, not recorded as spent.
+  const holdLine = useMemo(() => parseHoldText(deferredText), [deferredText]);
+
   const parsed = useMemo<Parsed | null>(() => {
+    if (holdLine) return null;
     const notice = parseNotificationText(deferredText);
     if (notice) return notice;
     const q = parseQuickText(deferredText);
     if (!q) return null;
     return { amount: q.amount, date: q.date, ...resolveQuick(q, mode, history, rules) };
-  }, [deferredText, mode, history, rules]);
+  }, [holdLine, deferredText, mode, history, rules]);
 
   // What the line was read as can be corrected with a tap before saving.
   const [catPick, setCatPick] = useState<string | null>(null);
@@ -118,7 +133,19 @@ function QuickAddPage() {
 
   const myFavorites = favorites.filter((f) => f.scope === mode);
 
-  const save = (tx: Transaction, message: string) => {
+  const save = (tx: Transaction, message: string, force = false) => {
+    if (!force) {
+      // The card notice may have recorded this payment already.
+      const row = notificationTwin(allTransactions(), {
+        amount: tx.amount,
+        date: tx.date,
+        scope: tx.scope ?? 'personal',
+      });
+      if (row) {
+        setTwin({ row, tx, message });
+        return;
+      }
+    }
     add(tx);
     toast.show(message, {
       variant: 'success',
@@ -135,7 +162,27 @@ function QuickAddPage() {
     router.back();
   };
 
+  const saveHold = () => {
+    if (!holdLine) return;
+    const h = makeHold({
+      name: holdLine.name || '큰 지출',
+      amount: holdLine.amount,
+      scope: mode,
+    });
+    addHold(h);
+    toast.show(`보류함에 넣었어요 · ${decideAtLabel(h.createdAt)} 이후 결정`, {
+      variant: 'success',
+      durationMs: 5000,
+      action: { label: '되돌리기', onClick: () => removeHold(h.id) },
+    });
+    router.back();
+  };
+
   const submitParsed = () => {
+    if (holdLine) {
+      saveHold();
+      return;
+    }
     if (!parsed) return;
     if (!account) {
       toast.show('계좌가 없어요', 'error');
@@ -246,6 +293,55 @@ function QuickAddPage() {
               fontWeight: 600,
             }}
           />
+        )}
+
+        {holdLine && (
+          <div className="mt-3 rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
+            <div className="flex items-center gap-3">
+              <MerchantAvatar merchant={holdLine.name} catId="etc" size={40} />
+              <div className="min-w-0 flex-1">
+                <p
+                  className="truncate"
+                  style={{
+                    color: 'var(--color-text-1)',
+                    fontSize: 'var(--text-base)',
+                    fontWeight: 700,
+                  }}
+                >
+                  {holdLine.name || '큰 지출'}
+                </p>
+                <p
+                  className="truncate"
+                  style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+                >
+                  보류 · 24시간 뒤 결정
+                </p>
+              </div>
+              <Money
+                value={holdLine.amount}
+                sign="never"
+                className="shrink-0"
+                style={{
+                  fontSize: 'var(--text-lg)',
+                  fontWeight: 800,
+                  color: 'var(--color-text-1)',
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={saveHold}
+              className="tap mt-3 h-12 w-full rounded-xl"
+              style={{
+                background: 'var(--color-text-1)',
+                color: 'var(--color-card)',
+                fontSize: 'var(--text-sm)',
+                fontWeight: 700,
+              }}
+            >
+              보류함에 넣기
+            </button>
+          </div>
         )}
 
         {parsed && (
@@ -409,6 +505,22 @@ function QuickAddPage() {
         onPick={(id) => {
           setAccPick(id);
           setPicking(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={twin !== null}
+        title={
+          twin
+            ? `${localTimeHHMM(twin.row.date)}에 자동 기록된 ${fmt(twin.row.amount)}원(${twin.row.merchant})이 있어요`
+            : ''
+        }
+        confirmLabel="그래도 추가"
+        onCancel={() => setTwin(null)}
+        onConfirm={() => {
+          const pending = twin;
+          setTwin(null);
+          if (pending) save(pending.tx, pending.message, true);
         }}
       />
     </>
