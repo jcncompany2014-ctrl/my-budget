@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  accountedIds,
+  billPatch,
   cardPatch,
   type ImportContext,
   type InboxItem,
@@ -762,5 +764,220 @@ describe('planImport — whose card it is, when it could be more than one', () =
     const bare = { ...blank, bank: undefined } as unknown as Account;
     const plan = planImport([item(HYUNDAI, at)], ctx({ accounts: [main, bare], history: [] }));
     expect(plan.add[0].acc).toBe('card');
+  });
+});
+
+describe('planImport — card bill announcements', () => {
+  const card = (over: Partial<Account> = {}): Account => ({
+    id: 'amex',
+    name: '아멕스카드',
+    bank: '현대카드',
+    type: 'card',
+    balance: 0,
+    color: '#000',
+    scope: 'personal',
+    ...over,
+  });
+  const main: Account = { ...accounts[0] };
+  const BILL = '[현대카드] 홍*동님, 12/01(월) 결제 예정 금액은 2,337,650원입니다.';
+  const at = new Date(2026, 10, 20, 9, 0);
+
+  it('teaches the card its bill and payment day, and is never a row', () => {
+    const plan = planImport([item(BILL, at)], ctx({ accounts: [main, card()], history: [] }));
+    expect(plan.add).toEqual([]);
+    expect(plan.remove).toEqual([]);
+    expect(plan.learn).toEqual([
+      {
+        id: 'amex',
+        patch: {
+          announcedBill: { amount: 2_337_650, due: '2026-12-01', at: at.toISOString() },
+          billingDay: 1,
+        },
+      },
+    ]);
+    expect(plan.log[0]).toMatchObject({
+      status: 'skipped',
+      reason: 'bill',
+      summary: '현대카드 12/01 결제예정 2,337,650원',
+    });
+    expect(plan.log[0].card).toBeUndefined();
+  });
+
+  it('keeps a payment day the card already has', () => {
+    const plan = planImport(
+      [item(BILL, at)],
+      ctx({ accounts: [main, card({ billingDay: 14 })], history: [] }),
+    );
+    expect(plan.learn[0].patch).toEqual({
+      announcedBill: { amount: 2_337_650, due: '2026-12-01', at: at.toISOString() },
+    });
+  });
+
+  it('an older bill arriving late does not replace a newer one', () => {
+    const newer = { amount: 900_000, due: '2027-01-01', at: '2026-12-20T00:00:00.000Z' };
+    const plan = planImport(
+      [item(BILL, at)],
+      ctx({ accounts: [main, card({ announcedBill: newer })], history: [] }),
+    );
+    expect(plan.learn).toEqual([]);
+    expect(plan.log[0]).toMatchObject({ status: 'skipped', reason: 'bill' });
+  });
+
+  it('a card it cannot be sure of learns nothing — and is not asked about', () => {
+    const lotte = card({ id: 'lotte', name: '롯데카드', bank: '롯데카드', last4: '1111' });
+    const samsung = card({ id: 'ss', name: '삼성카드', bank: '삼성카드', last4: '2222' });
+    const plan = planImport(
+      [item(BILL, at)],
+      ctx({ accounts: [main, lotte, samsung], history: [] }),
+    );
+    expect(plan.learn).toEqual([]);
+    expect(plan.log[0].card).toBeUndefined();
+  });
+
+  it('billPatch alone', () => {
+    const b = { issuer: '현대카드', amount: 10_000, due: '2026-12-25' };
+    expect(billPatch(card(), b, 'x')).toEqual({
+      announcedBill: { amount: 10_000, due: '2026-12-25', at: 'x' },
+      billingDay: 25,
+    });
+    expect(
+      billPatch(card({ announcedBill: { amount: 1, due: '2026-12-25', at: 'y' } }), b, 'x'),
+    ).toBeNull();
+  });
+});
+
+describe('planImport — a bank’s own notice', () => {
+  const acc = (over: Partial<Account>): Account => ({
+    id: 'x',
+    name: 'x',
+    bank: '',
+    type: 'bank',
+    balance: 0,
+    color: '#000',
+    scope: 'personal',
+    ...over,
+  });
+  const kb = acc({ id: 'kb', name: '국민은행', bank: 'KB국민은행', main: true });
+  const amex = acc({ id: 'amex', name: '아멕스카드', bank: '현대카드', type: 'card' });
+  const KB_OUT = '[KB]11/08 14:23 123***456 출금 12,500 잔액 3,601,381 GS25역삼';
+  const at = new Date(2026, 10, 8, 14, 24);
+
+  it('never lands on the sole credit card', () => {
+    const plan = planImport([item(KB_OUT, at)], ctx({ accounts: [amex, kb], history: [] }));
+    expect(plan.add[0]).toMatchObject({ acc: 'kb', amount: -12_500, merchant: 'GS25역삼' });
+    expect(plan.log[0].card).toBeUndefined();
+  });
+
+  it('with no account at that bank: the main account, asked once — still never the card', () => {
+    const toss = acc({ id: 'toss', name: '토스뱅크', bank: '토스뱅크', main: true });
+    const plan = planImport([item(KB_OUT, at)], ctx({ accounts: [amex, toss], history: [] }));
+    expect(plan.add[0].acc).toBe('toss');
+    expect(plan.log[0].card).toEqual({ issuer: 'KB국민은행', last4: '456' });
+
+    const wallet = acc({ id: 'cash', name: '지갑', type: 'cash' });
+    const noBank = planImport([item(KB_OUT, at)], ctx({ accounts: [amex, wallet], history: [] }));
+    expect(noBank.add[0].acc).toBe('cash');
+  });
+
+  it('two accounts at the bank: the one whose number ends in the printed digits', () => {
+    const a = acc({ id: 'kb-a', name: '국민 생활비', bank: 'KB국민은행', last4: '9999' });
+    const b = acc({ id: 'kb-b', name: '국민 월급', bank: 'KB국민은행', last4: '3456' });
+    const plan = planImport([item(KB_OUT, at)], ctx({ accounts: [a, b, amex], history: [] }));
+    expect(plan.add[0].acc).toBe('kb-b');
+    expect(plan.log[0].card).toBeUndefined();
+  });
+
+  it('the one account at the bank remembers the printed digits for next time', () => {
+    const plan = planImport([item(KB_OUT, at)], ctx({ accounts: [kb, amex], history: [] }));
+    expect(plan.learn).toEqual([
+      { id: 'kb', patch: { cards: [{ issuer: 'KB국민은행', last4: '456' }] } },
+    ]);
+    const learned = { ...kb, cards: [{ issuer: 'KB국민은행', last4: '456' }] };
+    const again = planImport(
+      [item(KB_OUT.replace('12,500', '8,000'), at)],
+      ctx({ accounts: [learned, amex], history: [] }),
+    );
+    expect(again.add[0].acc).toBe('kb');
+    expect(again.learn).toEqual([]);
+  });
+
+  it('a business account at that bank takes its notices into the business ledger', () => {
+    const ibk = acc({
+      id: 'ibk',
+      name: '기업은행 사업자',
+      bank: 'IBK기업은행',
+      scope: 'business',
+    });
+    const plan = planImport(
+      [item('[IBK기업은행] 11/08 14:23 123-******-01-012 출금 55,000 잔액 1,000,000 쿠팡', at)],
+      ctx({ accounts: [kb, amex, ibk], history: [] }),
+    );
+    expect(plan.add[0]).toMatchObject({ acc: 'ibk', scope: 'business', cat: 'biz_etc' });
+  });
+});
+
+describe('planImport — cards the user said not to ask about', () => {
+  const HYUNDAI = '[Web발신]\n현대카드(5678)승인 홍*동 12,500원 일시불 11/08 14:23 스타벅스';
+  const two: Account[] = [
+    accounts[0],
+    { ...accounts[1], id: 'lotte', name: '롯데카드', bank: '롯데카드', last4: '1111' },
+    { ...accounts[1], id: 'ss', name: '삼성카드', bank: '삼성카드', last4: '2222' },
+  ];
+
+  it('an ignored card is recorded on the best guess without asking', () => {
+    const asked = planImport([item(HYUNDAI)], ctx({ accounts: two, history: [] }));
+    expect(asked.log[0].card).toEqual({ issuer: '현대카드', last4: '5678' });
+    const quiet = planImport(
+      [item(HYUNDAI)],
+      ctx({ accounts: two, history: [], ignore: [{ issuer: '현대카드', last4: '5678' }] }),
+    );
+    expect(quiet.add[0].acc).toBe(asked.add[0].acc);
+    expect(quiet.log[0].card).toBeUndefined();
+  });
+
+  it('ignoring one card does not silence another', () => {
+    const plan = planImport(
+      [item(HYUNDAI)],
+      ctx({ accounts: two, history: [], ignore: [{ issuer: '현대카드', last4: '9999' }] }),
+    );
+    expect(plan.log[0].card).toEqual({ issuer: '현대카드', last4: '5678' });
+  });
+});
+
+describe('planImport — what a row keeps', () => {
+  it('a purchase in instalments says how many months', () => {
+    const plan = planImport(
+      [item('[Web발신]\n신한카드(1234)승인 홍*동 1,200,000원 3개월 11/08 14:23 하이마트')],
+      ctx(),
+    );
+    expect(plan.add[0]).toMatchObject({
+      amount: -1_200_000,
+      installment: { months: 3 },
+      memo: '3개월 할부',
+    });
+    const once = planImport([item(SHINHAN)], ctx());
+    expect(once.add[0].installment).toBeUndefined();
+  });
+
+  it('a shop nothing knows is filed under 기타, not 생활', () => {
+    const plan = planImport(
+      [item('[Web발신]\n신한카드(1234)승인 홍*동 7,700원 일시불 11/08 14:23 ZQX마켓')],
+      ctx({ history: [] }),
+    );
+    expect(plan.add[0].cat).toBe('etc');
+  });
+});
+
+describe('accountedIds — what may be taken off the server', () => {
+  const items = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }];
+
+  it('only notices with a row, a log entry, or just imported', () => {
+    const rows = new Set(['ntf-a']);
+    const known = new Set(['b', 'c']);
+    expect(accountedIds(items, (id) => rows.has(id), known)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('a notice merely skipped as seen stays queued', () => {
+    expect(accountedIds(items, () => false, new Set())).toEqual([]);
   });
 });

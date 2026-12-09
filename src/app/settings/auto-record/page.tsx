@@ -16,43 +16,47 @@ import {
   Smartphone,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import CaptureHealth, { useCaptureHealth } from '@/components/CaptureHealth';
 import BankIcon from '@/components/icons/BankIcon';
 import CardIcon from '@/components/icons/CardIcon';
 import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import Sheet from '@/components/ui/Sheet';
 import { useAllAccounts } from '@/lib/accounts';
-import { type BackupFile, exportAll } from '@/lib/backup';
-import { noticeSummary } from '@/lib/card-notification';
+import { type BackupFile, exportAll, importBackup } from '@/lib/backup';
+import { billSummary, noticeSummary } from '@/lib/card-notification';
 import { CATEGORIES } from '@/lib/categories';
 import {
+  checkServerQueues,
   describeSync,
+  dryRunNotification,
   fetchInboxBackend,
   generateInboxKey,
   inboxUrl,
   previewNotification,
-  sendTestNotification,
+  retireAddress,
+  rotateAddress,
   syncInbox,
   useInboxKey,
   useInboxLog,
+  useInboxPaused,
+  useInboxStatus,
 } from '@/lib/inbox';
-import { cardLabel, type InboxLogEntry, skipLabel } from '@/lib/inbox-import';
+import { cardLabel, skipLabel } from '@/lib/inbox-import';
 import { extractInboxKey, isInboxAddress } from '@/lib/inbox-key';
+import { ledgerIndex, monthAgg, monthKeyOffset } from '@/lib/ledger-index';
 import {
   claimServerBackup,
   describeBackup,
   fetchServerBackup,
-  forgetServerBackups,
   isBlankLedger,
   restoreServerBackup,
-  syncServerBackup,
 } from '@/lib/server-backup';
-import { removeTransaction, useAllTransactions } from '@/lib/storage';
-import { KEYS } from '@/lib/storage-keys';
-import { readStorageValue } from '@/lib/store-factory';
+import { useAllTransactions } from '@/lib/storage';
 import type { Account } from '@/lib/types';
 
 type Backend = 'checking' | 'ok' | 'missing' | 'offline';
@@ -75,18 +79,39 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export default function AutoRecordPage() {
+export default function AutoRecordPageWrap() {
+  return (
+    <Suspense fallback={null}>
+      <AutoRecordPage />
+    </Suspense>
+  );
+}
+
+function AutoRecordPage() {
   const router = useRouter();
+  const search = useSearchParams();
+  // ?paste=1: the home screen's "주소 붙여넣기" — the paste field, focused, with its clipboard button.
+  // ?copy=1: "새 주소 복사" — the Shortcut setup opened at the address.
+  const pasteParam = search.get('paste') === '1';
+  const copyParam = search.get('copy') === '1';
   const toast = useToast();
   const { value: key, ready, set: setKey } = useInboxKey();
+  const { value: paused, set: setPaused } = useInboxPaused();
+  const { value: status } = useInboxStatus();
   const { items: log } = useInboxLog();
   const { tx } = useAllTransactions();
+  const health = useCaptureHealth();
   const [backend, setBackend] = useState<Backend>('checking');
-  const [confirm, setConfirm] = useState<null | 'rotate' | 'off'>(null);
-  const [adopting, setAdopting] = useState(false);
+  const [confirm, setConfirm] = useState<null | 'rotate' | 'pause'>(null);
+  const [adopting, setAdopting] = useState(pasteParam);
   const [checking, setChecking] = useState(false);
+  const [rotating, setRotating] = useState(false);
   // A server backup found under a pasted address, waiting for a yes or no.
   const [offer, setOffer] = useState<{ key: string; data: BackupFile } | null>(null);
+  // A pasted address held back: this device is empty and the server has no backup for it.
+  const [blank, setBlank] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     fetchInboxBackend().then((r) =>
@@ -94,19 +119,24 @@ export default function AutoRecordPage() {
     );
   }, []);
 
+  useEffect(() => {
+    if (pasteParam) setAdopting(true);
+  }, [pasteParam]);
+
+  // Notice rows this month, from the ledger index (one pass per ledger change).
   const monthCount = useMemo(() => {
-    const now = new Date();
-    return tx.filter((t) => {
-      if (t.source !== 'notification') return false;
-      const d = new Date(t.date);
-      return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
-    }).length;
+    const idx = ledgerIndex(tx);
+    const ym = monthKeyOffset(0);
+    return monthAgg(idx, 'personal', ym).notif + monthAgg(idx, 'business', ym).notif;
   }, [tx]);
 
   // The address lives only on this device, so re-adding the app to the Home
   // Screen loses it while the Shortcut goes on posting to the old one. Taking
   // that address back also brings in everything queued under it since.
   const connect = async (next: string) => {
+    // In use again, if it had been replaced once: its Shortcut replies turn normal.
+    // Before the address is taken, so no pull under it races the server's bookkeeping.
+    await retireAddress(next, false);
     setKey(next);
     // Whatever is saved under this address, this device's ledger is the one
     // being kept (a backup worth restoring was offered before getting here).
@@ -115,11 +145,12 @@ export default function AutoRecordPage() {
     const s = await syncInbox({ force: true });
     const msg = s && describeSync(s);
     if (msg) toast.show(msg, 'success');
+    void checkServerQueues({ force: true });
   };
 
   const adopt = async (next: string) => {
-    setAdopting(false);
     if (next === key) {
+      setAdopting(false);
       toast.show('지금 쓰는 주소예요', 'info');
       return;
     }
@@ -134,6 +165,7 @@ export default function AutoRecordPage() {
       toast.show('서버에 연결하지 못했어요 — 잠시 후 다시 붙여넣어 주세요', 'error');
       return;
     }
+    setAdopting(false);
     const data = got.data;
     const mine = exportAll();
     if (
@@ -144,7 +176,65 @@ export default function AutoRecordPage() {
       setOffer({ key: next, data });
       return;
     }
+    // An empty device and nothing on the server: importing the queue now would
+    // start a new ledger — and back it up — before a backup file can be restored.
+    if (isBlankLedger(mine)) {
+      setBlank(next);
+      return;
+    }
     await connect(next);
+  };
+
+  const restoreFileThenConnect = async (file: File) => {
+    const next = blank;
+    if (!next) return;
+    setRestoring(true);
+    try {
+      const r = await importBackup(file);
+      setBlank(null);
+      toast.show(`거래 ${r.transactions.toLocaleString('ko-KR')}건 복원했어요`, 'success');
+      await connect(next);
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : '복원하지 못했어요', 'error');
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const rotate = async () => {
+    setConfirm(null);
+    setRotating(true);
+    const r = await rotateAddress();
+    setRotating(false);
+    if (!r.ok) {
+      toast.show(
+        r.reason === 'retire'
+          ? '예전 주소를 정리하지 못했어요 — 잠시 후 다시 해 주세요'
+          : '서버에 남은 알림을 가져오지 못했어요 — 잠시 후 다시 해 주세요',
+        'error',
+      );
+      return;
+    }
+    const nextUrl = inboxUrl(r.key);
+    toast.show('새 주소를 만들었어요 — 단축어의 URL을 바꿔 주세요', {
+      variant: 'info',
+      durationMs: 8000,
+      action: {
+        label: '복사',
+        onClick: async () => {
+          toast.show((await copyText(nextUrl)) ? '주소를 복사했어요' : '복사하지 못했어요', 'info');
+        },
+      },
+    });
+  };
+
+  const resume = () => {
+    setPaused(false);
+    toast.show('자동 기록을 다시 켰어요', 'success');
+    void syncInbox({ force: true }).then((s) => {
+      const msg = s && describeSync(s);
+      if (msg) toast.show(msg, 'success');
+    });
   };
 
   const url = key ? inboxUrl(key) : '';
@@ -156,6 +246,10 @@ export default function AutoRecordPage() {
       },
     );
   };
+
+  // The hero already says paused; everything else that is wrong is said once, here.
+  const broken = health.state !== 'ok' && health.state !== 'off' && health.state !== 'paused';
+  const isPaused = !!key && paused === true;
 
   return (
     <>
@@ -195,7 +289,13 @@ export default function AutoRecordPage() {
             <BellRing size={22} strokeWidth={2.4} />
           </span>
           <p className="mt-3" style={{ color: '#fff', fontSize: 19, fontWeight: 800 }}>
-            {!ready ? '자동 기록' : key ? '자동 기록 켜짐' : '자동 기록 꺼짐'}
+            {!ready
+              ? '자동 기록'
+              : !key
+                ? '자동 기록 꺼짐'
+                : isPaused
+                  ? '자동 기록 일시정지'
+                  : '자동 기록 켜짐'}
           </p>
           {ready && key && (
             <div className="mt-4 flex flex-wrap gap-1.5">
@@ -211,9 +311,23 @@ export default function AutoRecordPage() {
                         : '서버 응답 없음'
                 }
               />
-              <HeroChip tone="muted" label={`마지막 알림 ${ago(log[0]?.at)}`} />
+              <HeroChip
+                tone="muted"
+                label={`마지막 알림 ${ago(status.lastImportAt ?? log[0]?.at)}`}
+              />
               <HeroChip tone="muted" label={`이번 달 ${monthCount}건`} />
             </div>
+          )}
+          {ready && isPaused && (
+            <button
+              type="button"
+              onClick={resume}
+              className="tap mt-4 flex h-12 w-full items-center justify-center gap-1.5 rounded-2xl"
+              style={{ background: '#FFD66B', color: '#1B1F3B', fontSize: 15, fontWeight: 800 }}
+            >
+              다시 켜기
+              <ChevronRight size={18} strokeWidth={2.6} />
+            </button>
           )}
           {ready && !key && (
             <button
@@ -221,6 +335,7 @@ export default function AutoRecordPage() {
               onClick={() => {
                 setKey(generateInboxKey());
                 toast.show('자동 기록을 켰어요', 'success');
+                void checkServerQueues({ force: true });
               }}
               className="tap mt-4 flex h-12 w-full items-center justify-center gap-1.5 rounded-2xl"
               style={{ background: '#FFD66B', color: '#1B1F3B', fontSize: 15, fontWeight: 800 }}
@@ -231,11 +346,17 @@ export default function AutoRecordPage() {
           )}
           {ready && !key && (
             <div className="mt-2.5">
-              <AdoptAddress onAdopt={adopt} busy={checking} dark />
+              <AdoptAddress onAdopt={adopt} busy={checking} dark autoFocus={pasteParam} />
             </div>
           )}
         </div>
       </section>
+
+      {broken && (
+        <section className="px-5 pb-3">
+          <CaptureHealth health={health} />
+        </section>
+      )}
 
       {key && backend === 'missing' && (
         <section className="px-5 pb-3">
@@ -253,6 +374,12 @@ export default function AutoRecordPage() {
               서버 저장소(Vercel Blob)가 연결되지 않았어요
             </p>
           </div>
+        </section>
+      )}
+
+      {key && adopting && (
+        <section className="px-5 pb-3">
+          <AdoptAddress onAdopt={adopt} busy={checking} autoFocus />
         </section>
       )}
 
@@ -288,7 +415,7 @@ export default function AutoRecordPage() {
             <TestPanel inboxKey={key} />
           </Fold>
 
-          <Fold icon={Smartphone} title="단축어 설정">
+          <Fold icon={Smartphone} title="단축어 설정" defaultOpen={copyParam}>
             <button
               type="button"
               onClick={onCopy}
@@ -319,12 +446,6 @@ export default function AutoRecordPage() {
             </div>
           </Fold>
 
-          {adopting && (
-            <section className="px-5 pb-1">
-              <AdoptAddress onAdopt={adopt} busy={checking} autoFocus />
-            </section>
-          )}
-
           <section className="flex justify-center gap-4 px-5 pb-12 pt-2">
             <button
               type="button"
@@ -338,19 +459,31 @@ export default function AutoRecordPage() {
             <button
               type="button"
               onClick={() => setConfirm('rotate')}
+              disabled={rotating}
               className="tap px-2 py-2"
               style={{ color: 'var(--color-text-3)', fontSize: 12, fontWeight: 700 }}
             >
-              주소 재발급
+              {rotating ? '재발급 중…' : '주소 재발급'}
             </button>
-            <button
-              type="button"
-              onClick={() => setConfirm('off')}
-              className="tap px-2 py-2"
-              style={{ color: 'var(--color-danger)', fontSize: 12, fontWeight: 700 }}
-            >
-              자동 기록 끄기
-            </button>
+            {isPaused ? (
+              <button
+                type="button"
+                onClick={resume}
+                className="tap px-2 py-2"
+                style={{ color: 'var(--color-primary)', fontSize: 12, fontWeight: 700 }}
+              >
+                다시 켜기
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirm('pause')}
+                className="tap px-2 py-2"
+                style={{ color: 'var(--color-danger)', fontSize: 12, fontWeight: 700 }}
+              >
+                일시정지
+              </button>
+            )}
           </section>
         </>
       )}
@@ -358,30 +491,25 @@ export default function AutoRecordPage() {
       <ConfirmDialog
         open={confirm === 'rotate'}
         title="주소를 새로 만들까요?"
-        description="지금 단축어에 넣어둔 주소는 더 이상 동작하지 않아요. 단축어의 URL을 새 주소로 바꿔야 해요."
+        description="남은 알림을 먼저 가져오고 새 주소를 만들어요. 단축어의 URL을 새 주소로 바꿔야 해요."
         confirmLabel="재발급"
         onCancel={() => setConfirm(null)}
-        onConfirm={() => {
-          // The backups kept under the old address go with it; the next one is
-          // written under the new address straight away.
-          if (key) forgetServerBackups(key);
-          setKey(generateInboxKey());
-          setConfirm(null);
-          void syncServerBackup({ force: true, fresh: true });
-          toast.show('새 주소를 만들었어요 — 단축어의 URL을 바꿔 주세요', 'info');
-        }}
+        onConfirm={() => void rotate()}
       />
       <ConfirmDialog
-        open={confirm === 'off'}
-        title="자동 기록을 끌까요?"
-        description="단축어가 보내는 알림을 더 이상 가져오지 않아요. 이미 기록된 거래는 그대로예요."
-        confirmLabel="끄기"
+        open={confirm === 'pause'}
+        title="자동 기록을 일시정지할까요?"
+        description="카드 알림을 가져오지 않아요. 주소와 서버 백업은 그대로예요."
+        confirmLabel="일시정지"
         danger
         onCancel={() => setConfirm(null)}
         onConfirm={() => {
-          setKey(null);
+          setPaused(true);
           setConfirm(null);
-          toast.show('자동 기록을 껐어요', 'info');
+          toast.show('자동 기록을 일시정지했어요', {
+            variant: 'info',
+            action: { label: '되돌리기', onClick: () => setPaused(false) },
+          });
         }}
       />
       <ConfirmDialog
@@ -409,14 +537,86 @@ export default function AutoRecordPage() {
           setOffer(null);
           if (o) void connect(o.key);
         }}
-        onConfirm={() => {
+        onConfirm={async () => {
           const o = offer;
           setOffer(null);
           if (!o) return;
           restoreServerBackup(o.data, o.key);
+          // Taken back into use (if it had been replaced) before the reload cuts requests off.
+          await retireAddress(o.key, false);
           window.location.reload();
         }}
       />
+      <Sheet
+        open={blank !== null}
+        keep
+        onClose={() => {
+          setBlank(null);
+          toast.show('주소를 연결하지 않았어요', 'info');
+        }}
+        title="이 기기는 비어 있어요"
+      >
+        <p style={{ color: 'var(--color-text-3)', fontSize: 13, fontWeight: 600 }}>
+          서버에 이 주소의 백업이 없어요
+        </p>
+        <div className="mt-4 space-y-2">
+          <button
+            type="button"
+            disabled={restoring}
+            onClick={() => fileInput.current?.click()}
+            className="tap flex h-12 w-full items-center justify-center rounded-2xl"
+            style={{
+              background: 'var(--color-primary)',
+              color: '#fff',
+              fontSize: 15,
+              fontWeight: 800,
+            }}
+          >
+            {restoring ? '복원하는 중…' : '백업 파일 먼저 복원'}
+          </button>
+          <button
+            type="button"
+            disabled={restoring}
+            onClick={() => {
+              const next = blank;
+              setBlank(null);
+              if (next) void connect(next);
+            }}
+            className="tap flex h-12 w-full items-center justify-center rounded-2xl"
+            style={{
+              background: 'var(--color-gray-100)',
+              color: 'var(--color-text-1)',
+              fontSize: 15,
+              fontWeight: 800,
+            }}
+          >
+            빈 장부로 시작
+          </button>
+          <button
+            type="button"
+            disabled={restoring}
+            onClick={() => {
+              setBlank(null);
+              toast.show('주소를 연결하지 않았어요', 'info');
+            }}
+            className="tap flex h-10 w-full items-center justify-center"
+            style={{ color: 'var(--color-text-3)', fontSize: 13, fontWeight: 700 }}
+          >
+            취소
+          </button>
+        </div>
+        <input
+          ref={fileInput}
+          type="file"
+          accept="application/json,.json"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) void restoreFileThenConnect(f);
+          }}
+        />
+      </Sheet>
     </>
   );
 }
@@ -437,6 +637,11 @@ function AdoptAddress({
   const [text, setText] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const bad = text.trim() !== '' && extractInboxKey(text) === null;
+  useEffect(() => {
+    if (!autoFocus) return;
+    input.current?.focus();
+    input.current?.scrollIntoView({ block: 'center' });
+  }, [autoFocus]);
   const paste = async () => {
     try {
       const clip = await navigator.clipboard.readText();
@@ -472,8 +677,6 @@ function AdoptAddress({
           const pasted = v.length - text.length > 1;
           if (!(pasted && isInboxAddress(v) && take(v))) setText(v);
         }}
-        // biome-ignore lint/a11y/noAutofocus: opened by the tap just before
-        autoFocus={autoFocus}
         placeholder={busy ? '확인하는 중…' : '단축어에 넣어둔 주소'}
         aria-label="단축어에 넣어둔 주소"
         aria-invalid={bad}
@@ -569,17 +772,22 @@ function StepCard({
   );
 }
 
-/** A section only needed now and then, closed until tapped. */
+/** A section only needed now and then, closed until tapped (or opened by a link to it). */
 function Fold({
   icon: Icon,
   title,
+  defaultOpen = false,
   children,
 }: {
   icon: typeof BellRing;
   title: string;
+  defaultOpen?: boolean;
   children: React.ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
+  useEffect(() => {
+    if (defaultOpen) setOpen(true);
+  }, [defaultOpen]);
   return (
     <section className="px-5 pb-3">
       <div className="rounded-2xl" style={{ background: 'var(--color-card)' }}>
@@ -860,33 +1068,13 @@ function CardLinkRow({
   );
 }
 
-function sampleTime(): string {
-  const d = new Date();
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-const SAMPLES: Array<{ label: string; make: () => string }> = [
-  {
-    label: '신한 문자',
-    make: () =>
-      `[Web발신]\n신한카드(1234)승인 홍*동 4,500원(일시불)${sampleTime()} 스타벅스 역삼점 누적512,300원`,
-  },
-  { label: '토스 푸시', make: () => 'GS25 역삼점에서 3,200원 결제했어요' },
-  {
-    label: '해외 결제',
-    make: () => `[Web발신]\nKB국민카드1234 해외승인 홍*동님 USD 9.99 ${sampleTime()} NETFLIX.COM`,
-  },
-  {
-    label: '승인취소',
-    make: () =>
-      `[Web발신]\n신한카드(1234)승인취소 홍*동 4,500원(일시불)${sampleTime()} 스타벅스 역삼점`,
-  },
-];
-
+/**
+ * A dry run: what a pasted notice is read as here, and — on request — what the
+ * server would answer the Shortcut. Nothing is queued and no row is written.
+ */
 function TestPanel({ inboxKey }: { inboxKey: string }) {
-  const toast = useToast();
   const [text, setText] = useState('');
+  const [reply, setReply] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const deferred = useDeferredValue(text);
   const preview = useMemo(
@@ -894,69 +1082,68 @@ function TestPanel({ inboxKey }: { inboxKey: string }) {
     [deferred],
   );
 
+  const edit = (v: string) => {
+    setText(v);
+    setReply(null);
+  };
+  const paste = async () => {
+    try {
+      edit((await navigator.clipboard.readText()).slice(0, 2000));
+    } catch {
+      /* no clipboard access: paste into the box by hand */
+    }
+  };
   const send = async () => {
     setSending(true);
     try {
-      const reply = await sendTestNotification(inboxKey, text);
-      const s = await syncInbox({ force: true });
-      // The newest log entry is the one this test just produced.
-      const latest = readStorageValue<InboxLogEntry[]>(KEYS.inboxLog, [])[0];
-      const testTxId = s?.added && latest?.status === 'added' ? latest.txId : undefined;
-      toast.show((s && describeSync(s)) || reply, {
-        variant: testTxId ? 'success' : 'info',
-        durationMs: 6000,
-        action: testTxId
-          ? { label: '되돌리기', onClick: () => removeTransaction(testTxId) }
-          : undefined,
-      });
-      if (testTxId) setText('');
+      setReply(await dryRunNotification(inboxKey, text));
     } catch {
-      toast.show('보내지 못했어요 — 인터넷 연결을 확인해 주세요', 'error');
+      setReply('⚠ 서버에 닿지 못했어요 — 인터넷 연결을 확인해 주세요');
     } finally {
       setSending(false);
     }
   };
 
   const ok = preview?.result.ok ? preview.result.notice : null;
+  const bill =
+    preview && !preview.result.ok && preview.result.reason === 'bill' ? preview.result.bill : null;
   return (
     <div>
-      <div className="mb-2 flex flex-wrap gap-1.5">
-        {SAMPLES.map((s) => (
-          <button
-            key={s.label}
-            type="button"
-            onClick={() => setText(s.make())}
-            className="tap rounded-full px-2.5 py-1"
-            style={{
-              background: 'var(--color-gray-100)',
-              color: 'var(--color-text-2)',
-              fontSize: 11.5,
-              fontWeight: 700,
-            }}
-          >
-            {s.label}
-          </button>
-        ))}
+      <div className="relative">
+        <textarea
+          value={text}
+          onChange={(e) => edit(e.target.value)}
+          rows={4}
+          placeholder="결제 알림 문구"
+          className="w-full resize-none rounded-xl px-3.5 py-3 pr-[96px] outline-none"
+          style={{
+            background: 'var(--color-gray-100)',
+            color: 'var(--color-text-1)',
+            fontSize: 13,
+            fontWeight: 500,
+            lineHeight: 1.5,
+          }}
+        />
+        <button
+          type="button"
+          onClick={paste}
+          className="tap absolute right-2 top-2 flex h-8 items-center gap-1 rounded-lg px-2.5"
+          style={{
+            background: 'var(--color-text-1)',
+            color: 'var(--color-card)',
+            fontSize: 12,
+            fontWeight: 800,
+          }}
+        >
+          <ClipboardPaste size={13} strokeWidth={2.6} />
+          붙여넣기
+        </button>
       </div>
-      <textarea
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        rows={4}
-        placeholder="결제 알림 문구"
-        className="w-full resize-none rounded-xl px-3.5 py-3 outline-none"
-        style={{
-          background: 'var(--color-gray-100)',
-          color: 'var(--color-text-1)',
-          fontSize: 13,
-          fontWeight: 500,
-          lineHeight: 1.5,
-        }}
-      />
 
       {preview && (
         <div
           className="mt-2 rounded-xl px-3.5 py-3"
-          style={{ background: ok ? 'var(--color-primary-soft)' : 'var(--color-gray-100)' }}
+          style={{ background: ok || bill ? 'var(--color-primary-soft)' : 'var(--color-gray-100)' }}
         >
           {ok ? (
             <>
@@ -997,6 +1184,10 @@ function TestPanel({ inboxKey }: { inboxKey: string }) {
                 </p>
               )}
             </>
+          ) : bill ? (
+            <p style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}>
+              {billSummary(bill)} — 기록 없이 카드에 반영
+            </p>
           ) : (
             <p style={{ color: 'var(--color-text-2)', fontSize: 12, fontWeight: 600 }}>
               {preview.result.ok ? '' : `${skipLabel(preview.result.reason)} — 기록하지 않아요`}
@@ -1018,8 +1209,22 @@ function TestPanel({ inboxKey }: { inboxKey: string }) {
         }}
       >
         <Send size={15} strokeWidth={2.6} />
-        {sending ? '보내는 중…' : '서버로 보내서 기록해 보기'}
+        {sending ? '확인하는 중…' : '서버 답장 보기'}
       </button>
+      {reply && (
+        <p
+          className="mt-2 whitespace-pre-wrap rounded-xl px-3.5 py-3"
+          style={{
+            background: reply.startsWith('⚠') ? 'var(--color-danger-soft)' : 'var(--color-gray-50)',
+            color: reply.startsWith('⚠') ? 'var(--color-danger)' : 'var(--color-text-1)',
+            fontSize: 12.5,
+            fontWeight: 700,
+            lineHeight: 1.5,
+          }}
+        >
+          {reply}
+        </p>
+      )}
     </div>
   );
 }

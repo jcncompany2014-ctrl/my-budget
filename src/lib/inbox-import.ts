@@ -1,5 +1,7 @@
 import { autoCategorize } from '@/lib/auto-categorize';
 import {
+  billSummary,
+  type CardBill,
   type CardNotice,
   issuerKind,
   namesIssuer,
@@ -29,7 +31,8 @@ export type InboxLogEntry = {
   raw: string;
   /**
    * `unparsed`: a payment it could not turn into a row (no amount, no account, no rate).
-   * `skipped`: not a payment — a bill notice, a transfer, an advertisement.
+   * `skipped`: not a payment — a bill notice (reason `bill`: its amount and day were
+   * saved on the card), a transfer, an advertisement.
    */
   status: 'added' | 'duplicate' | 'cancelled' | 'refund' | 'unparsed' | 'skipped';
   summary: string;
@@ -51,6 +54,7 @@ export type InboxLogEntry = {
 const SKIP_LABEL: Record<NonNullable<InboxLogEntry['reason']>, string> = {
   declined: '승인 거절',
   ad: '광고',
+  bill: '카드 결제예정 알림',
   notice: '청구·안내 알림',
   transfer: '이체·입금 알림',
   'not-transaction': '결제 알림 아님',
@@ -78,6 +82,8 @@ export type ImportContext = {
    * log, not just the recent part) — each row answers for one notice only.
    */
   claimed?: string[];
+  /** Cards the user said not to ask about (CardAsk → 무시). */
+  ignore?: CardRef[];
 };
 
 export type ImportPlan = {
@@ -135,6 +141,20 @@ const ISSUER_KEYWORDS: Record<string, string[]> = {
   토스뱅크: ['토스'],
   토스페이: ['토스'],
   'Apple Pay': ['애플', 'Apple'],
+  // Banks, as their own notices name them.
+  KB국민은행: ['KB', '국민'],
+  NH농협은행: ['NH', '농협'],
+  신한은행: ['신한'],
+  우리은행: ['우리'],
+  하나은행: ['하나'],
+  케이뱅크: ['케이뱅크', 'K뱅크'],
+  SC제일은행: ['SC', '제일'],
+  Sh수협은행: ['수협'],
+  한국씨티은행: ['씨티', '시티'],
+  iM뱅크: ['iM', 'DGB', '대구'],
+  BNK부산은행: ['부산'],
+  BNK경남은행: ['경남'],
+  MG새마을금고: ['새마을', 'MG'],
 };
 
 function issuerKeywords(issuer: string): string[] {
@@ -147,6 +167,14 @@ function digitsMatch(a: string, b: string): boolean {
     if (a[i] !== '*' && b[i] !== '*' && a[i] !== b[i]) return false;
   }
   return true;
+}
+
+/** The digits both numbers end in agree — a bank prints only the tail of an account number. */
+function tailMatch(a: string, b: string): boolean {
+  const x = a.replace(/\D/g, '');
+  const y = b.replace(/\D/g, '');
+  const n = Math.min(x.length, y.length);
+  return n >= 3 && x.slice(-n) === y.slice(-n);
 }
 
 /** The one personal credit card, when there is exactly one. */
@@ -185,19 +213,28 @@ export function cardPatch(a: Account, card: CardRef): Partial<Account> {
   return patch;
 }
 
+/** Money a notice says left a bank account: the bank's own notice, or a 체크 card. */
+const fromBank = (n: CardNotice) =>
+  n.sender === 'bank' || !!n.debit || (!!n.issuer && /은행|뱅크$/.test(n.issuer));
+
 /**
  * Where a notice that names no account of mine lands. A wallet or pay-app
  * notice ("Apple Pay", "…에서 3,000원 결제했어요") is a card payment: with a
  * single card on file it can only be that card. A bank's own notice, or a
- * ledger with several cards, falls to the main account.
+ * ledger with several cards, falls to the main account — and money that left
+ * a bank account is never put on a credit card.
  */
 function fallbackAccount(accounts: Account[], n?: CardNotice): Account | undefined {
   const spendable = accounts.filter((a) => a.type !== 'receivable' && a.type !== 'investment');
   const usable = spendable.length > 0 ? spendable : accounts.filter((a) => a.type !== 'receivable');
+  if (n && fromBank(n)) {
+    const notCard = usable.filter((a) => a.type !== 'card');
+    const mine = notCard.filter((a) => a.scope === 'personal');
+    return mine.find((a) => a.main) ?? mine.find((a) => a.type === 'bank') ?? mine[0] ?? notCard[0];
+  }
   const personal = usable.filter((a) => a.scope === 'personal');
-  const fromBank = !!n?.issuer && /은행|뱅크$/.test(n.issuer);
   return (
-    (n && !fromBank ? soleCard(usable) : undefined) ??
+    (n ? soleCard(usable) : undefined) ??
     personal.find((a) => a.main) ??
     personal.find((a) => a.type === 'card') ??
     personal[0] ??
@@ -219,9 +256,62 @@ type Match = {
  * Which account a notice is about. Certain when the card was learned before,
  * its digits are on an account, or its issuer names one of my cards. A card
  * nothing answers to takes the one card account that is still blank; failing
- * that the row goes to the best guess and the card is put to the user once.
+ * that the row goes to the best guess and the card is put to the user once —
+ * unless the user said not to ask about it.
  */
-function matchAccount(n: CardNotice, accounts: Account[]): Match {
+function matchAccount(n: CardNotice, accounts: Account[], ignore: readonly CardRef[] = []): Match {
+  const m = n.sender === 'bank' ? matchBank(n, accounts) : matchCard(n, accounts);
+  const asked = m.ask;
+  return asked && ignore.some((c) => sameCard(c, asked)) ? { ...m, ask: undefined } : m;
+}
+
+/**
+ * A bank's own notice ("[KB] … 123***456 출금 12,500"): one of my bank accounts
+ * at that bank — the one whose number ends in the printed digits when several
+ * could be — and never a credit card. Nothing answering: the main account, asked once.
+ */
+function matchBank(n: CardNotice, accounts: Account[]): Match {
+  const ref: CardRef = { issuer: n.issuer, last4: n.last4 };
+  const banks = accounts.filter((a) => a.type === 'bank');
+  if (n.issuer || n.last4) {
+    const learned = banks.find((a) => a.cards?.some((c) => sameCard(c, ref)));
+    if (learned) return { account: learned, named: true };
+  }
+  const words = n.issuer ? issuerKeywords(n.issuer) : [];
+  const named = banks.filter((a) =>
+    words.some((w) => (a.bank ?? '').includes(w) || (a.name ?? '').includes(w)),
+  );
+  if (n.last4) {
+    const tail = n.last4;
+    const hits = (named.length > 0 ? named : banks).filter(
+      (a) => !!a.last4 && tailMatch(a.last4, tail),
+    );
+    if (hits.length === 1) return { account: hits[0], named: true };
+  }
+  if (named.length === 1) {
+    const only = named[0];
+    // Its own digits say it is another account at the same bank.
+    const another = !!n.last4 && !!only.last4 && !tailMatch(only.last4, n.last4);
+    if (!another) {
+      return {
+        account: only,
+        named: true,
+        learn:
+          n.last4 && !only.cards?.some((c) => sameCard(c, ref))
+            ? { cards: [...(only.cards ?? []), ref] }
+            : undefined,
+      };
+    }
+  }
+  return {
+    account: fallbackAccount(accounts, n),
+    named: false,
+    // Without the bank's name there is nothing to show the user, or to add as an account.
+    ask: n.issuer ? ref : undefined,
+  };
+}
+
+function matchCard(n: CardNotice, accounts: Account[]): Match {
   const card: CardRef = { issuer: n.issuer, last4: n.last4 };
   const mine = accounts.filter(payable);
   const identifies = !!n.last4 || (!!n.issuer && issuerKind(n.issuer) !== 'pay');
@@ -289,6 +379,44 @@ export function resolveAccount(n: CardNotice, accounts: Account[]): Account | un
   return matchAccount(n, accounts).account;
 }
 
+/**
+ * The card a bill announcement is about — only when that is certain, since its
+ * amount becomes what the card is expected to take. A bill never asks.
+ */
+function billTarget(
+  bill: CardBill,
+  accounts: Account[],
+): { account: Account; learn?: Partial<Account> } | undefined {
+  const n: CardNotice = {
+    kind: 'approval',
+    amount: bill.amount,
+    currency: 'KRW',
+    merchant: '',
+    issuer: bill.issuer,
+    last4: bill.last4,
+    overseas: false,
+  };
+  const m = matchCard(n, accounts);
+  if (m.account?.type === 'card' && m.named && !m.ask)
+    return { account: m.account, learn: m.learn };
+  // A bill that names no card company or digits, with one card on file: that card's.
+  if (!bill.issuer && !bill.last4) {
+    const only = soleCard(accounts);
+    if (only) return { account: only };
+  }
+  return undefined;
+}
+
+/** What a bill teaches its card: the amount and day, and the payment day it lacked. */
+export function billPatch(a: Account, bill: CardBill, at: string): Partial<Account> | null {
+  const prev = a.announcedBill;
+  // An older notice arriving late never replaces a newer bill.
+  if (prev && (prev.due > bill.due || (prev.due === bill.due && prev.at > at))) return null;
+  const patch: Partial<Account> = { announcedBill: { amount: bill.amount, due: bill.due, at } };
+  if (!a.billingDay) patch.billingDay = Number(bill.due.slice(8, 10));
+  return patch;
+}
+
 function categoryInScope(cat: string, scope: Scope, custom: CustomCategory[]): boolean {
   const scopeOf = CATEGORIES[cat]?.scope ?? custom.find((c) => c.id === cat)?.scope;
   return scopeOf === scope;
@@ -304,7 +432,8 @@ export function resolveCategory(merchant: string, scope: Scope, ctx: ImportConte
   if (usable(rule)) return rule;
   const auto = autoCategorize(merchant, scope, ctx.history);
   if (usable(auto)) return auto;
-  return scope === 'business' ? 'biz_etc' : 'living';
+  // Nothing matched: 기타, not a guess that would quietly fill another budget.
+  return scope === 'business' ? 'biz_etc' : 'etc';
 }
 
 /** null when the currency has no rate at all — recording it as 0원 would be worse than not recording. */
@@ -380,6 +509,28 @@ export function planImport(
     const received = new Date(item.at);
     const parsed = parseCardNotification(item.text, received);
     const raw = item.text.slice(0, 500);
+    if (!parsed.ok && parsed.reason === 'bill') {
+      // The card company announcing its bill: never a row, but the card learns
+      // what it will take and on which day.
+      const target = billTarget(parsed.bill, accounts);
+      const patch = target && {
+        ...target.learn,
+        ...billPatch(target.account, parsed.bill, item.at),
+      };
+      if (target && patch && Object.keys(patch).length > 0) {
+        plan.learn.push({ id: target.account.id, patch });
+        accounts = accounts.map((a) => (a.id === target.account.id ? { ...a, ...patch } : a));
+      }
+      plan.log.push({
+        id: item.id,
+        at: item.at,
+        raw,
+        status: 'skipped',
+        reason: 'bill',
+        summary: billSummary(parsed.bill),
+      });
+      continue;
+    }
     if (!parsed.ok) {
       plan.log.push({
         id: item.id,
@@ -393,7 +544,7 @@ export function planImport(
       continue;
     }
     const n = parsed.notice;
-    const { account, named, learn, ask } = matchAccount(n, accounts);
+    const { account, named, learn, ask } = matchAccount(n, accounts, ctx.ignore);
     if (!account) {
       plan.log.push({
         id: item.id,
@@ -564,6 +715,8 @@ export function planImport(
       fxAmount: fx?.amount,
       fxCurrency: fx?.currency,
       source: 'notification',
+      // The card bills it in parts; the row keeps the whole price (the memo says so too).
+      ...(n.installment && n.installment >= 2 ? { installment: { months: n.installment } } : {}),
     };
     // Bought for the business with my own card, like the last times at this shop.
     if (canReimburse(tx, accounts) && usuallyReimbursed(tx.merchant, pool)) {
@@ -581,6 +734,21 @@ export function planImport(
     });
   }
   return plan;
+}
+
+/**
+ * Queue items this device can show it has handled, and so may take off the
+ * server: its row is in the ledger (`ntf-<id>`), or its notice is in the
+ * import log or among those just imported (`known`). An item that was only
+ * skipped as seen before is not — if nothing here accounts for it, it stays
+ * queued for a later import instead of being deleted unread.
+ */
+export function accountedIds(
+  items: readonly { id: string }[],
+  hasRow: (txId: string) => boolean,
+  known: ReadonlySet<string>,
+): string[] {
+  return items.filter((i) => known.has(i.id) || hasRow(`ntf-${i.id}`)).map((i) => i.id);
 }
 
 /** Foreign currencies the plan will need a rate for (to prefetch live FX). */
