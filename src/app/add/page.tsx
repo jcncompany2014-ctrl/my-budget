@@ -12,10 +12,15 @@ import { useMode } from '@/components/ModeProvider';
 import { useToast } from '@/components/Toast';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { useAccounts } from '@/lib/accounts';
-import { autoCategorize, detectDuplicate, suggestAmount } from '@/lib/auto-categorize';
+import {
+  detectDuplicate,
+  fallbackCategory,
+  guessCategory,
+  suggestAmount,
+} from '@/lib/auto-categorize';
 import { useBusinessProfile } from '@/lib/business-profile';
 import { CATEGORIES, expenseCategoriesByScope, incomeCategoriesByScope } from '@/lib/categories';
-import { applyRules, useCategoryRules } from '@/lib/category-rules';
+import { useCategoryRules } from '@/lib/category-rules';
 import { localTimeHHMM } from '@/lib/dates';
 import { defaultAccountId } from '@/lib/default-account';
 import { notificationTwin } from '@/lib/dup-guard';
@@ -126,26 +131,26 @@ function AddPage() {
       .map(([m]) => m);
   }, [history, mode]);
 
-  // Smart category suggestion: user rules → history → heuristic
+  // The category follows the name until one is picked by hand: my rules for
+  // this ledger and side → how the name was filed → the built-in table → 기타.
+  // A category of the other side or ledger is never kept.
   useEffect(() => {
-    if (catTouched || type !== 'expense') return;
-    // 1. User-defined rules win
-    const ruleMatch = applyRules(merchant, rules);
-    if (ruleMatch && CATEGORIES[ruleMatch] && CATEGORIES[ruleMatch].scope === mode) {
-      setCat(ruleMatch);
-      return;
+    const list = type === 'expense' ? expenseList : incomeList;
+    const offered = (c: string) => list.some((x) => x.id === c);
+    let next = cat;
+    if (!catTouched && merchant.trim()) {
+      next =
+        guessCategory(merchant, mode, history, rules, type, offered) ??
+        fallbackCategory(mode, type);
     }
-    // 2. History-based learning
-    const suggestion = autoCategorize(merchant, mode, history);
-    if (suggestion && CATEGORIES[suggestion] && CATEGORIES[suggestion].scope === mode) {
-      setCat(suggestion);
-    }
-  }, [merchant, type, mode, catTouched, history, rules]);
+    if (!offered(next)) next = list[0]?.id ?? '';
+    if (next !== cat) setCat(next);
+  }, [merchant, type, mode, catTouched, history, rules, expenseList, incomeList, cat]);
 
   // Suggested amount from history (display hint, doesn't auto-fill)
   const amountHint = useMemo(
-    () => (merchant.trim().length >= 2 ? suggestAmount(merchant, mode, history) : null),
-    [merchant, mode, history],
+    () => (merchant.trim().length >= 2 ? suggestAmount(merchant, mode, history, type) : null),
+    [merchant, mode, history, type],
   );
 
   // Habitual hand entries mined from history — chip → step 2 → 저장
@@ -163,14 +168,6 @@ function AddPage() {
   useEffect(() => {
     if (!accTouched && defaultAccId) setAccId(defaultAccId);
   }, [defaultAccId, accTouched]);
-
-  // Reset selected category when mode/type changes
-  useEffect(() => {
-    const list = type === 'expense' ? expenseList : incomeList;
-    if (!list.find((c) => c.id === cat)) {
-      setCat(list[0]?.id ?? '');
-    }
-  }, [mode, type, expenseList, incomeList, cat]);
 
   const valid = useMemo(() => Number(amount) > 0, [amount]);
 
@@ -311,7 +308,7 @@ function AddPage() {
       }
     }
     if (isCard && installment > 1) tx.installment = { months: installment };
-    if (asReimburse) Object.assign(tx, toBusinessPatch(tx, history));
+    if (asReimburse) Object.assign(tx, toBusinessPatch(tx, history, rules));
 
     add(tx);
     if (saveAsFavorite && CATEGORIES[cat]) {
@@ -427,7 +424,12 @@ function AddPage() {
               <button
                 key={k}
                 type="button"
-                onClick={() => setType(k)}
+                onClick={() => {
+                  if (k === type) return;
+                  setType(k);
+                  // A category picked for the other side says nothing about this one.
+                  setCatTouched(false);
+                }}
                 className="tap rounded-full px-4 py-1.5 text-[13px] font-semibold transition-colors"
                 style={{
                   background: type === k ? 'var(--color-card)' : 'transparent',

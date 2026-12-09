@@ -1,4 +1,4 @@
-import { autoCategorize } from '@/lib/auto-categorize';
+import { fallbackCategory, guessCategory } from '@/lib/auto-categorize';
 import {
   billSummary,
   type CardBill,
@@ -10,7 +10,7 @@ import {
   type SkipReason,
 } from '@/lib/card-notification';
 import { CATEGORIES, isIncomeCategory, isTransferCategory } from '@/lib/categories';
-import { applyRules, type CategoryRule } from '@/lib/category-rules';
+import type { CategoryRule } from '@/lib/category-rules';
 import { canReimburse, toBusinessPatch, usuallyReimbursed } from '@/lib/reimburse';
 import { sameCharge, sameMerchant } from '@/lib/same-charge';
 import type { Account, CardRef, CustomCategory, Scope, Transaction } from '@/lib/types';
@@ -422,18 +422,17 @@ function categoryInScope(cat: string, scope: Scope, custom: CustomCategory[]): b
   return scopeOf === scope;
 }
 
+/** A card charge is money out: this ledger's rules and history for spending, else 기타. */
 export function resolveCategory(merchant: string, scope: Scope, ctx: ImportContext): string {
-  const usable = (cat: string | null): cat is string =>
-    !!cat &&
+  const usable = (cat: string) =>
     categoryInScope(cat, scope, ctx.customCategories) &&
     !isTransferCategory(cat) &&
     !isIncomeCategory(cat);
-  const rule = applyRules(merchant, ctx.rules);
-  if (usable(rule)) return rule;
-  const auto = autoCategorize(merchant, scope, ctx.history);
-  if (usable(auto)) return auto;
   // Nothing matched: 기타, not a guess that would quietly fill another budget.
-  return scope === 'business' ? 'biz_etc' : 'etc';
+  return (
+    guessCategory(merchant, scope, ctx.history, ctx.rules, 'expense', usable) ??
+    fallbackCategory(scope, 'expense')
+  );
 }
 
 /** null when the currency has no rate at all — recording it as 0원 would be worse than not recording. */
@@ -720,7 +719,7 @@ export function planImport(
     };
     // Bought for the business with my own card, like the last times at this shop.
     if (canReimburse(tx, accounts) && usuallyReimbursed(tx.merchant, pool)) {
-      Object.assign(tx, toBusinessPatch(tx, ctx.history));
+      Object.assign(tx, toBusinessPatch(tx, ctx.history, ctx.rules));
     }
     plan.add.push(tx);
     plan.log.push({

@@ -19,15 +19,18 @@ import { useFavorites } from '@/lib/favorites';
 import { fmt } from '@/lib/format';
 import { addHold, decideAtLabel, makeHold, useHolds } from '@/lib/holds';
 import { previewNotification } from '@/lib/inbox';
-import { parseHoldText, parseQuickText, resolveQuick } from '@/lib/quick-parse';
+import { parseHoldText, parseQuickText, quickCategory, resolveQuick } from '@/lib/quick-parse';
 import { allTransactions, useAllTransactions } from '@/lib/storage';
-import type { Transaction } from '@/lib/types';
+import type { Scope, Transaction } from '@/lib/types';
 
 type Parsed = {
   amount: number;
   merchant: string;
   date: Date;
-  cat: string;
+  /** Null when nothing was guessed yet (a notice that named no card). */
+  cat: string | null;
+  /** The ledger `cat` was guessed for. */
+  catScope: Scope | null;
   type: 'expense' | 'income';
   /** Set when a pasted card notification named the card. */
   acc?: string;
@@ -43,7 +46,9 @@ function parseNotificationText(raw: string): Parsed | null {
     amount: n.amount,
     merchant: n.merchant,
     date: n.date ?? new Date(),
-    cat: cat ?? 'etc',
+    cat: cat ?? null,
+    // A cancellation is filed for the card's ledger, 개인 when no card is known.
+    catScope: cat ? (account?.scope ?? 'personal') : null,
     type: n.kind === 'cancel' ? 'income' : 'expense',
     acc: account?.id,
   };
@@ -91,7 +96,12 @@ function QuickAddPage() {
     if (notice) return notice;
     const q = parseQuickText(deferredText);
     if (!q) return null;
-    return { amount: q.amount, date: q.date, ...resolveQuick(q, mode, history, rules) };
+    return {
+      amount: q.amount,
+      date: q.date,
+      catScope: mode,
+      ...resolveQuick(q, mode, history, rules),
+    };
   }, [holdLine, deferredText, mode, history, rules]);
 
   // What the line was read as can be corrected with a tap before saving.
@@ -123,9 +133,14 @@ function QuickAddPage() {
       parsed?.type === 'income' ? incomeCategoriesByScope(scope) : expenseCategoriesByScope(scope),
     [parsed?.type, scope],
   );
-  // A pick made for spending does not carry over once the line reads as income.
-  const cat =
-    parsed && catPick && catChoices.some((c) => c.id === catPick) ? catPick : (parsed?.cat ?? '');
+  // A pick made for spending does not carry over once the line reads as income,
+  // and a guess made for one ledger is made again when the account is in the other.
+  const cat = useMemo(() => {
+    if (!parsed) return '';
+    if (catPick && catChoices.some((c) => c.id === catPick)) return catPick;
+    if (parsed.cat && parsed.catScope === scope) return parsed.cat;
+    return quickCategory(parsed.merchant, scope, parsed.type, history, rules);
+  }, [parsed, catPick, catChoices, scope, history, rules]);
   const accChoices = useMemo(
     () => accounts.filter((a) => a.type !== 'receivable' && a.type !== 'investment'),
     [accounts],

@@ -1,5 +1,6 @@
-import { autoCategorize } from '@/lib/auto-categorize';
+import { fallbackCategory, guessCategory } from '@/lib/auto-categorize';
 import { CATEGORIES, isIncomeCategory, isTransferCategory } from '@/lib/categories';
+import type { CategoryRule } from '@/lib/category-rules';
 import { isHistoryOnly } from '@/lib/integrity';
 import type { Account, Scope, Transaction } from '@/lib/types';
 
@@ -26,11 +27,19 @@ export function canReimburse(t: Transaction, accounts: Account[]): boolean {
   return accounts.find((a) => a.id === t.acc)?.scope === 'personal';
 }
 
-function categoryFor(merchant: string, scope: Scope, history: Transaction[]): string {
-  const cat = autoCategorize(merchant, scope, history);
-  const ok =
-    !!cat && CATEGORIES[cat]?.scope === scope && !isTransferCategory(cat) && !isIncomeCategory(cat);
-  return ok ? cat : scope === 'business' ? 'biz_etc' : 'living';
+/** A cost moving to `scope`'s ledger: my rules, then how the shop was filed there, else 기타. */
+function categoryFor(
+  merchant: string,
+  scope: Scope,
+  history: readonly Transaction[],
+  rules: readonly CategoryRule[],
+): string {
+  const fits = (cat: string) =>
+    CATEGORIES[cat]?.scope === scope && !isTransferCategory(cat) && !isIncomeCategory(cat);
+  return (
+    guessCategory(merchant, scope, history, rules, 'expense', fits) ??
+    fallbackCategory(scope, 'expense')
+  );
 }
 
 /**
@@ -67,21 +76,34 @@ export const isCosted = (t: Transaction) => t.cat !== DEBT_ONLY_CAT;
 export function costPatch(
   t: Transaction,
   costed: boolean,
-  history: Transaction[],
+  history: readonly Transaction[],
+  rules: readonly CategoryRule[] = [],
 ): Partial<Transaction> {
-  return { cat: costed ? categoryFor(t.merchant, 'business', history) : DEBT_ONLY_CAT };
+  return { cat: costed ? categoryFor(t.merchant, 'business', history, rules) : DEBT_ONLY_CAT };
 }
 
 /** The fields to change so a personal expense becomes a business one I am owed for. */
-export function toBusinessPatch(t: Transaction, history: Transaction[]): Partial<Transaction> {
-  return { scope: 'business', cat: categoryFor(t.merchant, 'business', history), reimburse: 'due' };
+export function toBusinessPatch(
+  t: Transaction,
+  history: readonly Transaction[],
+  rules: readonly CategoryRule[] = [],
+): Partial<Transaction> {
+  return {
+    scope: 'business',
+    cat: categoryFor(t.merchant, 'business', history, rules),
+    reimburse: 'due',
+  };
 }
 
 /** …and back: it was my own spending after all. */
-export function toPersonalPatch(t: Transaction, history: Transaction[]): Partial<Transaction> {
+export function toPersonalPatch(
+  t: Transaction,
+  history: readonly Transaction[],
+  rules: readonly CategoryRule[] = [],
+): Partial<Transaction> {
   return {
     scope: 'personal',
-    cat: categoryFor(t.merchant, 'personal', history),
+    cat: categoryFor(t.merchant, 'personal', history, rules),
     reimburse: undefined,
   };
 }
