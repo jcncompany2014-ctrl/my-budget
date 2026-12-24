@@ -45,7 +45,7 @@ const CASES = {
   /** 시연 얼굴로 처음부터 끝까지 */
   async full(c, x = '&demo') {
     const { p } = c
-    await c.profile(x); await p.locator('.profile .cta').tap(); await c.wait('.marks', 80000)
+    await c.profile(x); await p.locator('.profile .cta').tap(); await c.wait('.marks', x ? 80000 : 260000) // 그래픽카드가 없는 시험 기기에서는 카메라 판독이 초당 두세 장으로 돈다
     c.ok('형상을 읽었다', /\d/.test(await c.text('.marks')), await c.text('.marks'))
     c.ok('초상이 걸렸다', await p.evaluate(() => !!window.world.photo), await p.evaluate(() => window.world.photo))
     await p.locator('.scan .cta').tap(); await c.wait('.survey:not(.out)'); c.ok('열두 문항', (await c.survey()) === 12)
@@ -91,7 +91,7 @@ const CASES = {
   /** 방문자의 얼굴이 메모리에 남지 않는다(CAM 필요) */
   async forget(c) {
     const { p } = c
-    await c.profile(''); await p.locator('.profile .cta').tap(); await c.wait('.marks', 80000)
+    await c.profile(''); await p.locator('.profile .cta').tap(); await c.wait('.marks', 260000)
     const look = () => p.evaluate(() => {
       const w = window.world, gl = w.gl, f = gl.createFramebuffer(), sum = (tex, W, H) => { if (!tex) return 0; gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0); if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return -1; const o = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, o); let q = 0; for (let i = 0; i < o.length; i += 4) q += o[i] + o[i + 1] + o[i + 2]; return q }
       const r = { photo: w.photo, bust: !!w.bustData, video: !!w.video, ink: sum(w.ink?.t.tex, 576, 672), prev: sum(w.inkPrev?.t.tex, 576, 672), live: sum(w.inkLive?.t.tex, 576, 672) }

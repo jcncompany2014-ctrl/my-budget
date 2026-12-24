@@ -1,7 +1,7 @@
 // 판정·공유·자료 점검. npm test  (Node 22 이상, 추가 설치 없음)
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { createServer } from 'vite'
 
 const root = new URL('..', import.meta.url).pathname
@@ -98,4 +98,10 @@ test('준비된 초상: 그림과 얼굴 좌표가 짝이 맞는다', () => {
 
 test('오프라인: 모델과 엔진이 배포 폴더에 들어 있다', () => {
   for (const f of ['models/face_landmarker.task', 'models/selfie_segmenter.tflite', 'wasm/vision_wasm_internal.js', 'wasm/vision_wasm_internal.wasm']) assert.ok(existsSync(root + 'public/' + f), f)
+})
+
+test('약속: 배포본은 바깥으로 아무것도 보내지 않는다', { skip: !existsSync(root + 'dist/index.html') && '먼저 npm run build' }, () => {
+  const html = readFileSync(root + 'dist/index.html', 'utf8')
+  assert.match(html, /Content-Security-Policy/); assert.match(html, /connect-src &#39;self&#39; data: blob:;|connect-src 'self' data: blob:;/)
+  for (const f of readdirSync(root + 'dist/assets').filter((f) => f.endsWith('.js'))) assert.ok(!/https?:\/\/[\w.-]*(googleapis\.com|google-analytics|sentry\.io)/.test(readFileSync(root + 'dist/assets/' + f, 'utf8')), f)
 })

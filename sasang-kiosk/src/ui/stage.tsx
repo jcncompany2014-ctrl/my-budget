@@ -10,7 +10,7 @@ export function mountWorld(canvas: HTMLCanvasElement) {
   world = new World(canvas)
   const q = Number(params.get('q'))
   if (q > 0) world.fixed = q
-  if (import.meta.env.DEV || params.has('debug')) (window as unknown as { world: World }).world = world
+  if (import.meta.env.DEV || params.has('debug')) Object.assign(window, { world, sound })
   let raf = 0
   let bad = 0
   const loop = (ms: number) => {

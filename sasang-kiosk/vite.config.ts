@@ -13,9 +13,28 @@ const cdnFonts: Plugin = {
   ],
 }
 
+/**
+ * MediaPipe는 60초마다 사용 기록(사진은 아니다)을 구글로 보내려 한다. 이 키오스크는 아무것도 내보내지 않기로 약속했으므로
+ * ① 보낼 주소를 빈 data: 주소로 바꾸고 ② 배포본에는 바깥으로 나가는 연결 자체를 막는 정책을 건다.
+ */
+const noTelemetry: Plugin = {
+  name: 'no-telemetry',
+  apply: 'build',
+  transform: (code, id) => (id.includes('@mediapipe/tasks-vision') ? { code: code.replaceAll('https://odml.pa.googleapis.com/v1/log', 'data:,'), map: null } : null),
+}
+const POLICY = [
+  "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:",
+  "connect-src 'self' data: blob:", "media-src 'self' blob: mediastream:", "worker-src 'self' blob:", "object-src 'none'", "base-uri 'none'", "form-action 'none'",
+].join('; ')
+const lockdown: Plugin = {
+  name: 'lockdown',
+  apply: 'build',
+  transformIndexHtml: () => [{ tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: POLICY }, injectTo: 'head-prepend' }],
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
-  plugins: [react(), ...(mode === 'demo' ? [cdnFonts] : [])],
+  plugins: [react(), noTelemetry, mode === 'demo' ? cdnFonts : lockdown],
   // 어느 경로에 올려도 동작하도록 상대 경로
   base: './',
   assetsInclude: ['**/*.bin'],
