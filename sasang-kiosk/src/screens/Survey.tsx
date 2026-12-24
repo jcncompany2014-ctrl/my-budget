@@ -1,72 +1,70 @@
 import { useEffect, useRef, useState } from 'react'
-import { FooterNote, Icon, Steps, TopBar } from '../components/ui'
-import { QUESTIONS } from '../data/questions'
+import { Ghost, Head, Lamp, Rise, useLeave, useScene, world } from '../ui/stage'
+import { say, sound } from '../audio/sound'
+import { questionsFor } from '../data/questions'
+import { config } from '../config'
+import { ease } from '../world/math'
 
-const KEYS = ['甲', '乙', '丙', '丁']
-
-export function Survey({ answers, setAnswers, onDone, onBack, sessionId }: {
-  answers: Record<string, number>
-  setAnswers: (a: Record<string, number>) => void
-  onDone: () => void
-  onBack: () => void
-  sessionId: string
+export function Survey({ answers, setAnswers, hasFace, onDone, onBack }: {
+  answers: Record<string, number>; setAnswers: (a: Record<string, number>) => void; hasFace: boolean; onDone: () => void; onBack: () => void
 }) {
-  const [idx, setIdx] = useState(0)
-  const timer = useRef<number | null>(null)
-  const q = QUESTIONS[idx]
-  const sel = answers[q.id]
+  const list = questionsFor(config.engine)
+  // 되돌아왔을 때는 답하지 않은 첫 문항부터
+  const [idx, setIdx] = useState(() => { const i = list.findIndex((q) => answers[q.id] == null); return i < 0 ? list.length - 1 : i })
+  const [pick, setPick] = useState<number | null>(null)
+  const { out, leave } = useLeave()
+  const lock = useRef(false)
+  const q = list[idx]
 
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])
+  useScene(() => {
+    const w = world
+    w.to({ px: 540, py: 404, pw: 124, ph: 152, flat: 0, pr: 3, silk: 1, roll: 1, ring: 0, ap: 0, glass: 0, wood: 0, branch: 0, floor: 0, glow: hasFace ? 0.92 : 0.5, beam: 0.7, beamDrop: 0.07, beamW: 0.16, beamX: 540, bokeh: 0.7, zoom: 1, swallow: 0 }, 0.8, ease.inOut)
+    if (hasFace) w.to({ fx: 540, fy: 406, fs: 74, ink: 1, rev: 1, amber: 0 }, 0.8, ease.inOut)
+    let s = 1
+    const sway = () => { if (hasFace) w.to({ yaw: 0.16 * (s = -s) }, 4.6, ease.sine); stop = w.at(4.7, sway) }
+    let stop = w.at(1.2, sway)
+    return () => { stop(); w.to({ yaw: 0 }, 0.6) }
+  })
+  useEffect(() => { say(`${idx + 1}번. ${q.text} ${q.options.map((o, i) => `${i + 1}, ${o.label}`).join('. ')}`) }, [idx, q])
 
   const choose = (i: number) => {
-    if (timer.current) return
-    setAnswers({ ...answers, [q.id]: i })
-    timer.current = window.setTimeout(() => {
-      timer.current = null
-      if (idx < QUESTIONS.length - 1) setIdx(idx + 1)
-      else onDone()
-    }, 320)
+    if (lock.current) return
+    lock.current = true
+    sound.drop(0.9)
+    setPick(i)
+    const next = { ...answers, [q.id]: i }
+    setAnswers(next)
+    if (idx < list.length - 1) world.at(0.62, () => { lock.current = false; setPick(null); setIdx(idx + 1); sound.paper(0.5) })
+    else leave(1.35, onDone, () => {
+      sound.bell(262, 0.8, 0.2)
+      world.at(0.3, () => world.lampsOff(0.7))
+    })
   }
-
-  const prev = () => (idx === 0 ? onBack() : setIdx(idx - 1))
+  const prev = () => { if (lock.current) return; if (idx === 0) leave(0.6, onBack, () => { world.lampsOff(0.4); world.to({ silk: 0, roll: 0 }, 0.5) }); else setIdx(idx - 1) }
+  const sel = pick ?? answers[q.id] ?? null
 
   return (
-    <div className="screen">
-      <TopBar sessionId={sessionId} />
-      <Steps current={3} progress={(idx + (sel != null ? 1 : 0)) / QUESTIONS.length} />
-      <div className="content">
-        <div className="q-head">
-          <div className="q-cat">
-            <span className="tag">{q.category}</span>
-            <span className="hanja">{q.categoryHanja}</span>
-          </div>
-          <div className="q-count num"><b>{String(idx + 1).padStart(2, '0')}</b> / {QUESTIONS.length}</div>
-        </div>
-        <h2 className="q-text" key={q.id + 't'} style={{ animation: 'fadeIn .4s both' }}>{q.text}</h2>
-        <div className="opts" key={q.id}>
-          {q.options.map((o, i) => (
-            <button key={i} className={`opt ${sel === i ? 'on' : ''}`} style={{ animationDelay: `${i * 50}ms` }} onClick={() => choose(i)}>
-              <span className="key">{KEYS[i]}</span>
-              <span>
-                <div className="lbl">{o.label}</div>
-                {o.sub && <div className="sub">{o.sub}</div>}
-              </span>
-            </button>
-          ))}
-        </div>
-        <div className="btn-row">
-          <button className="btn btn-ghost" onClick={prev}>{Icon.back()} 이전</button>
-          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
-            {QUESTIONS.map((qq, i) => (
-              <span key={qq.id} style={{
-                width: i === idx ? 34 : 12, height: 12, borderRadius: 6, transition: '.3s',
-                background: i === idx ? 'var(--gold)' : answers[qq.id] != null ? 'var(--jade)' : 'rgba(255,255,255,0.12)',
-              }} />
-            ))}
-          </div>
-        </div>
+    <section className={`screen survey ${out ? 'out' : ''}`} aria-label="문진">
+      <Head step={3} title="문진" />
+      <div className="sv-count" aria-hidden="true"><b>{String(idx + 1).padStart(2, '0')}</b><i /><span>{list.length}</span></div>
+      <div className="sv-cat" key={`${q.id}c`}><b lang="zh-Hant">{q.categoryHanja}</b><span>{q.category}</span></div>
+      <Rise as="h2" className="q" key={`${q.id}t`} text={q.text} delay={0.1} step={0.028} />
+      <div className="opts" role="radiogroup" aria-label={q.text}>
+        {q.options.map((o, i) => {
+          const neutral = Object.keys(o.score).length === 0
+          return (
+            <Lamp key={`${q.id}${i}`} i={i} delay={0.16 + i * 0.09} pressed={sel === i}
+              glow={pick != null ? (pick === i ? 1.08 : 0.08) : sel === i ? 1.02 : neutral ? 0.62 : 0.88}
+              className={`opt ${neutral ? 'neutral' : ''} ${pick != null && pick !== i ? 'fade' : ''} ${sel === i ? 'on' : ''}`} onPress={() => choose(i)}>
+              {o.label}
+            </Lamp>
+          )
+        })}
       </div>
-      <FooterNote />
-    </div>
+      <div className="row bottom one">
+        <Ghost onPress={prev}>이전</Ghost>
+        <ol className="beads" aria-hidden="true">{list.map((x, i) => <li key={x.id} className={i === idx ? 'on' : answers[x.id] != null ? 'done' : ''} />)}</ol>
+      </div>
+    </section>
   )
 }

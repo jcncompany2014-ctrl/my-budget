@@ -45,10 +45,11 @@ export interface FaceMetrics {
   middle: number // 중정
   lower: number // 하정
   symmetry: number // 0~100
+  canthus: number // 눈꼬리 각도(도, + 올라감)
 }
 
 export const METRIC_INFO: Record<
-  keyof Omit<FaceMetrics, 'upper' | 'middle' | 'lower' | 'symmetry'>,
+  keyof Omit<FaceMetrics, 'upper' | 'middle' | 'lower' | 'symmetry' | 'canthus'>,
   { label: string; hanja: string; mean: number; sd: number; low: string; high: string }
 > = {
   faceRatio: { label: '안면 종횡비', hanja: '面長', mean: 1.18, sd: 0.07, low: '넓고 둥근', high: '길고 갸름' },
@@ -126,7 +127,15 @@ export function computeMetrics(lm: NormalizedLandmark[], w: number, h: number): 
     middle: middleRaw / tot,
     lower: lowerRaw / tot,
     symmetry,
+    canthus: canthusDeg(p),
   }
+}
+
+/** 눈머리→눈꼬리 기울기(고개 기울임은 두 눈 축으로 상쇄) */
+function canthusDeg(p: P[]): number {
+  const roll = Math.atan2(p[263].y - p[33].y, p[263].x - p[33].x)
+  const l = Math.atan2(p[133].y - p[33].y, p[133].x - p[33].x) - roll, r = Math.atan2(p[362].y - p[263].y, p[263].x - p[362].x) + roll
+  return (((l + r) / 2) * 180) / Math.PI
 }
 
 /** 여러 프레임의 중앙값 */
@@ -144,8 +153,14 @@ export function medianMetrics(list: FaceMetrics[]): FaceMetrics {
 export interface Quality {
   ok: boolean
   message: string
+  /** 얼굴 폭 / 화면 짧은 변 */
   size: number
+  /** 좌우 돌림 −1..1 */
   yaw: number
+  /** 화면 중심에서 벗어난 정도 */
+  off: number
+  /** 기울임(도) */
+  tilt: number
 }
 
 export function assessQuality(lm: NormalizedLandmark[], w: number, h: number): Quality {
@@ -160,87 +175,14 @@ export function assessQuality(lm: NormalizedLandmark[], w: number, h: number): Q
   const offY = (mid(p[10], p[152]).y - h / 2) / h
   const tilt = Math.abs(Math.atan2(p[263].y - p[33].y, p[263].x - p[33].x)) * (180 / Math.PI)
 
-  let message = '좋습니다. 그대로 정면을 바라봐 주세요'
+  let message = '좋습니다. 그대로 계세요'
   let ok = true
   if (size < 0.28) { ok = false; message = '조금 더 가까이 다가와 주세요' }
   else if (size > 0.78) { ok = false; message = '조금 뒤로 물러나 주세요' }
-  else if (Math.abs(offX) > 0.14 || Math.abs(offY) > 0.16) { ok = false; message = '얼굴을 가이드 중앙에 맞춰 주세요' }
-  else if (Math.abs(yaw) > 0.14) { ok = false; message = '고개를 돌리지 말고 정면을 봐 주세요' }
-  else if (Math.min(tilt, 180 - tilt) > 8) { ok = false; message = '고개를 기울이지 말고 똑바로 해 주세요' }
-  return { ok, message, size, yaw }
-}
-
-/** 면색(面色) 샘플링: 양 볼 영역 평균 색 */
-export interface SkinTone {
-  rgb: [number, number, number]
-  lab: [number, number, number]
-  color: '赤' | '黃' | '白' | '靑' | '黑'
-  name: string
-  organ: string
-  desc: string
-}
-
-function srgbToLab(r: number, g: number, b: number): [number, number, number] {
-  const f = (c: number) => {
-    c /= 255
-    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
-  }
-  const R = f(r), G = f(g), B = f(b)
-  const X = (R * 0.4124 + G * 0.3576 + B * 0.1805) / 0.95047
-  const Y = R * 0.2126 + G * 0.7152 + B * 0.0722
-  const Z = (R * 0.0193 + G * 0.1192 + B * 0.9505) / 1.08883
-  const g3 = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116)
-  return [116 * g3(Y) - 16, 500 * (g3(X) - g3(Y)), 200 * (g3(Y) - g3(Z))]
-}
-
-export function sampleSkin(
-  video: HTMLVideoElement,
-  lm: NormalizedLandmark[],
-  scratch: HTMLCanvasElement,
-): [number, number, number] | null {
-  const w = video.videoWidth
-  const h = video.videoHeight
-  if (!w || !h) return null
-  scratch.width = w
-  scratch.height = h
-  const ctx = scratch.getContext('2d', { willReadFrequently: true })
-  if (!ctx) return null
-  ctx.drawImage(video, 0, 0, w, h)
-  const pts = [50, 280, 101, 330, 205, 425]
-  const r = Math.max(4, Math.round(w * 0.012))
-  let R = 0, G = 0, B = 0, n = 0
-  for (const i of pts) {
-    const x = Math.round(lm[i].x * w)
-    const y = Math.round(lm[i].y * h)
-    const data = ctx.getImageData(x - r, y - r, r * 2, r * 2).data
-    for (let k = 0; k < data.length; k += 4) {
-      R += data[k]; G += data[k + 1]; B += data[k + 2]; n++
-    }
-  }
-  return n ? [R / n, G / n, B / n] : null
-}
-
-export function classifySkin(rgb: [number, number, number]): SkinTone {
-  const lab = srgbToLab(...rgb)
-  const [L, A, Bv] = lab
-  const hue = (Math.atan2(Bv, A) * 180) / Math.PI // 피부: 보통 40~70
-  const chroma = Math.hypot(A, Bv)
-  let color: SkinTone['color']
-  if (L < 38) color = '黑'
-  else if (chroma < 14 && L > 62) color = '白'
-  else if (hue < 46 && A > 14) color = '赤'
-  else if (hue > 62) color = '黃'
-  else if (A < 9) color = '靑'
-  else color = L > 64 ? '白' : '黃'
-
-  const table: Record<SkinTone['color'], { name: string; organ: string; desc: string }> = {
-    赤: { name: '적색', organ: '心 · 火', desc: '혈색이 붉게 도는 편. 상부로 열이 오르기 쉬운 경향' },
-    黃: { name: '황색', organ: '脾 · 土', desc: '누런 기가 도는 편. 소화기(비위) 상태를 살펴볼 필요' },
-    白: { name: '백색', organ: '肺 · 金', desc: '희고 맑은 편. 기운과 혈색의 충실도를 살필 필요' },
-    靑: { name: '청색', organ: '肝 · 木', desc: '푸르스름한 기가 있는 편. 순환·긴장 상태를 살필 필요' },
-    黑: { name: '흑색', organ: '腎 · 水', desc: '어둡게 가라앉은 편. 피로 누적과 휴식 상태를 살필 필요' },
-  }
-  return { rgb, lab, color, ...table[color] }
+  else if (Math.abs(offX) > 0.14 || Math.abs(offY) > 0.16) { ok = false; message = '얼굴을 렌즈 가운데에 맞춰 주세요' }
+  else if (Math.abs(yaw) > 0.14) { ok = false; message = '정면을 바라봐 주세요' }
+  else if (Math.min(tilt, 180 - tilt) > 8) { ok = false; message = '고개를 똑바로 세워 주세요' }
+  return { ok, message, size, yaw, off: Math.max(Math.abs(offX) / 0.14, Math.abs(offY) / 0.16), tilt: Math.min(tilt, 180 - tilt) }
 }
 
 /** 오행형(五行形) 얼굴형 분류 */

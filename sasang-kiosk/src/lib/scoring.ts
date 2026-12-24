@@ -1,5 +1,5 @@
 import { ORGANS, ORGAN_EFFECT, TYPE_KEYS, type OrganKey, type TypeKey } from '../data/constitutions'
-import { QUESTIONS, type Dim } from '../data/questions'
+import { questionsFor, type Dim, type Question } from '../data/questions'
 import { METRIC_INFO, type FaceMetrics } from './face'
 
 export type Dist = Record<TypeKey, number>
@@ -30,11 +30,13 @@ function softmax(d: Dist, temp = 1): Dist {
 }
 
 /** 설문: 선택지 점수를 문항별 최대치 대비 비율로 누적 */
-export function surveyScore(answers: Record<string, number>): { dist: Dist; dims: Record<Dim, number> } {
+export type Engine = 'evidence' | 'classic'
+
+function surveyRaw(answers: Record<string, number>, list: Question[]): { raw: Dist; dims: Record<Dim, number> } {
   const raw = zero()
   const dims: Record<Dim, number> = { heat: 0, extro: 0, digest: 0, sweat: 0 }
   const dimMax: Record<Dim, number> = { heat: 0, extro: 0, digest: 0, sweat: 0 }
-  for (const q of QUESTIONS) {
+  for (const q of list) {
     for (const dk of Object.keys(dimMax) as Dim[]) {
       dimMax[dk] += Math.max(0, ...q.options.map((o) => Math.abs(o.dim?.[dk] ?? 0)))
     }
@@ -45,12 +47,11 @@ export function surveyScore(answers: Record<string, number>): { dist: Dist; dims
     for (const dk of Object.keys(dims) as Dim[]) dims[dk] += opt.dim?.[dk] ?? 0
   }
   for (const dk of Object.keys(dims) as Dim[]) dims[dk] = dimMax[dk] ? dims[dk] / dimMax[dk] : 0 // -1..1
-  // 점수 차이를 확률로: 온도는 문항 수에 비례
-  return { dist: softmax(raw, 4.5), dims }
+  return { raw, dims }
 }
 
 /** 안면 형상: 각 지표의 표준점수(z)에 체질별 가중치 */
-const FACE_WEIGHTS: Record<TypeKey, Partial<Record<keyof FaceMetrics, number>>> = {
+const FACE_CLASSIC: Record<TypeKey, Partial<Record<keyof FaceMetrics, number>>> = {
   taeyang: { foreheadRatio: 1.0, upper: 0.8, eyeOpen: 0.3, jawRatio: -0.4, lower: -0.4 },
   soyang: { jawRatio: -0.9, lipRatio: -0.6, foreheadRatio: 0.4, mouthRatio: -0.2, faceRatio: 0.2, eyeOpen: 0.2 },
   taeeum: { faceRatio: -0.9, jawRatio: 0.8, noseRatio: 0.8, lipRatio: 0.6, mouthRatio: 0.5, eyeOpen: 0.2 },
@@ -72,16 +73,16 @@ export function metricZ(m: FaceMetrics, k: keyof FaceMetrics): number {
   return 0
 }
 
-export function faceScore(m: FaceMetrics): Dist {
+function faceClassic(m: FaceMetrics): Dist {
   const raw = zero()
   for (const t of TYPE_KEYS) {
-    for (const [k, w] of Object.entries(FACE_WEIGHTS[t])) raw[t] += w! * metricZ(m, k as keyof FaceMetrics)
+    for (const [k, w] of Object.entries(FACE_CLASSIC[t])) raw[t] += w! * metricZ(m, k as keyof FaceMetrics)
   }
   return softmax(raw, 1.6)
 }
 
 /** 체격: BMI */
-export function bodyScore(p: Profile): { dist: Dist; bmi: number } {
+function bodyClassic(p: Profile): { dist: Dist; bmi: number } {
   const bmi = p.weight / (p.height / 100) ** 2
   const raw = zero()
   // 아시아 기준 BMI 구간
@@ -93,58 +94,105 @@ export function bodyScore(p: Profile): { dist: Dist; bmi: number } {
 }
 
 // 일반적으로 알려진 체질 분포 (태양인은 매우 드묾)
-const PRIOR: Dist = { taeyang: 0.35, soyang: 1.0, taeeum: 1.1, soeum: 1.0 }
+const PRIOR_CLASSIC: Dist = { taeyang: 0.35, soyang: 1.0, taeeum: 1.1, soeum: 1.0 }
+
+
+/* ───── 근거 기준 엔진 ─────
+ * · 태음·소양·소음 세 갈래. 태양인은 연구 표본이 거의 없어(911명 중 6명) 판별하지 않는다
+ * · 사전 분포: 한의원 다기관 은행(KCMB) 직접표준화 추정 39 : 34 : 27
+ * · 세 가닥(설문 0.5 · 체격 0.3 · 안면 0.2)을 로그-선형으로 합친다. 비중은 잠정치
+ * · 얼굴은 문헌이 받쳐 주는 두 지표(얼굴 길이비·턱 폭)만, 태음–소음 축으로만 쓴다
+ */
+const E3: TypeKey[] = ['taeeum', 'soyang', 'soeum']
+const PRIOR_E: Dist = { taeyang: 0, soyang: 0.337, taeeum: 0.392, soeum: 0.271 }
+export const SHOW_CAP = 0.7
+
+const FACE_EVIDENCE: Record<TypeKey, Partial<Record<keyof FaceMetrics, number>>> = {
+  taeyang: {}, soyang: {},
+  taeeum: { faceRatio: -0.3, jawRatio: 0.3 },
+  soeum: { faceRatio: 0.5, jawRatio: -0.6 },
+}
+function soft3(l: Partial<Dist>): Dist {
+  const m = Math.max(...E3.map((k) => l[k] ?? 0)), o = zero()
+  let t = 0
+  for (const k of E3) { o[k] = Math.exp((l[k] ?? 0) - m); t += o[k] }
+  for (const k of E3) o[k] /= t
+  return o
+}
+function faceEvidence(m: FaceMetrics): Dist {
+  const l: Partial<Dist> = {}
+  for (const t of E3) l[t] = Object.entries(FACE_EVIDENCE[t]).reduce((a, [k, w]) => a + w! * metricZ(m, k as keyof FaceMetrics), 0)
+  return soft3(l)
+}
+function bodyEvidence(p: Profile): { dist: Dist; bmi: number } {
+  const bmi = p.weight / (p.height / 100) ** 2, d = clamp(bmi, 16, 35) - 23
+  const [te, sy] = p.sex === 'M' ? [0.55, 0.22] : [0.48, 0.19]
+  return { dist: soft3({ taeeum: te * d, soyang: sy * d, soeum: 0 }), bmi }
+}
 
 export interface Result {
+  engine: Engine
+  /** 이 엔진이 판별하는 체질(표시 순서) */
+  types: TypeKey[]
   final: Dist
+  /** 화면 표시용 경향(%): 근거 기준 엔진은 70을 넘기지 않는다 */
+  shown: Dist
   primary: TypeKey
   secondary: TypeKey
-  confidence: number // 0~100
+  /** 한쪽으로 기울지 않아 두 경향을 함께 보여 준다 */
+  mixed: boolean
   components: { survey: Dist; face: Dist | null; body: Dist }
   weights: { survey: number; face: number; body: number }
-  organs: Record<OrganKey, number> // 0~100
+  /** 장부 대소 이론 도식(측정값 아님) 0~100 */
+  organs: Record<OrganKey, number>
   dims: Record<Dim, number>
   bmi: number
 }
 
-export function computeResult(answers: Record<string, number>, profile: Profile, face: FaceMetrics | null): Result {
-  const s = surveyScore(answers)
-  const f = face ? faceScore(face) : null
-  const b = bodyScore(profile)
-  const weights = f ? { survey: 0.55, face: 0.3, body: 0.15 } : { survey: 0.78, face: 0, body: 0.22 }
-  const mix = zero()
-  for (const k of TYPE_KEYS) {
-    mix[k] = (s.dist[k] * weights.survey + (f ? f[k] * weights.face : 0) + b.dist[k] * weights.body) * PRIOR[k]
+export function computeResult(answers: Record<string, number>, profile: Profile, face: FaceMetrics | null, engine: Engine = 'evidence'): Result {
+  const q = surveyRaw(answers, questionsFor(engine))
+  const types: TypeKey[] = engine === 'evidence' ? E3 : ['taeeum', 'soyang', 'soeum', 'taeyang']
+  let final: Dist, survey: Dist, f: Dist | null, body: Dist, bmi: number
+  let weights: Result['weights']
+  if (engine === 'evidence') {
+    survey = soft3(Object.fromEntries(E3.map((k) => [k, q.raw[k] / 6])) as Partial<Dist>)
+    f = face ? faceEvidence(face) : null
+    const b = bodyEvidence(profile)
+    body = b.dist; bmi = b.bmi
+    weights = f ? { survey: 0.5, face: 0.2, body: 0.3 } : { survey: 0.6, face: 0, body: 0.4 }
+    const L: Partial<Dist> = {}
+    const lg = (v: number) => Math.log(Math.max(v, 1e-4))
+    for (const k of E3) L[k] = lg(PRIOR_E[k]) + weights.survey * lg(survey[k]) + weights.body * lg(body[k]) + (f ? weights.face * lg(f[k]) : 0)
+    final = soft3(L)
+  } else {
+    survey = softmax(q.raw, 4.5)
+    f = face ? faceClassic(face) : null
+    const b = bodyClassic(profile)
+    body = b.dist; bmi = b.bmi
+    weights = f ? { survey: 0.55, face: 0.3, body: 0.15 } : { survey: 0.78, face: 0, body: 0.22 }
+    const mix = zero()
+    for (const k of TYPE_KEYS) mix[k] = (survey[k] * weights.survey + (f ? f[k] * weights.face : 0) + body[k] * weights.body) * PRIOR_CLASSIC[k]
+    final = normalize(mix)
   }
-  const final = normalize(mix)
-  const sorted = [...TYPE_KEYS].sort((a, z) => final[z] - final[a])
-  const [p1, p2] = sorted
-  const margin = final[p1] - final[p2]
-  // 구성요소 간 일치도 + 1·2위 격차
-  const agree = [s.dist, f, b.dist].filter(Boolean).filter((d) => topOf(d!) === p1).length / (f ? 3 : 2)
-  const confidence = Math.round(clamp(45 + margin * 120 + agree * 25, 40, 97))
-
+  const [primary, secondary] = [...types].sort((a, z) => final[z] - final[a])
+  const mixed = engine === 'evidence' && (final[primary] < 0.5 || final[primary] - final[secondary] < 0.1)
+  const shown = { ...final }
+  if (engine === 'evidence' && final[primary] > SHOW_CAP) {
+    const rest = 1 - final[primary]
+    for (const k of types) shown[k] = k === primary ? SHOW_CAP : rest > 1e-6 ? (final[k] / rest) * (1 - SHOW_CAP) : (1 - SHOW_CAP) / (types.length - 1)
+  }
   const organs = {} as Record<OrganKey, number>
-  for (const o of ORGANS) {
-    let v = 0
-    for (const k of TYPE_KEYS) v += final[k] * ORGAN_EFFECT[k][o.key]
-    organs[o.key] = Math.round(50 + v * 42)
-  }
-  return {
-    final,
-    primary: p1,
-    secondary: p2,
-    confidence,
-    components: { survey: s.dist, face: f, body: b.dist },
-    weights,
-    organs,
-    dims: s.dims,
-    bmi: b.bmi,
-  }
+  for (const o of ORGANS) organs[o.key] = Math.round(50 + types.reduce((v, k) => v + shown[k] * ORGAN_EFFECT[k][o.key], 0) * 42)
+  return { engine, types, final, shown, primary, secondary, mixed, components: { survey, face: f, body }, weights, organs, dims: q.dims, bmi }
 }
 
-function topOf(d: Dist): TypeKey {
-  return TYPE_KEYS.reduce((a, b) => (d[a] >= d[b] ? a : b))
+/** 합이 100이 되도록 반올림한 표시 퍼센트 */
+export function percents(r: Result): Dist {
+  const o = zero(), raw = r.types.map((k) => ({ k, v: r.shown[k] * 100 }))
+  let left = 100
+  for (const x of raw) { o[x.k] = Math.floor(x.v); left -= o[x.k] }
+  for (const x of raw.sort((a, b) => (b.v % 1) - (a.v % 1))) { if (left-- <= 0) break; o[x.k]++ }
+  return o
 }
 
 export function clamp(v: number, lo: number, hi: number) {
@@ -157,43 +205,36 @@ export interface Factor {
   source: '안면' | '설문' | '체격'
   label: string
   detail: string
-  value: number // 판정 체질 방향 기여도 (+ 지지, - 반대)
+  /** 판정 체질 방향 기여도(+ 지지, − 반대) */
+  value: number
+  /** 이 방향이 연구에서 확인된 신호인지 */
+  backed: boolean
 }
 
 const FACE_LABEL: Partial<Record<keyof FaceMetrics, string>> = {
-  faceRatio: '안면 종횡비', foreheadRatio: '이마 폭', jawRatio: '턱 폭', eyeOpen: '눈 크기',
+  faceRatio: '얼굴 길이비', foreheadRatio: '이마 폭', jawRatio: '턱 폭', eyeOpen: '눈 크기',
   noseRatio: '코볼 폭', mouthRatio: '입 폭', lipRatio: '입술 두께', upper: '상정 비율', lower: '하정 비율',
 }
+/** 체질별 차이가 반복 보고된 설문 영역 */
+const BACKED = new Set(['sweat', 'temp', 'hands', 'stool', 'stress', 'digest', 'first', 'work'])
 
-export function explain(r: Result, answers: Record<string, number>, face: FaceMetrics | null, profile: Profile): Factor[] {
-  const t = r.primary
-  const out: Factor[] = []
+export function explain(r: Result, answers: Record<string, number>, face: FaceMetrics | null): Factor[] {
+  const t = r.primary, out: Factor[] = [], ev = r.engine === 'evidence'
+  const others = r.types.filter((k) => k !== t)
   if (face) {
-    for (const [k, w] of Object.entries(FACE_WEIGHTS[t])) {
-      const key = k as keyof FaceMetrics
-      const z = metricZ(face, key)
-      const v = w! * z * r.weights.face * 2.2
+    for (const [k, w] of Object.entries((ev ? FACE_EVIDENCE : FACE_CLASSIC)[t])) {
+      const key = k as keyof FaceMetrics, z = metricZ(face, key)
       if (Math.abs(z) < 0.35) continue
-      out.push({
-        source: '안면',
-        label: FACE_LABEL[key] ?? k,
-        detail: `${face[key].toFixed(2)} (${z >= 0 ? '+' : ''}${z.toFixed(1)}σ)`,
-        value: v,
-      })
+      out.push({ source: '안면', label: FACE_LABEL[key] ?? k, detail: `${face[key].toFixed(2)} · 기준보다 ${z >= 0 ? '+' : '−'}${Math.abs(z).toFixed(1)}σ`, value: w! * z * r.weights.face * 2.2, backed: ev })
     }
   }
-  for (const q of QUESTIONS) {
+  for (const q of questionsFor(r.engine)) {
     const i = answers[q.id]
-    if (i == null) continue
-    const o = q.options[i]
-    const mine = o.score[t] ?? 0
-    const other = Math.max(0, ...TYPE_KEYS.filter((k) => k !== t).map((k) => o.score[k] ?? 0))
+    if (i == null || !q.options[i]) continue
+    const o = q.options[i], mine = o.score[t] ?? 0, other = Math.max(0, ...others.map((k) => o.score[k] ?? 0))
     const v = (mine - other * 0.6) * r.weights.survey * 0.55
-    if (v === 0) continue
-    out.push({ source: '설문', label: `${q.category} · ${q.text.replace(/\?$/, '')}`, detail: o.label, value: v })
+    if (v !== 0) out.push({ source: '설문', label: q.category, detail: o.label, value: v, backed: ev && BACKED.has(q.id) })
   }
-  const b = bodyScore(profile).dist
-  const bv = (b[t] - 0.25) * r.weights.body * 4
-  out.push({ source: '체격', label: '체질량지수(BMI)', detail: r.bmi.toFixed(1), value: bv })
+  out.push({ source: '체격', label: '체질량지수', detail: `BMI ${r.bmi.toFixed(1)}`, value: (r.components.body[t] - 1 / r.types.length) * r.weights.body * 4, backed: t !== 'soyang' })
   return out.sort((a, z) => Math.abs(z.value) - Math.abs(a.value))
 }

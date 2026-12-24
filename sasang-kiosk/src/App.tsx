@@ -1,103 +1,127 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Stage } from './components/ui'
-import { Attract, Consent, ProfileScreen } from './screens/Intro'
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Stage, mountWorld, world } from './ui/stage'
+import { Admin } from './ui/Admin'
+import { Attract } from './screens/Attract'
+import { Consent } from './screens/Consent'
+import { ProfileScreen } from './screens/Profile'
 import { Scan, type ScanResult } from './screens/Scan'
 import { Survey } from './screens/Survey'
-import { Analyzing } from './screens/Analyzing'
-import { Result } from './screens/Result'
-import { computeResult, type Profile, type Result as R } from './lib/scoring'
+import { Reading } from './screens/Reading'
+import { Reveal } from './screens/Reveal'
+import { Report } from './screens/Report'
+import { Farewell } from './screens/Farewell'
+import { computeResult, type Profile, type Result } from './lib/scoring'
 import { getLandmarker } from './lib/face'
+import { config } from './config'
+import { setVoice, sound } from './audio/sound'
 
-type Step = 'attract' | 'consent' | 'profile' | 'scan' | 'survey' | 'analyzing' | 'result'
-
-const IDLE_SECONDS = 75
-const WARN_SECONDS = 15
-const DEFAULT_PROFILE: Profile = { sex: 'F', age: 35, height: 165, weight: 58 }
-
-function newSessionId() {
-  const d = new Date()
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `SS-${d.getFullYear() % 100}${p(d.getMonth() + 1)}${p(d.getDate())}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
-}
+type Step = 'attract' | 'consent' | 'profile' | 'scan' | 'survey' | 'reading' | 'reveal' | 'report' | 'farewell'
+const WARN = 15
+const START: Profile = { sex: 'F', age: 40, height: 165, weight: 60 }
 
 export default function App() {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const [ready, setReady] = useState(false)
+  const [gl, setGl] = useState(true)
   const [step, setStep] = useState<Step>('attract')
-  const [sessionId, setSessionId] = useState(newSessionId)
-  const [profile, setProfile] = useState<Profile>(DEFAULT_PROFILE)
+  const [run, setRun] = useState(0)
+  const [profile, setProfile] = useState<Profile>(START)
   const [scan, setScan] = useState<ScanResult | null>(null)
   const [answers, setAnswers] = useState<Record<string, number>>({})
-  const [result, setResult] = useState<R | null>(null)
-  const [idleLeft, setIdleLeft] = useState<number | null>(null)
-  const lastTouch = useRef(Date.now())
+  const [result, setResult] = useState<Result | null>(null)
+  const [portrait, setPortrait] = useState('')
+  const [idle, setIdle] = useState<number | null>(null)
+  const [admin, setAdmin] = useState(false)
+  const [easy, setEasy] = useState(false)
+  const last = useRef(0)
 
-  // 모델은 대기화면에서 미리 로드
-  useEffect(() => { getLandmarker().catch(() => {}) }, [])
+  useEffect(() => {
+    const stop = mountWorld(canvas.current!)
+    setGl(world.ok)
+    sound.volume = config.volume
+    setReady(true)
+    // 모델은 대기 화면에서 미리 읽어 둔다
+    if (!config.demo) { const t = setTimeout(() => { getLandmarker().catch(() => {}) }, 2500); return () => { clearTimeout(t); stop() } }
+    return stop
+  }, [])
+  useEffect(() => { setVoice(easy) }, [easy])
 
   const reset = useCallback(() => {
+    setProfile(START); setScan(null); setAnswers({}); setResult(null); setPortrait(''); setIdle(null); setEasy(false)
+    setRun((n) => n + 1)
     setStep('attract')
-    setSessionId(newSessionId())
-    setProfile(DEFAULT_PROFILE)
-    setScan(null)
-    setAnswers({})
-    setResult(null)
-    setIdleLeft(null)
   }, [])
 
-  // 무입력 타임아웃 (대기/결과 화면 제외 — 결과는 자체 타이머)
+  // 무입력 초기화(대기·연출·결과 화면은 스스로 넘어간다)
   useEffect(() => {
-    const touch = () => { lastTouch.current = Date.now(); setIdleLeft(null) }
+    last.current = Date.now()
+    const touch = () => { last.current = Date.now(); setIdle(null) }
     window.addEventListener('pointerdown', touch)
+    window.addEventListener('keydown', touch)
     const t = setInterval(() => {
-      if (step === 'attract' || step === 'result' || step === 'analyzing') return
-      const idle = (Date.now() - lastTouch.current) / 1000
-      if (idle > IDLE_SECONDS + WARN_SECONDS) reset()
-      else if (idle > IDLE_SECONDS) setIdleLeft(Math.ceil(IDLE_SECONDS + WARN_SECONDS - idle))
+      if (!['consent', 'profile', 'scan', 'survey'].includes(step) || admin) return
+      const s = (Date.now() - last.current) / 1000, lim = config.idle * (easy ? 2 : 1)
+      if (s > lim + WARN) reset()
+      else if (s > lim) setIdle(Math.ceil(lim + WARN - s))
     }, 500)
-    return () => { clearInterval(t); window.removeEventListener('pointerdown', touch) }
-  }, [step, reset])
+    return () => { clearInterval(t); window.removeEventListener('pointerdown', touch); window.removeEventListener('keydown', touch) }
+  }, [step, reset, admin, easy])
 
-  const start = () => {
-    lastTouch.current = Date.now()
-    document.documentElement.requestFullscreen?.().catch(() => {})
-    setStep('consent')
+  const start = () => { document.documentElement.requestFullscreen?.().catch(() => {}); setStep('consent') }
+  const read = () => {
+    const r = computeResult(answers, profile, scan?.metrics ?? null, config.engine)
+    setResult(r)
+    setPortrait(scan ? world.portrait(scan.unit) : '')
+    setStep('reading')
   }
 
-  const finish = useCallback(() => {
-    setResult(computeResult(answers, profile, scan?.metrics ?? null))
-    setStep('result')
-  }, [answers, profile, scan])
-
   return (
-    <Stage>
-      {step === 'attract' && <Attract onStart={start} />}
-      {step === 'consent' && <Consent sessionId={sessionId} onBack={reset} onNext={() => setStep('profile')} />}
-      {step === 'profile' && (
-        <ProfileScreen sessionId={sessionId} profile={profile} setProfile={setProfile} onBack={() => setStep('consent')} onNext={() => setStep('scan')} />
+    <>
+      <canvas ref={canvas} className="world" aria-hidden="true" />
+      {!gl && <div className="nogl" aria-hidden="true" />}
+      {ready && (
+        <Stage className={easy ? 'easy' : ''}>
+          <Safe key={run} onFail={reset}>
+            {step === 'attract' && <Attract onStart={start} />}
+            {step === 'consent' && <Consent onBack={reset} onNext={() => setStep('profile')} />}
+            {step === 'profile' && <ProfileScreen profile={profile} setProfile={setProfile} onBack={() => setStep('consent')} onNext={() => setStep('scan')} />}
+            {step === 'scan' && <Scan onBack={() => setStep('profile')} onSkip={() => { setScan(null); setStep('survey') }} onNext={(r) => { setScan(r); setStep('survey') }} />}
+            {step === 'survey' && <Survey answers={answers} setAnswers={setAnswers} hasFace={!!scan} onBack={() => setStep('scan')} onDone={read} />}
+            {step === 'reading' && result && <Reading scan={scan} result={result} onDone={() => setStep('reveal')} />}
+            {step === 'reveal' && result && <Reveal result={result} onNext={() => setStep('report')} />}
+            {step === 'report' && result && <Report result={result} metrics={scan?.metrics ?? null} profile={profile} answers={answers} portrait={portrait} onClose={() => setStep('farewell')} />}
+            {step === 'farewell' && <Farewell onDone={reset} />}
+          </Safe>
+          {!['attract', 'farewell', 'reveal', 'reading', 'report'].includes(step) && (
+            <footer className="foot">
+              <button type="button" aria-pressed={easy} onClick={() => setEasy(!easy)}>{easy ? '편한 화면 켜짐' : '편한 화면 · 음성'}</button>
+              <span>참고용 건강 정보이며 의학적 진단이 아닙니다</span>
+            </footer>
+          )}
+          <Corner onOpen={() => setAdmin(true)} />
+          {idle != null && (
+            <div className="modal" role="alertdialog" aria-modal="true" aria-label="계속하시겠어요?">
+              <div className="card idle"><b>{idle}</b><h3>계속하시겠어요?</h3><p>곧 처음으로 돌아가고, 입력한 내용은 지워집니다.</p><button type="button" className="solid" autoFocus onClick={() => setIdle(null)}>계속하기</button></div>
+            </div>
+          )}
+          {admin && <Admin onClose={() => { setAdmin(false); reset() }} />}
+        </Stage>
       )}
-      {step === 'scan' && (
-        <Scan
-          sessionId={sessionId}
-          onBack={() => setStep('profile')}
-          onSkip={() => { setScan(null); setStep('survey') }}
-          onNext={(r) => { setScan(r); setStep('survey') }}
-        />
-      )}
-      {step === 'survey' && (
-        <Survey sessionId={sessionId} answers={answers} setAnswers={setAnswers} onBack={() => setStep('scan')} onDone={() => setStep('analyzing')} />
-      )}
-      {step === 'analyzing' && <Analyzing sessionId={sessionId} hasFace={!!scan} onDone={finish} />}
-      {step === 'result' && result && <Result sessionId={sessionId} result={result} scan={scan} profile={profile} answers={answers} onRestart={reset} />}
-
-      {idleLeft != null && (
-        <div className="modal-bg">
-          <div className="panel modal">
-            <h3>계속 진행하시겠어요?</h3>
-            <div className="big num">{idleLeft}</div>
-            <p>입력이 없어 곧 처음 화면으로 돌아갑니다.<br />입력하신 정보는 모두 삭제됩니다.</p>
-            <button className="btn btn-primary" style={{ width: '100%' }} onClick={() => setIdleLeft(null)}>계속하기</button>
-          </div>
-        </div>
-      )}
-    </Stage>
+    </>
   )
+}
+
+/** 왼쪽 위 모서리 3초 누르기 → 운영자 설정 */
+function Corner({ onOpen }: { onOpen: () => void }) {
+  const t = useRef(0)
+  const off = () => window.clearTimeout(t.current)
+  return <div className="corner" aria-hidden="true" onPointerDown={() => { t.current = window.setTimeout(onOpen, 3000) }} onPointerUp={off} onPointerLeave={off} onPointerCancel={off} />
+}
+
+/** 화면 하나가 넘어져도 키오스크는 스스로 처음으로 돌아간다 */
+class Safe extends Component<{ children: ReactNode; onFail: () => void }, { bad: boolean }> {
+  state = { bad: false }
+  static getDerivedStateFromError() { return { bad: true } }
+  componentDidCatch(e: unknown) { console.error('[screen]', e); setTimeout(this.props.onFail, 1800) }
+  render() { return this.state.bad ? <section className="screen farewell"><h2>잠시 후 처음으로 돌아갑니다</h2></section> : this.props.children }
 }

@@ -1,0 +1,489 @@
+/**
+ * 묵광 월드 — 하나의 연속된 무대를 실시간으로 그린다.
+ * 화면(React)은 상태값의 목표만 정하고(to), 월드는 그 사이를 이어 준다. 컷이 아니라 변형으로 이어지게 하는 핵심.
+ */
+import { bakeBranch, bakeFiber, bakeLattice, bakeNoise } from './bake'
+import { BUST_STRIDE, buildBust, loadBody } from './bust'
+import { NEUTRAL_UNIT, bakeFace, subMesh, type FaceTextures } from './facekit'
+import { bindTex, freeTarget, params, program, target, texFrom, type GL, type Prog, type Target } from './gl'
+import { clamp, ease, lerp, rng, type Ease } from './math'
+import { FS_DOWN, FS_DUST, FS_FACE, FS_FINAL, FS_POINT, FS_SET, FS_UP, VS_DUST, VS_FACE, VS_FULL, VS_PEARL } from './shaders'
+
+export const W = 1080
+export const H = 1920
+
+/** 무대 상태(전부 숫자) */
+export const STATE = {
+  // 한지
+  px: 540, py: 790, pw: 390, ph: 590, pr: 3, glow: 0, wood: 0, lattice: 1, flat: 0, branch: 0, silk: 0, roll: 0,
+  // 방
+  room: 1, floor: 0, floorY: 1500, pool: 0,
+  // 빛기둥
+  beam: 0, beamW: 0.15, beamX: 540, beamDrop: 0,
+  // 초상
+  fx: 540, fy: 790, fs: 250, ink: 0, rev: 0, amber: 0, lat: 0, fblur: 0, yaw: 0, pitch: 0, roll3: 0, mSx: 1, mTp: 0, mSy: 1,
+  // 스캔
+  scanY: -200, scan: 0, past: 0, echoY: -1000,
+  // 카메라 먹
+  video: 0,
+  // 렌즈
+  ring: 0, ringR: 390, tick: 0, glass: 0, apOpen: 1, ap: 0, apRot: 0,
+  // 확대경
+  mx: 540, my: 700, mr: 170, mag: 0, mzoom: 2, mamb: 1, mfoc: 0,
+  // 흉상
+  pearl: 0, gather: 0, bx: 540, by: 720, bs: 190, byaw: 0, bpitch: 0, rim: 0, foc: 0.1, dof: 0.5,
+  // 점광·먹 덮기
+  sx: 540, sy: 900, sk: 6, spark: 0, swallow: 0, swx: 540, swy: 900,
+  // 공기
+  dust: 1, bokeh: 0,
+  // 카메라/후처리
+  // 한지 등불 8개(선택지·버튼): 중심·반크기·밝기
+  ...(Object.fromEntries(Array.from({ length: 8 }, (_, i) => ['x', 'y', 'w', 'h', 'g'].map((k) => [`l${i}${k}`, 0])).flat()) as Record<`l${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7}${'x' | 'y' | 'w' | 'h' | 'g'}`, number>),
+  zoom: 1, camx: 0, camy: 0, expo: 1, bloom: 0.16, blur: 0, vig: 0.62, grain: 0.05, black: 0,
+}
+export type Key = keyof typeof STATE
+export type Patch = Partial<Record<Key, number>>
+interface Tween { k: Key; a: number; b: number; t0: number; d: number; e: Ease }
+interface Bloom { x: number; y: number; r: number; dens: number; t0: number; dur: number; seed: number; core: number; out: number; outDur: number }
+interface Ripple { x: number; y: number; t0: number; s: number }
+export interface VideoMap { ax: number; bx: number; cy: number; dy: number; mask: number; mx: number; my: number; expo: number }
+
+const EXT = [1.3, 1.65]
+const FT = [1248, 1584]
+
+export class World {
+  s: Record<Key, number> = { ...STATE }
+  /** 화면 크기 → 논리 좌표 */
+  view = { x0: 0, y0: 0, k: 1 }
+  quality = 1
+  ok = false
+  time = 0
+  private gl!: GL
+  private tw: Tween[] = []
+  private bl: Bloom[] = []
+  private rp: Ripple[] = []
+  private P!: Record<'set' | 'face' | 'pearl' | 'dust' | 'down' | 'up' | 'final', Prog>
+  private T!: Record<'noise' | 'fiber' | 'lattice' | 'branch' | 'feat' | 'shade' | 'dots' | 'video', WebGLTexture>
+  private base: Target | null = null
+  private ds: Target[] = []
+  private us: Target[] = []
+  private faceT!: Target
+  private faceVao!: WebGLVertexArrayObject
+  private posB!: WebGLBuffer
+  private norB!: WebGLBuffer
+  private nIdx = 0
+  private pos!: Float32Array
+  private nor!: Float32Array
+  private bustVao: WebGLVertexArrayObject | null = null
+  private bustB: WebGLBuffer | null = null
+  private nBust = 0
+  private dustVao!: WebGLVertexArrayObject
+  private nDust = 0
+  private half = false
+  tex!: FaceTextures
+  private video: HTMLVideoElement | HTMLCanvasElement | null = null
+  private vmap: VideoMap = { ax: 0, bx: 0, cy: 0, dy: 0, mask: 300, mx: 540, my: 790, expo: 1 }
+  private morphDir = 0
+  private last = 0
+  private ema = 16
+  private hold = 0
+  canvas: HTMLCanvasElement
+  /** 고정 화질(캡처·점검용) */
+  fixed = 0
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.ok = false })
+    canvas.addEventListener('webglcontextrestored', () => { this.base = null; this.ds = []; this.us = []; this.init() })
+    this.init()
+  }
+
+  private init() {
+    const gl = this.canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, powerPreference: 'high-performance', preserveDrawingBuffer: false })
+    if (!gl) return
+    this.gl = gl
+    this.half = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float')
+    gl.getExtension('OES_texture_float_linear')
+    this.P = {
+      set: program(gl, VS_FULL, FS_SET, 'set'), face: program(gl, VS_FACE, FS_FACE, 'face'), pearl: program(gl, VS_PEARL, FS_POINT, 'pearl'),
+      dust: program(gl, VS_DUST, FS_DUST, 'dust'), down: program(gl, VS_FULL, FS_DOWN, 'down'), up: program(gl, VS_FULL, FS_UP, 'up'), final: program(gl, VS_FULL, FS_FINAL, 'final'),
+    }
+    this.tex ??= bakeFace()
+    const vid = gl.createTexture()!
+    gl.bindTexture(gl.TEXTURE_2D, vid)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([200, 200, 200, 255]))
+    params(gl, gl.LINEAR, gl.CLAMP_TO_EDGE)
+    this.T = {
+      noise: texFrom(gl, bakeNoise(), gl.REPEAT), fiber: texFrom(gl, bakeFiber(), gl.REPEAT), lattice: texFrom(gl, bakeLattice()), branch: texFrom(gl, bakeBranch()),
+      feat: texFrom(gl, this.tex.feat), shade: texFrom(gl, this.tex.shade), dots: texFrom(gl, this.tex.dots), video: vid,
+    }
+    // 얼굴 메시
+    const M = subMesh()
+    this.pos ??= new Float32Array(M.n * 3)
+    this.nor ??= new Float32Array(M.n * 3)
+    this.faceVao = gl.createVertexArray()!
+    gl.bindVertexArray(this.faceVao)
+    const attr = (loc: number, size: number, data: ArrayBufferView | number, usage: number) => {
+      const b = gl.createBuffer()!
+      gl.bindBuffer(gl.ARRAY_BUFFER, b)
+      if (typeof data === 'number') gl.bufferData(gl.ARRAY_BUFFER, data, usage); else gl.bufferData(gl.ARRAY_BUFFER, data, usage)
+      gl.enableVertexAttribArray(loc)
+      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0)
+      return b
+    }
+    this.posB = attr(0, 3, M.n * 12, gl.DYNAMIC_DRAW)
+    this.norB = attr(1, 3, M.n * 12, gl.DYNAMIC_DRAW)
+    attr(2, 2, M.uv, gl.STATIC_DRAW)
+    const ib = gl.createBuffer()!
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib)
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, M.tri, gl.STATIC_DRAW)
+    this.nIdx = M.tri.length
+    gl.bindVertexArray(null)
+    this.faceT = target(gl, FT[0], FT[1], false)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.faceT.fb)
+    const rb = gl.createRenderbuffer()
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rb)
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, FT[0], FT[1])
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb)
+    gl.bindTexture(gl.TEXTURE_2D, this.faceT.tex)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    params(gl, gl.LINEAR, gl.CLAMP_TO_EDGE, gl.LINEAR_MIPMAP_LINEAR)
+    this.setFace(this.unit)
+    // 먼지·보케
+    const r = rng(77), nd = 1300, nb = 16, dust = new Float32Array((nd + nb) * 4)
+    for (let i = 0; i < nd; i++) dust.set([r(), r(), r(), r() * 0.999], i * 4)
+    for (let i = 0; i < nb; i++) dust.set([r(), r(), r(), -1 + r() * 0.4], (nd + i) * 4)
+    this.nDust = nd + nb
+    this.dustVao = gl.createVertexArray()!
+    gl.bindVertexArray(this.dustVao)
+    attr(0, 4, dust, gl.STATIC_DRAW)
+    gl.bindVertexArray(null)
+    if (this.bustData) this.uploadBust(this.bustData)
+    void loadBody().catch(() => {})
+    this.ok = true
+  }
+
+  /* ───── 얼굴 ───── */
+  unit: Float32Array = NEUTRAL_UNIT
+  setFace(unit: Float32Array) {
+    this.unit = unit
+    const gl = this.gl
+    if (!gl) return
+    subMesh().eval(unit, this.pos, this.nor)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.posB)
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.pos)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.norB)
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.nor)
+  }
+  private bustData: Float32Array | null = null
+  buildBust(unit: Float32Array) {
+    if (!this.gl) return
+    this.bustData = buildBust(unit, this.tex)
+    this.uploadBust(this.bustData)
+  }
+  private uploadBust(d: Float32Array) {
+    const gl = this.gl
+    this.bustVao ??= gl.createVertexArray()
+    this.bustB ??= gl.createBuffer()
+    gl.bindVertexArray(this.bustVao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bustB)
+    gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW)
+    for (const [l, n, o] of [[0, 3, 0], [1, 3, 3], [2, 4, 6]]) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, gl.FLOAT, false, BUST_STRIDE * 4, o * 4) }
+    gl.bindVertexArray(null)
+    this.nBust = d.length / BUST_STRIDE
+  }
+  setVideo(v: HTMLVideoElement | HTMLCanvasElement | null, map?: VideoMap) {
+    this.video = v
+    if (map) this.vmap = map
+  }
+  /** 현재 얼굴의 수묵 초상을 투명 바탕 이미지로(판독서에 싣는다) */
+  portrait(unit: Float32Array): string {
+    const gl = this.gl
+    if (!gl || !this.ok) return ''
+    const keep = this.unit
+    this.setFace(unit)
+    gl.bindVertexArray(null); gl.disable(gl.BLEND)
+    this.drawFace(0, 0, 0, 1, 0, 1)
+    const [w, h] = FT, px = new Uint8Array(w * h * 4)
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    this.setFace(keep)
+    const c = document.createElement('canvas')
+    c.width = w; c.height = h
+    const x = c.getContext('2d')!, im = x.createImageData(w, h)
+    for (let i = 0; i < w * h; i++) { im.data[i * 4] = 26; im.data[i * 4 + 1] = 21; im.data[i * 4 + 2] = 17; im.data[i * 4 + 3] = px[i * 4] }
+    x.putImageData(im, 0, 0)
+    return c.toDataURL()
+  }
+  /** 다음 형상으로 숨 쉬듯 바뀌는 방향(대기 화면) */
+  morph(sx: number, tp: number, sy: number, dur = 1.6) { this.morphDir++; this.to({ mSx: sx, mTp: tp, mSy: sy }, dur) }
+
+  /* ───── 상태 ───── */
+  set(p: Patch) {
+    for (const k in p) { const key = k as Key; this.s[key] = p[key]!; this.tw = this.tw.filter((t) => t.k !== key) }
+  }
+  to(p: Patch, dur = 1.2, e: Ease = ease.sine, delay = 0) {
+    const t0 = this.time + delay
+    for (const k in p) {
+      const key = k as Key
+      // 같은 값의 앞선 트윈은 새 트윈이 시작될 때 끊긴다
+      this.tw = this.tw.filter((t) => t.k !== key || t.t0 < t0)
+      this.tw.push({ k: key, a: NaN, b: p[key]!, t0, d: Math.max(0.001, dur), e })
+    }
+  }
+  bloomInk(x: number, y: number, r: number, o: { dens?: number; dur?: number; core?: number; out?: number; outDur?: number; delay?: number } = {}) {
+    if (this.bl.length > 9) this.bl.shift()
+    const b: Bloom = { x, y, r, dens: o.dens ?? 1, t0: this.time + (o.delay ?? 0), dur: o.dur ?? 2.4, seed: Math.random() * 7, core: o.core ?? 1, out: o.out != null ? this.time + (o.delay ?? 0) + o.out : Infinity, outDur: o.outDur ?? 1 }
+    this.bl.push(b)
+    return b
+  }
+  clearInk(dur = 0.8, delay = 0) { for (const b of this.bl) if (b.out > this.time + delay) { b.out = this.time + delay; b.outDur = dur } }
+  ripple(x: number, y: number, s = 1) { if (this.rp.length > 3) this.rp.shift(); this.rp.push({ x, y, t0: this.time, s }) }
+
+  /** 등불 자리 잡기(논리 좌표 사각형) */
+  placeLamp(i: number, x: number, y: number, w: number, h: number) {
+    const q: Record<string, number> = { x: x + w / 2, y: y + h / 2, w: w / 2, h: h / 2 }
+    for (const n in q) (this.s as Record<string, number>)[`l${i}${n}`] = q[n]
+  }
+  lamp(i: number, g: number, dur = 0.6, delay = 0, e: Ease = ease.sine) { this.to({ [`l${i}g`]: g } as Patch, dur, e, delay) }
+  lampsOff(dur = 0.4) { for (let i = 0; i < 8; i++) this.lamp(i, 0, dur) }
+
+  toLogical(cx: number, cy: number) { return { x: this.view.x0 + cx * this.view.k, y: this.view.y0 + cy * this.view.k } }
+
+  /* ───── 월드 시간에 맞춘 큐(느린 기기에서도 화면과 소리가 어긋나지 않는다) ───── */
+  private cues: { t: number; fn: () => void }[] = []
+  at(delay: number, fn: () => void) {
+    const c = { t: this.time + delay, fn }
+    this.cues.push(c)
+    return () => { this.cues = this.cues.filter((x) => x !== c) }
+  }
+  /** 매 프레임 불리는 함수(카메라 추적·화면 위 계측선) */
+  ticks = new Set<(t: number) => void>()
+
+  /* ───── 크기 ───── */
+  private sized = ''
+  private resize() {
+    const cw = Math.max(1, this.canvas.clientWidth), ch = Math.max(1, this.canvas.clientHeight)
+    const k = Math.min(cw / W, ch / H) // css px per logical px
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    // 내부 해상도: 논리 1080 기준 최대 1배, 화질 계수로 낮춘다
+    const ss = Math.min(dpr * k, 1) * (this.fixed || this.quality)
+    const w = Math.max(2, Math.round((cw / k) * ss)), h = Math.max(2, Math.round((ch / k) * ss))
+    this.view = { x0: (W - cw / k) / 2, y0: (H - ch / k) / 2, k: 1 / k }
+    const key = `${w}x${h}`
+    if (key === this.sized && this.base) return { ss, w, h }
+    this.sized = key
+    this.canvas.width = w
+    this.canvas.height = h
+    const gl = this.gl
+    freeTarget(gl, this.base)
+    this.ds.forEach((t) => freeTarget(gl, t))
+    this.us.forEach((t) => freeTarget(gl, t))
+    this.base = target(gl, w, h, this.half)
+    this.ds = []
+    this.us = []
+    let a = w, b = h
+    for (let i = 0; i < 6; i++) {
+      a = Math.max(2, a >> 1); b = Math.max(2, b >> 1)
+      this.ds.push(target(gl, a, b, this.half))
+      if (i < 5) this.us.push(target(gl, a, b, this.half))
+    }
+    return { ss, w, h }
+  }
+
+  /* ───── 한 프레임 ───── */
+  frame(now: number) {
+    const dtRaw = this.last ? now - this.last : 1 / 60
+    this.last = now
+    const dt = Math.min(0.1, Math.max(0, dtRaw))
+    this.time += dt
+    this.step()
+    if (!this.ok || this.gl.isContextLost()) return
+    this.adapt(dtRaw * 1000)
+    this.render()
+  }
+  private step() {
+    const t = this.time
+    if (this.tw.length) {
+      const live: Tween[] = []
+      for (const w of this.tw) {
+        if (t < w.t0) { live.push(w); continue }
+        if (Number.isNaN(w.a)) w.a = this.s[w.k]
+        const k = clamp((t - w.t0) / w.d)
+        this.s[w.k] = lerp(w.a, w.b, w.e(k))
+        // 뒤에 예약된 같은 값의 트윈이 시작됐으면 이 트윈은 끝
+        const later = this.tw.some((o) => o !== w && o.k === w.k && o.t0 > w.t0 && t >= o.t0)
+        if (k < 1 && !later) live.push(w)
+      }
+      this.tw = live
+    }
+    if (this.cues.length) {
+      const due = this.cues.filter((c) => c.t <= t)
+      if (due.length) { this.cues = this.cues.filter((c) => c.t > t); for (const c of due.sort((a, b) => a.t - b.t)) c.fn() }
+    }
+    for (const f of this.ticks) f(t)
+    this.bl = this.bl.filter((b) => t < b.out + b.outDur)
+    this.rp = this.rp.filter((r) => t - r.t0 < 1.25)
+  }
+  /** 프레임 시간이 밀리면 내부 해상도를 낮추고, 여유가 있으면 되돌린다 */
+  private adapt(ms: number) {
+    if (this.fixed || ms > 400) return
+    this.ema += (ms - this.ema) * 0.06
+    if (this.time < this.hold) return
+    if (this.ema > 24 && this.quality > 0.42) { this.quality = Math.max(0.42, this.quality * 0.86); this.hold = this.time + 1.2; this.ema = 17 }
+    else if (this.ema < 12.5 && this.quality < 1) { this.quality = Math.min(1, this.quality * 1.08); this.hold = this.time + 5 }
+  }
+
+  private drawFace(yaw: number, pitch: number, roll: number, sx: number, tp: number, sy: number) {
+    const gl = this.gl, p = this.P.face, T = this.T
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.faceT.fb)
+    gl.viewport(0, 0, FT[0], FT[1])
+    gl.enable(gl.DEPTH_TEST)
+    gl.clearColor(0, 0, 0, 0)
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+    gl.useProgram(p.p)
+    bindTex(gl, 0, T.feat, p.u('uFeat')); bindTex(gl, 1, T.shade, p.u('uShade')); bindTex(gl, 2, T.dots, p.u('uDots'))
+    gl.uniform3f(p.u('uRot'), yaw, pitch, roll)
+    gl.uniform2f(p.u('uExt'), EXT[0], EXT[1])
+    gl.uniform3f(p.u('uMorph'), sx, tp, sy)
+    gl.uniform1f(p.u('uT'), this.time); gl.uniform1f(p.u('uTwinkle'), 1)
+    gl.bindVertexArray(this.faceVao)
+    gl.drawElements(gl.TRIANGLES, this.nIdx, gl.UNSIGNED_SHORT, 0)
+    gl.disable(gl.DEPTH_TEST)
+    gl.bindVertexArray(null)
+  }
+
+  render() {
+    const gl = this.gl, s = this.s, P = this.P, T = this.T, t = this.time
+    const { ss, w, h } = this.resize()
+    // 카메라 이동·줌은 화면→논리 변환에 녹인다
+    const z = 1 / s.zoom, k = z / ss
+    const cx = W / 2 + s.camx, cy = H / 2 + s.camy
+    const vx = cx - (w * k) / 2, vy = cy - (h * k) / 2
+    const c2 = [2 / (w * k), 2 / (h * k), -1 - (2 * vx) / (w * k), -1 - (2 * vy) / (h * k)] as const
+
+    gl.disable(gl.BLEND)
+    const useFace = s.ink > 0.001 || s.amber > 0.001 || s.mag > 0.001
+    if (useFace) {
+      this.drawFace(s.yaw, s.pitch, s.roll3, s.mSx, s.mTp, s.mSy)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, this.faceT.tex)
+      gl.generateMipmap(gl.TEXTURE_2D)
+    }
+    if (this.video && s.video > 0.001) {
+      const v = this.video
+      if (!(v instanceof HTMLVideoElement) || v.readyState >= 2) {
+        gl.activeTexture(gl.TEXTURE0)
+        gl.bindTexture(gl.TEXTURE_2D, T.video)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, v)
+        gl.generateMipmap(gl.TEXTURE_2D)
+        params(gl, gl.LINEAR, gl.CLAMP_TO_EDGE, gl.LINEAR_MIPMAP_LINEAR)
+      }
+    }
+
+    /* 무대 */
+    gl.bindVertexArray(null)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.base!.fb)
+    gl.viewport(0, 0, w, h)
+    let p = P.set
+    gl.useProgram(p.p)
+    const f4 = (n: string, a: number, b: number, c: number, d: number) => gl.uniform4f(p.u(n), a, b, c, d)
+    bindTex(gl, 0, T.noise, p.u('uNoise')); bindTex(gl, 1, T.fiber, p.u('uFiber')); bindTex(gl, 2, T.lattice, p.u('uLattice'))
+    bindTex(gl, 3, T.branch, p.u('uBranch')); bindTex(gl, 4, this.faceT.tex, p.u('uFace')); bindTex(gl, 5, T.video, p.u('uVideo'))
+    f4('uView', vx, vy, k, h)
+    gl.uniform1f(p.u('uT'), t)
+    gl.uniform2f(p.u('uExt'), EXT[0], EXT[1])
+    f4('uPaper', s.px, s.py, s.pw, s.ph); f4('uPaperB', Math.min(s.pr, s.pw, s.ph), s.glow, s.wood, s.branch)
+    f4('uRoom', s.room, s.floor, s.pool, s.floorY); f4('uBeam', s.beam, s.beamW, s.beamX, s.beamDrop)
+    f4('uFaceA', s.fx, s.fy, s.fs, s.ink); f4('uFaceB', s.rev, s.amber, s.lat, s.fblur)
+    f4('uScan', s.scanY, s.scan, s.past, s.echoY)
+    const m = this.vmap
+    f4('uVid', m.ax, m.bx, m.cy, m.dy); f4('uVidB', this.video ? s.video : 0, m.expo, m.mask, 0); f4('uVidC', m.mx, m.my, 1, 0)
+    f4('uRing', s.ring, s.ringR, s.tick, s.glass); f4('uAp', s.apOpen, s.ap, s.apRot, 0)
+    f4('uMag', s.mx, s.my, s.mr, s.mag); f4('uMagB', s.mzoom, s.mamb, s.mfoc, 0)
+    f4('uRoll', s.roll, s.silk, 0, 0); f4('uSpark', s.sx, s.sy, s.sk, s.spark); f4('uSwal', s.swallow, s.swx, s.swy, 0)
+    f4('uMisc', s.lattice, s.flat, 0, 0)
+    const A = new Float32Array(40), B = new Float32Array(40)
+    let n = 0
+    for (const b of this.bl) {
+      const q = (t - b.t0) / b.dur
+      if (q <= 0 || n >= 10) continue
+      const grow = 1 - (1 - clamp(q)) ** 2.6
+      const out = t > b.out ? 1 - clamp((t - b.out) / b.outDur) : 1
+      A.set([b.x, b.y, b.r, b.dens * out * out], n * 4); B.set([grow * (0.55 + 0.45 * out), b.seed, b.core, 0], n * 4)
+      n++
+    }
+    gl.uniform4fv(p.u('uBlm'), A); gl.uniform4fv(p.u('uBlmB'), B); gl.uniform1i(p.u('uNB'), n)
+    const La = new Float32Array(32), Lg = new Float32Array(8)
+    for (let i = 0; i < 8; i++) { const q = s as unknown as Record<string, number>; La.set([q[`l${i}x`], q[`l${i}y`], q[`l${i}w`], q[`l${i}h`]], i * 4); Lg[i] = q[`l${i}g`] }
+    gl.uniform4fv(p.u('uLamp'), La); gl.uniform4fv(p.u('uLampG'), Lg)
+    const R = new Float32Array(16)
+    this.rp.forEach((r, i) => { const q = (t - r.t0) / 1.25; R.set([r.x, r.y, ease.out(clamp(q)), r.s * (1 - clamp(q))], i * 4) })
+    gl.uniform4fv(p.u('uRip'), R)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+
+    /* 입자 */
+    gl.enable(gl.BLEND)
+    const ps = ss * s.zoom
+    if (s.pearl > 0.001 && this.bustVao) {
+      p = P.pearl
+      gl.useProgram(p.p)
+      bindTex(gl, 0, T.noise, p.u('uNoise'))
+      gl.uniform4f(p.u('uView2'), c2[0], c2[1], c2[2], c2[3])
+      f4('uB', s.bx, s.by, s.bs, ps * 1.12); f4('uC', s.byaw, s.bpitch, s.gather, s.pearl)
+      gl.uniform3f(p.u('uTint'), this.tint[0], this.tint[1], this.tint[2])
+      gl.uniform1f(p.u('uT'), t); gl.uniform1f(p.u('uBeamX'), s.beamX)
+      gl.bindVertexArray(this.bustVao)
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+      f4('uD', s.rim, s.foc, s.dof, 1)
+      gl.drawArrays(gl.POINTS, 0, this.nBust)
+      gl.blendFunc(gl.ONE, gl.ONE)
+      f4('uD', s.rim, s.foc, s.dof, 0)
+      gl.drawArrays(gl.POINTS, 0, this.nBust)
+    }
+    if (s.dust > 0.001 || s.bokeh > 0.001) {
+      p = P.dust
+      gl.useProgram(p.p)
+      gl.blendFunc(gl.ONE, gl.ONE)
+      gl.uniform4f(p.u('uView2'), c2[0], c2[1], c2[2], c2[3])
+      f4('uBeam', s.beam, s.beamW, s.beamX, s.beamDrop); f4('uP', ps * 2, s.dust * (1 - s.swallow), s.bokeh, s.glow); f4('uPaper', s.px, s.py, s.pw, s.ph)
+      gl.uniform1f(p.u('uT'), t)
+      gl.bindVertexArray(this.dustVao)
+      gl.drawArrays(gl.POINTS, 0, this.nDust)
+    }
+    gl.disable(gl.BLEND)
+    gl.bindVertexArray(null)
+
+    /* 블룸 사슬 */
+    p = P.down
+    gl.useProgram(p.p)
+    let src = this.base!
+    for (const d of this.ds) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, d.fb); gl.viewport(0, 0, d.w, d.h)
+      bindTex(gl, 0, src.tex, p.u('uTex')); gl.uniform2f(p.u('uPx'), 1 / src.w, 1 / src.h)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      src = d
+    }
+    p = P.up
+    gl.useProgram(p.p)
+    for (let i = 4; i >= 0; i--) {
+      const u = this.us[i]
+      gl.bindFramebuffer(gl.FRAMEBUFFER, u.fb); gl.viewport(0, 0, u.w, u.h)
+      bindTex(gl, 0, src.tex, p.u('uTex')); bindTex(gl, 1, this.ds[i].tex, p.u('uAdd'))
+      gl.uniform2f(p.u('uPx'), 1 / src.w, 1 / src.h); gl.uniform1f(p.u('uK'), 0.92)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      src = u
+    }
+    /* 마무리 */
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.viewport(0, 0, w, h)
+    p = P.final
+    gl.useProgram(p.p)
+    bindTex(gl, 0, this.base!.tex, p.u('uTex')); bindTex(gl, 1, src.tex, p.u('uBloom')); bindTex(gl, 2, this.ds[1].tex, p.u('uD1')); bindTex(gl, 3, this.us[3].tex, p.u('uD2')); bindTex(gl, 4, T.noise, p.u('uNoise'))
+    f4('uF', s.expo, s.bloom / 3.4, s.blur, s.vig); f4('uG', s.grain, t % 97, w / h / (W / H) * 0.72, s.black)
+    gl.uniform2f(p.u('uRes'), w, h)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+  }
+  tint: [number, number, number] = [0.31, 0.56, 0.42]
+  setTint(hex: string) { const n = parseInt(hex.slice(1), 16); this.tint = [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255] }
+}
