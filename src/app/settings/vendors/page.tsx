@@ -7,6 +7,7 @@ import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import EmptyState from '@/components/ui/EmptyState';
+import InitialAvatar from '@/components/ui/InitialAvatar';
 import Sheet from '@/components/ui/Sheet';
 import { useAllTransactions } from '@/lib/storage';
 import type { Vendor } from '@/lib/types';
@@ -60,7 +61,10 @@ export default function VendorsPage() {
         {list.length === 0 ? (
           <EmptyState icon={Users} title="거래처가 없어요" />
         ) : (
-          <div className="space-y-2">
+          <div
+            className="overflow-hidden rounded-2xl py-2"
+            style={{ background: 'var(--color-card)' }}
+          >
             {list.map((v) => (
               <button
                 key={v.id}
@@ -69,22 +73,16 @@ export default function VendorsPage() {
                   setEditing(v);
                   setCreating(false);
                 }}
-                className="tap flex w-full items-center gap-3 rounded-2xl px-4 py-4 text-left"
-                style={{ background: 'var(--color-card)' }}
+                className="tap flex w-full items-center gap-3 px-5 py-3 text-left"
               >
-                <div
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full font-semibold text-white"
-                  style={{ background: v.color, fontSize: 'var(--text-base)' }}
-                >
-                  {v.name.slice(0, 1) || '?'}
-                </div>
+                <InitialAvatar name={v.name} color={v.color} />
                 <div className="min-w-0 flex-1">
                   <p
                     className="truncate"
                     style={{
                       color: 'var(--color-text-1)',
                       fontSize: 'var(--text-base)',
-                      fontWeight: 600,
+                      fontWeight: 500,
                     }}
                   >
                     {v.name}

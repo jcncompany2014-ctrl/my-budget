@@ -7,6 +7,9 @@
  *   page navigations  network-first, the saved copy when offline, on a 5xx or after 2.5 s
  *   /api/*, other origins, non-GET   untouched
  *
+ * It also shows the morning notification (api/push) and opens the screen it
+ * is about when it is tapped.
+ *
  * Plain JS on purpose: it is served as-is from /public, outside the bundler.
  */
 const VERSION = 'v3';
@@ -191,3 +194,47 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(navigate(event));
   }
 });
+
+// ─── Notifications ───
+
+// Every message must show something: a phone that sees silent ones stops delivering.
+self.addEventListener('push', (event) => {
+  let m = {};
+  try {
+    m = event.data?.json() ?? {};
+  } catch {
+    // Shown with the app's name alone.
+  }
+  event.waitUntil(
+    self.registration.showNotification(m.title || '가계부', {
+      body: m.body || '',
+      icon: '/icon-192.png',
+      // The same day's message sent twice replaces itself.
+      tag: m.tag || 'budget',
+      data: { href: m.href },
+    }),
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const href = event.notification.data?.href;
+  // Only a screen of this app.
+  const url = new URL(typeof href === 'string' ? href : '/', self.location.origin);
+  const path = url.origin === self.location.origin ? url.pathname + url.search : '/';
+  event.waitUntil(openScreen(path));
+});
+
+/** In the app that is already open when it answers, else by loading the screen. */
+async function openScreen(path) {
+  const [open] = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  if (!open) return self.clients.openWindow(path);
+  await open.focus().catch(() => {});
+  const heard = await new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => resolve(true);
+    open.postMessage({ type: 'open', href: path }, [channel.port2]);
+    setTimeout(() => resolve(false), 1500);
+  });
+  if (!heard) await open.navigate(path).catch(() => self.clients.openWindow(path));
+}

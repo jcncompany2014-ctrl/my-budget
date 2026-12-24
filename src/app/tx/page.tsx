@@ -399,6 +399,21 @@ function TxDetailPage() {
                 ? '사업 대납 · 채무'
                 : `${cat?.name ?? '기타'}${transfer ? ' · 이체' : ''}`}
             </p>
+          ) : item.splits && item.splits.length > 0 ? (
+            // Its parts are listed below; which is which is changed on the edit screen.
+            <Link
+              href={`/tx/edit?id=${item.id}`}
+              className="tap flex h-9 items-center gap-0.5 rounded-full pl-3.5 pr-2"
+              style={{
+                background: 'var(--color-card)',
+                color: 'var(--color-text-2)',
+                fontSize: 'var(--text-sm)',
+                fontWeight: 600,
+              }}
+            >
+              {item.splits.length}개로 나눔
+              <ChevronRight size={15} strokeWidth={2.6} color="var(--color-text-3)" />
+            </Link>
           ) : (
             <button
               type="button"
@@ -438,6 +453,22 @@ function TxDetailPage() {
         className="mx-4 overflow-hidden rounded-2xl"
         style={{ background: 'var(--color-card)' }}
       >
+        {item.splits?.map((part, i) => (
+          <Row
+            // Parts are only ever replaced as a whole, on the edit screen.
+            key={i}
+            label={
+              <span className="flex min-w-0 items-center gap-2.5">
+                <CategoryIcon catId={part.cat} size={24} />
+                <span className="truncate" style={{ color: 'var(--color-text-1)' }}>
+                  {CATEGORIES[part.cat]?.name ?? '기타'}
+                  {part.memo ? ` · ${part.memo}` : ''}
+                </span>
+              </span>
+            }
+            value={`${fmt(part.amount)}원`}
+          />
+        ))}
         <Row label="날짜" value={fmtDate(item.date)} />
         <Row label="시간" value={fmtTime(item.date)} />
         {transfer ? (
@@ -768,13 +799,13 @@ function InstallmentSheet({
   );
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+function Row({ label, value }: { label: React.ReactNode; value: string }) {
   return (
-    <div className="flex items-center justify-between px-5 py-4">
-      <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
+    <div className="flex items-center justify-between gap-3 px-5 py-4">
+      <span className="min-w-0 text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
         {label}
       </span>
-      <span className="text-sm font-medium" style={{ color: 'var(--color-text-1)' }}>
+      <span className="tnum shrink-0 text-sm font-medium" style={{ color: 'var(--color-text-1)' }}>
         {value}
       </span>
     </div>

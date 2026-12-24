@@ -262,7 +262,8 @@ export function backupUnusable(st: Pick<ServerBackupState, 'lastError' | 'streak
   return st.lastError === 'http-503' && (st.streak ?? 1) >= 2;
 }
 
-function deviceId(key: string): string {
+/** This installation's id: its backups and its notifications are filed under it. */
+export function deviceId(key: string): string {
   const st = stateFor(key);
   if (st.device) return st.device;
   const bytes = crypto.getRandomValues(new Uint8Array(8));

@@ -309,7 +309,7 @@ describe('돈의 골격 · the other rows', () => {
   it('personal loans only, with the payoff month', () => {
     expect(find(computeSkeleton(input()).rows, 'debt')).toMatchObject({
       value: '2,232만',
-      sub: '자동차 할부 · 2031.04 완납',
+      sub: '자동차 할부 · 2031년 4월 완납',
     });
   });
 

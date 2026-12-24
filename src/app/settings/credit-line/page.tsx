@@ -165,14 +165,14 @@ export default function CreditLinePage() {
                       <p
                         className="tnum tracking-tight"
                         style={{
-                          color: 'var(--color-danger-ink)',
+                          color: 'var(--color-text-1)',
                           fontSize: 'var(--text-lg)',
                           fontWeight: 700,
                           letterSpacing: '-0.025em',
                           lineHeight: 1.1,
                         }}
                       >
-                        −{fmt(l.used)}
+                        {fmt(l.used)}원
                       </p>
                       <p
                         className="tnum mt-0.5"

@@ -91,8 +91,14 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       // A half-filled entry form keeps its state; everything else redraws.
       if (!fullscreen.current) setDay(now);
     };
+    // Going back to an earlier page load brings that page back as it was left,
+    // with the ledger it had read then — possibly older than what is saved now.
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) window.location.reload();
+      else onResume();
+    };
     document.addEventListener('visibilitychange', onResume);
-    window.addEventListener('pageshow', onResume);
+    window.addEventListener('pageshow', onShow);
 
     // A write that did not fit must never pass silently — the change is not saved.
     let lastWarned = 0;
@@ -105,7 +111,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
     return () => {
       document.removeEventListener('visibilitychange', onResume);
-      window.removeEventListener('pageshow', onResume);
+      window.removeEventListener('pageshow', onShow);
       window.removeEventListener(STORAGE_FULL_EVENT, onFull);
     };
   }, [toast]);

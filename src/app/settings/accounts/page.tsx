@@ -724,7 +724,7 @@ function AccountEditor({
       )}
 
       <Field label="색상">
-        <div className="flex flex-wrap gap-2">
+        <div className="grid grid-cols-8 justify-items-center gap-1">
           {COLORS.map((c) => {
             const sel = draft.color === c;
             return (
@@ -732,7 +732,7 @@ function AccountEditor({
                 key={c}
                 type="button"
                 onClick={() => setDraft({ ...draft, color: c })}
-                className="tap h-10 w-10 rounded-full"
+                className="tap h-9 w-9 rounded-full"
                 style={{
                   background: c,
                   boxShadow: sel ? `0 0 0 2px var(--color-card), 0 0 0 5px ${c}33` : 'none',

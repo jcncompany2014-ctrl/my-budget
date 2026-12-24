@@ -783,7 +783,7 @@ function MissingChip({ label = '조건 미입력' }: { label?: string }) {
 
 const SHOWN = 12;
 const shortDate = (d: Date) =>
-  `${String(d.getFullYear()).slice(2)}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
+  `${String(d.getFullYear()).slice(2)}/${d.getMonth() + 1}/${d.getDate()}`;
 
 /** 상환 일정 from the terms as edited: 날짜 · 이자 · 원금 · 잔액, the first 12 and then all. */
 function ScheduleTable({ loan }: { loan: Loan }) {

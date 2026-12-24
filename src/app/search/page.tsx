@@ -7,6 +7,7 @@ import Highlight from '@/components/Highlight';
 import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import { useMode } from '@/components/ModeProvider';
 import TopBar from '@/components/TopBar';
+import CardSection from '@/components/ui/CardSection';
 import EmptyState from '@/components/ui/EmptyState';
 import Pill from '@/components/ui/Pill';
 import Section from '@/components/ui/Section';
@@ -398,26 +399,24 @@ export default function SearchPage() {
       )}
 
       {!query && !minAmount && !maxAmount && !catFilter && !accFilter && datePreset === 'all' && (
-        <Section title="최근 소비처">
-          <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
-            {recentMerchants.map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setQuery(m)}
-                className="tap flex min-h-12 w-full items-center gap-3 px-5 text-left"
-                style={{
-                  color: 'var(--color-text-1)',
-                  fontSize: 'var(--text-base)',
-                  fontWeight: 500,
-                }}
-              >
-                <History size={18} strokeWidth={2} color="var(--color-text-4)" aria-hidden />
-                <span className="min-w-0 truncate">{m}</span>
-              </button>
-            ))}
-          </div>
-        </Section>
+        <CardSection title="최근 소비처" rows last>
+          {recentMerchants.map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setQuery(m)}
+              className="tap flex min-h-12 w-full items-center gap-3 px-5 text-left"
+              style={{
+                color: 'var(--color-text-1)',
+                fontSize: 'var(--text-base)',
+                fontWeight: 500,
+              }}
+            >
+              <History size={18} strokeWidth={2} color="var(--color-text-4)" aria-hidden />
+              <span className="min-w-0 truncate">{m}</span>
+            </button>
+          ))}
+        </CardSection>
       )}
 
       {(query || minAmount || maxAmount || catFilter || accFilter || datePreset !== 'all') && (

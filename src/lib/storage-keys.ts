@@ -35,6 +35,8 @@ export const KEYS = {
   principles: 'asset/principles/v1',
   // Device-local: next actions hidden for the month (lib/next-actions.ts)
   hiddenActions: 'asset/hidden-actions/v1',
+  // Device-local: morning notifications on this phone (lib/push.ts)
+  push: 'asset/push/v1',
   // Card-notification auto-record (iPhone Shortcut → /api/inbox)
   inboxKey: 'asset/inbox-key/v1',
   inboxLog: 'asset/inbox-log/v1',

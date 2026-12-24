@@ -27,6 +27,13 @@ type Props = {
 
 const fmtTime = localTimeHHMM;
 
+const LOAN_HALF: Record<string, string> = {
+  loan_payment: '이자',
+  biz_interest: '이자',
+  loan_principal: '원금',
+  biz_loan_principal: '원금',
+};
+
 // Long-press threshold — iOS-ish feel
 const LONG_PRESS_MS = 420;
 
@@ -41,7 +48,10 @@ function TxRow({ tx, showTime, showDate, showAccount, compact, into }: Props) {
   const isTransfer = isTransferCategory(tx.cat) || !!tx.transferPairId;
   // "카드대금 → 아멕스 그린": what it was is the title, where it went goes underneath.
   const halves = isTransfer ? splitTransferName(tx.merchant) : null;
-  const title = halves ? halves.title || '이체' : tx.merchant;
+  const way = halves ? `${halves.out ? '→' : '←'} ${halves.other}` : '';
+  // A plain "이체 → 토스뱅크" has only the account to say: that is its title.
+  const plain = !!halves && (!halves.title || halves.title === '이체');
+  const title = halves ? (plain ? way : halves.title) : tx.merchant;
 
   // "정기결제 (자동)" says one thing here: nobody typed it — so its time says nothing.
   const auto = !!tx.memo?.endsWith('(자동)');
@@ -51,8 +61,11 @@ function TxRow({ tx, showTime, showDate, showAccount, compact, into }: Props) {
   ].filter(Boolean);
   const subtitleParts: string[] = when.length > 0 ? [when.join(' ')] : [];
   if (!showTime && !showDate && !showAccount) subtitleParts.push(cat?.name ?? '기타');
-  if (halves) {
-    const way = `${halves.out ? '→' : '←'} ${halves.other}`;
+  // A loan payment is two rows under one name, told apart only here.
+  const half = LOAN_HALF[tx.cat];
+  if (half) subtitleParts.push(half);
+  if (plain) subtitleParts.push('이체');
+  else if (halves) {
     // "12/22 → 카카오뱅크": the arrow is separator enough.
     if (subtitleParts.length > 0) subtitleParts[0] += ` ${way}`;
     else subtitleParts.push(way);

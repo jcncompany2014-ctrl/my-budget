@@ -8,12 +8,14 @@ import { useMode } from '@/components/ModeProvider';
 import { SkeletonHome } from '@/components/Skeleton';
 import TopBar from '@/components/TopBar';
 import TxRow from '@/components/TxRow';
+import CardSection from '@/components/ui/CardSection';
 import CardTitle from '@/components/ui/CardTitle';
 import EmptyState from '@/components/ui/EmptyState';
 import Hero from '@/components/ui/Hero';
 import MonthBars from '@/components/ui/MonthBars';
 import { findBrand } from '@/lib/brands';
 import { CATEGORIES } from '@/lib/categories';
+import { localDayKey, slashDay } from '@/lib/dates';
 import { flowOf } from '@/lib/flow';
 import { fmt } from '@/lib/format';
 import { useAllTransactions } from '@/lib/storage';
@@ -153,22 +155,19 @@ function MerchantPage() {
       )}
 
       {/* Transaction list */}
-      <section className="px-5 pb-10 pt-1">
-        <div className="mb-2 px-1">
-          <CardTitle
-            className=""
-            right={
-              stats.firstDate ? `${fmtFirst(stats.firstDate)}부터 ${list.length}건` : undefined
-            }
-          >
-            거래
-          </CardTitle>
-        </div>
-        <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
-          {list.slice(0, 50).map((t: Transaction) => (
-            <TxRow key={t.id} tx={t} showDate showTime />
-          ))}
-        </div>
+      <CardSection
+        title="거래"
+        rows
+        last
+        right={
+          stats.firstDate
+            ? `${slashDay(localDayKey(stats.firstDate))}부터 ${list.length}건`
+            : undefined
+        }
+      >
+        {list.slice(0, 50).map((t: Transaction) => (
+          <TxRow key={t.id} tx={t} showDate showTime />
+        ))}
         {list.length > 50 && (
           <p
             className="mt-3 text-center"
@@ -177,10 +176,7 @@ function MerchantPage() {
             {list.length - 50}건 더 있어요 (최근 50건만 표시)
           </p>
         )}
-      </section>
+      </CardSection>
     </>
   );
 }
-
-/** '2026.9.2' */
-const fmtFirst = (d: Date) => `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`;

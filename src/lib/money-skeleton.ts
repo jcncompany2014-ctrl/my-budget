@@ -10,7 +10,7 @@ import {
   REST_KEY,
 } from '@/lib/budgets';
 import { dailyAllowance, fixedCosts } from '@/lib/daily-allowance';
-import { localDayKey, parseLocalDay } from '@/lib/dates';
+import { localDayKey, monthWord, parseLocalDay } from '@/lib/dates';
 import { emergencyFund, floorMonths } from '@/lib/emergency';
 import { flowOf } from '@/lib/flow';
 import { fmtShort, pctOf } from '@/lib/format';
@@ -108,8 +108,6 @@ export function inMan(won: number): string {
 }
 
 const manPair = (a: number, b: number) => `${inMan(a)}/${inMan(b)}만`;
-
-const pad2 = (n: number) => String(n).padStart(2, '0');
 
 const toDay = (s: string | undefined): Date | null => {
   if (!s) return null;
@@ -459,7 +457,7 @@ const payoffMonth = (l: Loan): string | null => {
     if (start && l.termMonths > 0)
       d = new Date(start.getFullYear(), start.getMonth() + l.termMonths, 1);
   }
-  return d ? `${d.getFullYear()}.${pad2(d.getMonth() + 1)}` : null;
+  return d ? monthWord(d) : null;
 };
 
 /** Personal loans: what is left and when it is paid off. */

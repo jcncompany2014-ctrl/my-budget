@@ -126,8 +126,7 @@ export default function VatPanel() {
                 marginTop: 2,
               }}
             >
-              {first.getMonth() + 1}.{first.getDate()}–{last.getMonth() + 1}.{last.getDate()} · 신고{' '}
-              {md(period.due)}
+              {md(first)}~{md(last)} · 신고 {md(period.due)}
               {days >= 0 ? ` (${dDay(days)})` : ''}
             </p>
           </div>

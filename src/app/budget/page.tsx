@@ -190,14 +190,18 @@ function PlanCard({
           {switcher}
         </div>
         <p
-          className="tnum mt-1 tracking-tight"
-          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-2xl)', fontWeight: 700 }}
+          className="tnum mt-1"
+          style={{
+            color: 'var(--color-text-1)',
+            fontSize: 34,
+            fontWeight: 700,
+            letterSpacing: '-0.03em',
+            lineHeight: 1.2,
+          }}
         >
           {has ? fmt(plan.total) : '—'}
           {has && (
-            <span
-              style={{ fontSize: 'var(--text-lg)', marginLeft: 2, color: 'var(--color-text-3)' }}
-            >
+            <span className="ml-0.5" style={{ fontSize: 'var(--text-lg)', letterSpacing: 0 }}>
               원
             </span>
           )}

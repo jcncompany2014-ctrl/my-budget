@@ -9,6 +9,7 @@ import TopBar from '@/components/TopBar';
 import CardSection from '@/components/ui/CardSection';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Hero from '@/components/ui/Hero';
+import ListCard from '@/components/ui/ListCard';
 import { useAllAccounts } from '@/lib/accounts';
 import { todayKey } from '@/lib/dates';
 import { fmt, fmtShort } from '@/lib/format';
@@ -167,17 +168,18 @@ export default function SubscriptionsPage() {
       />
 
       {active.length > 0 && (
-        <section className="space-y-2 px-5 pb-3">
-          {active.map((r) => (
-            <SubscriptionCard
+        <ListCard>
+          {active.map((r, i) => (
+            <SubscriptionRow
               key={r.item.id}
               r={r}
+              first={i === 0}
               accountName={accountName(r.item.acc)}
               onKeep={() => keep(r)}
               onCancel={() => setCancelling(r)}
             />
           ))}
-        </section>
+        </ListCard>
       )}
 
       {shownFound.length > 0 && (
@@ -298,13 +300,15 @@ export default function SubscriptionsPage() {
   );
 }
 
-function SubscriptionCard({
+function SubscriptionRow({
   r,
+  first,
   accountName,
   onKeep,
   onCancel,
 }: {
   r: SubscriptionReview;
+  first: boolean;
   accountName?: string;
   onKeep: () => void;
   onCancel: () => void;
@@ -312,7 +316,10 @@ function SubscriptionCard({
   const { item, last, daysUntil } = r;
   const soon = daysUntil !== null && daysUntil <= 3;
   return (
-    <div className="rounded-2xl px-4 py-3" style={{ background: 'var(--color-card)' }}>
+    <div
+      className="mx-5 py-3.5"
+      style={{ borderTop: first ? 'none' : '1px solid var(--color-divider)' }}
+    >
       <div className="flex items-center gap-3">
         <MerchantAvatar merchant={item.name} catId={item.cat} size={40} />
         <div className="min-w-0 flex-1">

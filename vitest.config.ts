@@ -11,5 +11,7 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts'],
     setupFiles: ['./src/test/setup.ts'],
+    // The first import of a whole screen takes seconds while other work runs beside it.
+    testTimeout: 20_000,
   },
 });

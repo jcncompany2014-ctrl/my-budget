@@ -7,6 +7,7 @@ import { Suspense, useMemo, useRef, useState } from 'react';
 import BankIcon from '@/components/icons/BankIcon';
 import CardIcon from '@/components/icons/CardIcon';
 import CategoryIcon from '@/components/icons/CategoryIcon';
+import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import Money from '@/components/Money';
 import { SkeletonHome } from '@/components/Skeleton';
 import { useToast } from '@/components/Toast';
@@ -24,7 +25,7 @@ import {
   storedBalance,
 } from '@/lib/balance-check';
 import { REST_KEY, useLedgerBudgets } from '@/lib/budgets';
-import { daysUntilKey, localDayKey } from '@/lib/dates';
+import { daysUntilKey, localDayKey, monthWord, slashDay } from '@/lib/dates';
 import { selfName } from '@/lib/five-selves';
 import { fmt, fmtShort } from '@/lib/format';
 import { holdsReady, useHolds } from '@/lib/holds';
@@ -92,10 +93,6 @@ const REVIEW_ITEMS = [
 type ReviewKey = (typeof REVIEW_ITEMS)[number]['key'];
 
 const shortDay = (d: Date) => `${d.getMonth() + 1}월 ${d.getDate()}일`;
-const shortKey = (key: string) => {
-  const [y, m, d] = key.split('-').map(Number);
-  return y && m && d ? `${y}.${m}.${d}` : key;
-};
 
 function CheckPage() {
   const params = useSearchParams();
@@ -453,7 +450,7 @@ function CheckPage() {
                 <div className="space-y-3">
                   {subChoices.map(({ r, monthly }) => (
                     <div key={r.id} className="flex items-center gap-3">
-                      <CategoryIcon catId={r.cat} size={32} />
+                      <MerchantAvatar merchant={r.name} catId={r.cat} size={36} />
                       <div className="min-w-0 flex-1">
                         <p
                           className="truncate"
@@ -506,13 +503,13 @@ function CheckPage() {
                     >
                       {[
                         lentNext.since && !lentNext.account.promisedAt
-                          ? `${shortKey(lentNext.since)} 빌려줌`
+                          ? `${slashDay(lentNext.since)} 빌려줌`
                           : null,
                         lentNext.account.promisedAt
-                          ? `약속 ${shortKey(lentNext.account.promisedAt)}`
+                          ? `약속 ${slashDay(lentNext.account.promisedAt)}`
                           : null,
                         lentNext.account.checkedAt
-                          ? `확인 ${shortKey(localDayKey(lentNext.account.checkedAt))}`
+                          ? `확인 ${slashDay(localDayKey(lentNext.account.checkedAt))}`
                           : null,
                       ]
                         .filter(Boolean)
@@ -1046,7 +1043,7 @@ function Review({
       facts.owing.length > 0
         ? facts.owing.map(
             (l) =>
-              `${l.name} ${fmtShort(l.remaining)}${l.rate > 0 ? ` · ${l.rate}%` : ''}${l.dueDate ? ` · ~${l.dueDate.slice(2, 7).replace('-', '.')}` : ''}`,
+              `${l.name} ${fmtShort(l.remaining)}${l.rate > 0 ? ` · ${l.rate}%` : ''}${l.dueDate ? ` · ${monthWord(l.dueDate)}까지` : ''}`,
           )
         : ['대출 없음'],
     cards:
@@ -1059,7 +1056,7 @@ function Review({
       facts.lent.length > 0
         ? facts.lent.map(
             (a) =>
-              `${a.name} ${fmtShort(a.balance)}원${a.promisedAt ? ` · 약속 ${shortKey(a.promisedAt)}` : ''}`,
+              `${a.name} ${fmtShort(a.balance)}원${a.promisedAt ? ` · 약속 ${slashDay(a.promisedAt)}` : ''}`,
           )
         : ['빌려준 돈 없음'],
   };

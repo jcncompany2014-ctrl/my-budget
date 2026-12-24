@@ -12,6 +12,7 @@ import { SkeletonHome } from '@/components/Skeleton';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import CardSection from '@/components/ui/CardSection';
+import Dotted from '@/components/ui/Dotted';
 import EmptyState from '@/components/ui/EmptyState';
 import { IconDisplay } from '@/components/ui/IconPicker';
 import Sheet from '@/components/ui/Sheet';
@@ -31,7 +32,7 @@ import { businessCashNow } from '@/lib/biz-forecast';
 import { DEPRECIATION_YEARS, pnlByMonth } from '@/lib/biz-pnl';
 import { nextBill } from '@/lib/card-billing';
 import { computeMonthlyInterest, useCreditLines } from '@/lib/credit-lines';
-import { daysUntilKey, localDayKey } from '@/lib/dates';
+import { daysUntilKey, localDayKey, monthWord } from '@/lib/dates';
 import { fmt, fmtShort, pctOf } from '@/lib/format';
 import { useInvestments } from '@/lib/investments';
 import { loanOutlook, useLoans } from '@/lib/loans';
@@ -75,7 +76,6 @@ import { useOwnerOwed } from '@/lib/use-reimburse';
 /* ─── Small formatters ─────────────────────────────────────────────────── */
 
 const md = (d: Date) => `${d.getMonth() + 1}/${d.getDate()}`;
-const ym = (d: Date) => `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}`;
 /** '약 39만' — or exact won below 1만. */
 const approx = (won: number) => (Math.abs(won) >= 10_000 ? `약 ${fmtShort(won)}` : `${fmt(won)}원`);
 /** 'N만' with thousands separators, for value/target pairs ('690/1,000만'). */
@@ -819,7 +819,7 @@ function CardRow({
   const note = waiting
     ? '결제 계좌를 다시 골라 주세요'
     : bill
-      ? `${md(bill.payDate)} 결제 ${bill.closed ? '' : '· 지금 '}${fmt(bill.amount)}원${
+      ? `${md(bill.payDate)} 결제${bill.closed ? ' ' : ' · 지금 '}${fmt(bill.amount)}원${
           bill.installmentLeft > 0 ? ` · 남은 할부 ${fmtShort(bill.installmentLeft)}` : ''
         }`
       : undefined;
@@ -850,14 +850,14 @@ function LoanRow({ loan, waiting }: { loan: Loan; waiting: boolean }) {
     if (o.grace) {
       line1 = `이자 ${md(n.date)} · ${approx(n.interest)}`;
       const after = o.grace.after;
-      line2 = `거치 ~${o.grace.until.slice(0, 4)}.${o.grace.until.slice(5, 7)}${
-        after ? ` → 이후 ${per(o.every)} ${approx(after.interest + after.principal)}` : ''
+      line2 = `거치 ${monthWord(o.grace.until)}까지${
+        after ? ` · 이후 ${per(o.every)} ${approx(after.interest + after.principal)}` : ''
       }`;
     } else {
       line1 = `다음 ${md(n.date)} ${fmt(n.interest + n.principal)}원`;
       line2 =
         o.payoff && o.count !== null && o.interestLeft !== null
-          ? `완납 ${ym(o.payoff)} · 이자 ${approx(o.interestLeft)} 남음`
+          ? `완납 ${monthWord(o.payoff)} · 이자 ${approx(o.interestLeft)} 남음`
           : '완납 —';
     }
   }
@@ -878,7 +878,7 @@ function LoanRow({ loan, waiting }: { loan: Loan; waiting: boolean }) {
           {o?.missing && <Chip>조건 미입력</Chip>}
         </p>
         <p className="tnum break-keep" style={subStyle}>
-          {line1}
+          <Dotted text={line1} />
         </p>
         {waiting ? (
           <p className="truncate" style={warnStyle}>
@@ -887,7 +887,7 @@ function LoanRow({ loan, waiting }: { loan: Loan; waiting: boolean }) {
         ) : (
           line2 && (
             <p className="tnum break-keep" style={noteStyle}>
-              {line2}
+              <Dotted text={line2} />
             </p>
           )
         )}
@@ -960,7 +960,7 @@ function ReimburseCard({
           {flag && <Chip>{flag}</Chip>}
         </p>
         <p className="tnum break-keep" style={subStyle}>
-          {ownerOwedLine(owed)}
+          <Dotted text={ownerOwedLine(owed)} />
         </p>
       </div>
       <Money
@@ -1378,7 +1378,7 @@ function AccountCard({
         </p>
         {note && (
           <p className="tnum break-keep" style={warn ? warnStyle : noteStyle}>
-            {note}
+            <Dotted text={note} />
           </p>
         )}
       </div>

@@ -13,6 +13,7 @@ import TopBar from '@/components/TopBar';
 import BarList from '@/components/ui/BarList';
 import CardSection from '@/components/ui/CardSection';
 import CardTitle from '@/components/ui/CardTitle';
+import Dotted from '@/components/ui/Dotted';
 import Hero from '@/components/ui/Hero';
 import MonthPairs from '@/components/ui/MonthPairs';
 import Segmented from '@/components/ui/Segmented';
@@ -150,15 +151,18 @@ export default function StatsPage() {
           period === 'week' ? undefined : thinPace ? (
             `${pace.today}일 중 ${recordedDays}일만 기록됐어요`
           ) : (
-            <>
-              {pace.deltaPct !== null && (
-                <>
-                  지난달 이맘때보다 {fmtShort(Math.abs(pace.diff))}
-                  {Math.abs(pace.diff) < 10_000 ? '원' : ''} {pace.diff <= 0 ? '덜' : '더'} 썼어요 ·{' '}
-                </>
-              )}
-              이대로면 월말 {fmtShort(pace.projection)}
-            </>
+            <Dotted
+              facts={[
+                ...(pace.deltaPct !== null
+                  ? [
+                      `지난달 이맘때보다 ${fmtShort(Math.abs(pace.diff))}${
+                        Math.abs(pace.diff) < 10_000 ? '원' : ''
+                      } ${pace.diff <= 0 ? '덜' : '더'} 썼어요`,
+                    ]
+                  : []),
+                `이대로면 월말 ${fmtShort(pace.projection)}`,
+              ]}
+            />
           )
         }
       >
@@ -500,18 +504,17 @@ function PatternRow({ p, spendWord }: { p: SpendingPattern; spendWord: string })
 
   if (p.kind === 'weekday-category') {
     const name = CATEGORIES[p.cat]?.name ?? p.cat;
-    const ratio = p.ratio >= 10 ? Math.round(p.ratio).toString() : p.ratio.toFixed(1);
     icon = <CategoryIcon catId={p.cat} size={32} />;
     body = (
       <>
-        <span style={strong}>{WEEKDAY_LABEL(p.weekday)}요일</span> {name} {spendWord}이 다른 요일의{' '}
+        {name} {spendWord}의{' '}
         <span className="tnum" style={strong}>
-          {ratio}배
+          {Math.round(p.share * 100)}%
         </span>
+        가 <span style={strong}>{WEEKDAY_LABEL(p.weekday)}요일</span>에 나가요
       </>
     );
   } else if (p.kind === 'weekend-vs-weekday') {
-    const more = p.deltaPct > 0;
     icon = (
       <span
         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
@@ -522,11 +525,14 @@ function PatternRow({ p, spendWord }: { p: SpendingPattern; spendWord: string })
     );
     body = (
       <>
-        주말 하루{' '}
+        하루 평균 주말{' '}
         <span className="tnum" style={strong}>
-          {fmt(Math.abs(p.weekendAvg - p.weekdayAvg))}원
-        </span>{' '}
-        {more ? '더' : '덜'} · 평일 하루 {fmt(p.weekdayAvg)}원
+          {fmtShort(p.weekendAvg)}
+        </span>
+        , 평일{' '}
+        <span className="tnum" style={strong}>
+          {fmtShort(p.weekdayAvg)}
+        </span>
       </>
     );
   } else {
@@ -546,11 +552,11 @@ function PatternRow({ p, spendWord }: { p: SpendingPattern; spendWord: string })
     );
     body = (
       <>
-        {name} {spendWord} 두 달 전 대비{' '}
+        {name} {spendWord}이 두 달 사이{' '}
         <span className="tnum" style={strong}>
-          {up ? '+' : '−'}
-          {Math.abs(p.deltaPct)}%
+          {fmtShort(p.firstMonthAvg)} → {fmtShort(p.lastMonthAvg)}
         </span>
+        {up ? '으로 늘었어요' : '으로 줄었어요'}
       </>
     );
   }

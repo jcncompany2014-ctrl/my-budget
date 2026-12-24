@@ -707,12 +707,12 @@ function Editor({
                   fontWeight: 600,
                 }}
               >
-                {auto ? '자동 시세 사용 중' : '수동 평가액 입력'}
+                자동 시세
               </p>
               <p
                 style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 2 }}
               >
-                {auto ? (quoteId ? `소스: ${quoteId}` : '티커 없음') : '시세 수동 관리'}
+                {auto ? (quoteId ? sourceName(quoteId) : '티커 없음') : '꺼짐 · 평가액 직접 입력'}
               </p>
             </div>
             <Switch on={auto} />
@@ -1029,3 +1029,11 @@ function Switch({ on }: { on: boolean }) {
     </span>
   );
 }
+
+/** Where a price comes from, by name. */
+const sourceName = (quoteId: string) =>
+  quoteId.startsWith('upbit:')
+    ? '업비트'
+    : quoteId.startsWith('binance:')
+      ? '바이낸스'
+      : '야후 파이낸스';

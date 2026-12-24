@@ -1,11 +1,11 @@
 'use client';
 
 import {
-  ArrowDownLeft,
   ArrowLeftRight,
   BadgeCheck,
   Banknote,
   BarChart3,
+  Bell,
   BellRing,
   CalendarClock,
   ChartPie,
@@ -13,6 +13,7 @@ import {
   CloudDownload,
   CloudUpload,
   CreditCard,
+  Download,
   FileInput,
   FileSpreadsheet,
   Gauge,
@@ -49,10 +50,11 @@ import { clearAll, downloadBackup, importBackup, unreadableRows } from '@/lib/ba
 import { cloudSyncConfigured } from '@/lib/cloud-sync';
 import { downloadCSV, transactionsToCSV } from '@/lib/csv';
 import { parseTransactionsCSV } from '@/lib/csv-import';
-import { localDayKey } from '@/lib/dates';
+import { localDayKey, rowDate, slashDay } from '@/lib/dates';
 import { useFavorites } from '@/lib/favorites';
 import { holdsReady, useHolds } from '@/lib/holds';
 import { useInboxKey } from '@/lib/inbox';
+import { pushAvailable, turnPushOff, turnPushOn, usePushState } from '@/lib/push';
 import {
   claimServerBackup,
   describeBackup,
@@ -92,6 +94,10 @@ export default function SettingsPage() {
   const [serverPick, setServerPick] = useState<ServerBackupMeta | null>(null);
   const [heldOpen, setHeldOpen] = useState(false);
   const [offOpen, setOffOpen] = useState(false);
+  const { value: push } = usePushState();
+  // Known only on the phone itself, so read after mount.
+  const [pushShown, setPushShown] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
 
   const { items: favorites } = useFavorites();
   const { items: holds } = useHolds();
@@ -105,6 +111,7 @@ export default function SettingsPage() {
   useEffect(() => {
     setStorageBytes(localStorageBytes());
     setLastBackup(lastAutoBackupAt());
+    setPushShown(pushAvailable());
   }, []);
 
   const openServerBackups = async () => {
@@ -210,6 +217,19 @@ export default function SettingsPage() {
     }
   };
 
+  const togglePush = async () => {
+    if (pushBusy) return;
+    setPushBusy(true);
+    if (push.on) {
+      await turnPushOff();
+    } else {
+      const r = await turnPushOn();
+      if (r === 'denied') toast.show('휴대폰 설정에서 이 앱의 알림을 허용해 주세요', 'error');
+      else if (r === 'failed') toast.show('알림을 켜지 못했어요', 'error');
+    }
+    setPushBusy(false);
+  };
+
   const full = storageBytes / STORAGE_LIMIT_BYTES;
 
   return (
@@ -239,6 +259,7 @@ export default function SettingsPage() {
       </Section>
 
       <Section title="기록">
+        <Row icon={Search} label="검색" onClick={go('/search')} />
         <Row
           icon={BellRing}
           label="카드 알림 자동 기록"
@@ -313,7 +334,7 @@ export default function SettingsPage() {
             icon={RefreshCw}
             label="자동 백업"
             subtitle={
-              lastBackup ? `이 기기 · 최근 ${lastBackup.toLocaleDateString('ko-KR')}` : '아직 없음'
+              lastBackup ? `이 기기 · 최근 ${rowDate(lastBackup.toISOString())}` : '아직 없음'
             }
             right={<State text="매주" on />}
             onClick={lastBackup ? () => setConfirming('restore-auto') : undefined}
@@ -326,11 +347,7 @@ export default function SettingsPage() {
             if (await downloadBackup()) toast.show('백업 파일을 저장했어요', 'success');
           }}
         />
-        <Row
-          icon={ArrowDownLeft}
-          label="백업 파일로 복원"
-          onClick={() => fileInput.current?.click()}
-        />
+        <Row icon={Download} label="백업 파일로 복원" onClick={() => fileInput.current?.click()} />
         <input
           ref={fileInput}
           type="file"
@@ -377,18 +394,34 @@ export default function SettingsPage() {
         </Section>
       )}
 
-      <Section title="앱">
-        {cloudSyncConfigured() && (
-          <Row icon={Sparkles} label="Claude 연결" onClick={go('/settings/claude')} />
-        )}
-        <Row icon={Search} label="검색" onClick={go('/search')} />
-      </Section>
+      {(cloudSyncConfigured() || (pushShown && inboxOn)) && (
+        <Section title="앱">
+          {pushShown && inboxOn && (
+            <Row
+              icon={Bell}
+              label="아침 알림"
+              subtitle={
+                !push.on
+                  ? '꺼짐'
+                  : push.next
+                    ? `다음 ${slashDay(push.next.day)} · ${push.next.title}`
+                    : '예정된 알림 없음'
+              }
+              right={<MiniSwitch on={!!push.on} />}
+              onClick={() => void togglePush()}
+            />
+          )}
+          {cloudSyncConfigured() && (
+            <Row icon={Sparkles} label="Claude 연결" onClick={go('/settings/claude')} />
+          )}
+        </Section>
+      )}
       <div className="h-6" />
 
       <ConfirmDialog
         open={confirming === 'reset'}
         title="모든 데이터를 초기화할까요?"
-        description="거래·계좌·예산과 카드 알림 주소가 지워져요. 지우기 직전 상태는 이 기기에 남겨 둬서 '자동 백업으로 되돌리기'로 살릴 수 있어요."
+        description="거래·계좌·예산과 카드 알림 주소가 지워져요. 지우기 직전 상태는 이 기기에 남아서, '자동 백업'을 누르면 되돌릴 수 있어요."
         confirmLabel="초기화"
         danger
         onCancel={() => setConfirming(null)}
@@ -398,6 +431,8 @@ export default function SettingsPage() {
             toast.show('되돌릴 백업을 만들지 못해서 지우지 않았어요', 'error');
             return;
           }
+          // Its server copy goes too: a phone without a ledger has nothing to be told.
+          void turnPushOff();
           clearAll();
           window.location.replace('/');
         }}

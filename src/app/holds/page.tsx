@@ -6,10 +6,11 @@ import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import { useMode } from '@/components/ModeProvider';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
-import CardTitle from '@/components/ui/CardTitle';
+import CardSection from '@/components/ui/CardSection';
 import Hero from '@/components/ui/Hero';
+import ListCard from '@/components/ui/ListCard';
 import Sheet from '@/components/ui/Sheet';
-import { fmt, fmtShort } from '@/lib/format';
+import { fmt } from '@/lib/format';
 import {
   chargeLabel,
   holdLeftMs,
@@ -23,9 +24,6 @@ import {
 } from '@/lib/holds';
 import { useAllTransactions } from '@/lib/storage';
 import type { Hold, Transaction } from '@/lib/types';
-
-/** '35만' from 10,000 up, '9,900원' below. */
-const _won = (n: number) => (Math.abs(n) >= 10_000 ? fmtShort(n) : `${fmt(n)}원`);
 
 const stamp = (iso: string) => {
   const d = new Date(iso);
@@ -169,7 +167,7 @@ export default function HoldsPage() {
       />
 
       {open.length > 0 && (
-        <section className="space-y-2 px-5 pb-3">
+        <ListCard>
           {open.map((h) => {
             const left = holdLeftMs(h, now);
             return (
@@ -177,8 +175,7 @@ export default function HoldsPage() {
                 key={h.id}
                 type="button"
                 onClick={() => setOpenId(h.id)}
-                className="tap flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left"
-                style={{ background: 'var(--color-card)' }}
+                className="tap flex w-full items-center gap-3 px-5 py-3 text-left"
               >
                 <MerchantAvatar merchant={h.name} catId={h.cat ?? 'etc'} size={40} />
                 <div className="min-w-0 flex-1">
@@ -206,25 +203,23 @@ export default function HoldsPage() {
               </button>
             );
           })}
-        </section>
+        </ListCard>
       )}
 
       {decided.length > 0 && (
-        <section className="px-5 pb-10 pt-2">
-          <CardTitle className="mb-2">결정한 것</CardTitle>
-          <div className="space-y-2">
+        <CardSection title="결정한 것" rows last>
+          <div>
             {decided.map((h) => (
               <button
                 key={h.id}
                 type="button"
                 onClick={() => setOpenId(h.id)}
-                className="tap flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left"
-                style={{ background: 'var(--color-card)' }}
+                className="tap flex w-full items-center gap-3 px-5 py-3 text-left"
               >
                 <MerchantAvatar
                   merchant={h.name}
                   catId={h.cat ?? 'etc'}
-                  size={36}
+                  size={40}
                   style={{ opacity: 0.6 }}
                 />
                 <div className="min-w-0 flex-1">
@@ -266,7 +261,7 @@ export default function HoldsPage() {
               </button>
             ))}
           </div>
-        </section>
+        </CardSection>
       )}
 
       {current && (

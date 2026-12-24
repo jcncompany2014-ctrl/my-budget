@@ -4,6 +4,7 @@ import { ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo } from 'react';
 import MonthLine from '@/components/home/MonthLine';
+import Dotted from '@/components/ui/Dotted';
 import { useAllAccounts } from '@/lib/accounts';
 import { useLedgerBudgets } from '@/lib/budgets';
 import { useAllCreditLines } from '@/lib/credit-lines';
@@ -196,7 +197,7 @@ function Rule({ row }: { row: SkeletonRow }) {
                 lineHeight: 1.4,
               }}
             >
-              {row.sub}
+              <Dotted text={row.sub} />
             </span>
           )}
         </span>

@@ -10,10 +10,12 @@ import { SkeletonHome } from '@/components/Skeleton';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import CardTitle from '@/components/ui/CardTitle';
+import Dotted from '@/components/ui/Dotted';
 import Hero from '@/components/ui/Hero';
 import Sheet from '@/components/ui/Sheet';
 import WonInput from '@/components/ui/WonInput';
 import { updateAccount, useAllAccounts } from '@/lib/accounts';
+import { slashDay } from '@/lib/dates';
 import { fmt, fmtShort } from '@/lib/format';
 import { isOwnerLoanReceivable } from '@/lib/owner-ledger';
 import {
@@ -25,7 +27,6 @@ import {
   receivableLine,
   receivableSummary,
   repayProblem,
-  shortDay,
 } from '@/lib/receivables';
 import { presetSearch } from '@/lib/search-view';
 import { addTransactions, removeTransaction, useAllTransactions } from '@/lib/storage';
@@ -148,7 +149,7 @@ function Row({ r, last, onOpen }: { r: Receivable; last: boolean; onOpen: (id: s
           className="tnum block truncate"
           style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
         >
-          {[age, r.lastRepaid ? `${shortDay(r.lastRepaid)} 상환` : '상환 없음']
+          {[age, r.lastRepaid ? `${slashDay(r.lastRepaid)} 상환` : '상환 없음']
             .filter(Boolean)
             .join(' · ')}
         </span>
@@ -247,7 +248,7 @@ function ReceivableSheet({
             className="tnum truncate"
             style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
           >
-            {receivableLine(r)}
+            <Dotted text={receivableLine(r)} />
           </p>
         </div>
         <Money

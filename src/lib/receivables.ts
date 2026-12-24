@@ -1,4 +1,4 @@
-import { daysUntilKey, localDayKey } from '@/lib/dates';
+import { daysUntilKey, localDayKey, monthWord, slashDay } from '@/lib/dates';
 import { fmt, fmtShort } from '@/lib/format';
 import { isFriendReceivable, isOwnerLoanDebt, type OwnerOwed } from '@/lib/owner-ledger';
 import type { Account, Loan, Transaction } from '@/lib/types';
@@ -142,20 +142,14 @@ export function receivableSummary(list: readonly Receivable[]): ReceivableSummar
   return { count, total, oldest };
 }
 
-/** 'M.D' within the year of `today`, 'YYYY.M.D' otherwise. */
-export function shortDay(day: string, today: Date = new Date()): string {
-  const [y, m, d] = day.split('-').map(Number);
-  return y === today.getFullYear() ? `${m}.${d}` : `${y}.${m}.${d}`;
-}
-
-/** The row's facts: '2025.06부터 · 상환 없음' or '2025.06부터 · 마지막 상환 12.20'. */
+/** The row's facts: '2025년 6월부터 · 상환 없음' or '2025년 6월부터 · 마지막 상환 12/20'. */
 export function receivableLine(r: Receivable, today: Date = new Date()): string {
-  const since = r.since ? `${r.since.slice(0, 4)}.${r.since.slice(5, 7)}부터` : '날짜 없음';
-  const repaid = r.lastRepaid ? `마지막 상환 ${shortDay(r.lastRepaid, today)}` : '상환 없음';
+  const since = r.since ? `${monthWord(r.since)}부터` : '날짜 없음';
+  const repaid = r.lastRepaid ? `마지막 상환 ${slashDay(r.lastRepaid, today)}` : '상환 없음';
   return `${since} · ${repaid}`;
 }
 
-/** '확인 11.14' from the last time the balance was confirmed; null when never. */
+/** '확인 11/14' from the last time the balance was confirmed; null when never. */
 export function checkedLine(
   checkedAt: string | undefined,
   today: Date = new Date(),
@@ -163,15 +157,15 @@ export function checkedLine(
   if (!checkedAt) return null;
   const at = new Date(checkedAt);
   if (Number.isNaN(at.getTime())) return null;
-  return `확인 ${shortDay(localDayKey(at), today)}`;
+  return `확인 ${slashDay(localDayKey(at), today)}`;
 }
 
-/** The promised repayment day: '약속 1.31', or '약속 1.31 지남' once it has passed with money still owed. */
+/** The promised repayment day: '약속 1/31', or '약속 1/31 지남' once it has passed with money still owed. */
 export function promiseLine(a: Account, today: Date = new Date()): string | null {
   const day = validDay(a.promisedAt);
   if (!day) return null;
   const late = a.balance > 0 && day < localDayKey(today);
-  return `약속 ${shortDay(day, today)}${late ? ' 지남' : ''}`;
+  return `약속 ${slashDay(day, today)}${late ? ' 지남' : ''}`;
 }
 
 /**

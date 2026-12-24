@@ -8,6 +8,7 @@ import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import EmptyState from '@/components/ui/EmptyState';
 import Hero from '@/components/ui/Hero';
+import InitialAvatar from '@/components/ui/InitialAvatar';
 import Sheet from '@/components/ui/Sheet';
 import WonInput from '@/components/ui/WonInput';
 import { payrollCostOf, socialInsuranceRateOf, useBusinessProfile } from '@/lib/business-profile';
@@ -61,7 +62,10 @@ export default function EmployeesPage() {
         {items.length === 0 ? (
           <EmptyState icon={Users} title="직원이 없어요" />
         ) : (
-          <div className="space-y-2">
+          <div
+            className="overflow-hidden rounded-2xl py-2"
+            style={{ background: 'var(--color-card)' }}
+          >
             {items.map((e) => (
               <button
                 key={e.id}
@@ -70,46 +74,33 @@ export default function EmployeesPage() {
                   setEditing(e);
                   setCreating(false);
                 }}
-                className="tap flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left"
-                style={{ background: 'var(--color-card)', opacity: e.active ? 1 : 0.55 }}
+                className="tap flex w-full items-center gap-3 px-5 py-3 text-left"
               >
-                <div
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full font-semibold text-white"
-                  style={{ background: e.color, fontSize: 'var(--text-base)' }}
-                >
-                  {e.name.slice(0, 1) || '?'}
-                </div>
+                {/* Someone who left stays readable: only the mark fades. */}
+                <InitialAvatar name={e.name} color={e.color} faded={!e.active} />
                 <div className="min-w-0 flex-1">
                   <p
+                    className="truncate"
                     style={{
-                      color: 'var(--color-text-1)',
+                      color: e.active ? 'var(--color-text-1)' : 'var(--color-text-2)',
                       fontSize: 'var(--text-base)',
-                      fontWeight: 600,
+                      fontWeight: 500,
                     }}
                   >
-                    {e.name}{' '}
-                    {!e.active && (
-                      <span
-                        style={{
-                          fontSize: 'var(--text-xxs)',
-                          color: 'var(--color-text-3)',
-                          fontWeight: 500,
-                        }}
-                      >
-                        · 퇴사
-                      </span>
-                    )}
+                    {e.name}
                   </p>
                   <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}>
-                    {e.position || '직책 미정'}
+                    {[e.active ? null : '퇴사', e.position || '직책 미정']
+                      .filter(Boolean)
+                      .join(' · ')}
                   </p>
                 </div>
                 <Money
                   value={e.baseSalary}
                   sign="never"
                   style={{
-                    color: 'var(--color-text-1)',
-                    fontSize: 'var(--text-sm)',
+                    color: e.active ? 'var(--color-text-1)' : 'var(--color-text-3)',
+                    fontSize: 'var(--text-base)',
                     fontWeight: 600,
                   }}
                 />

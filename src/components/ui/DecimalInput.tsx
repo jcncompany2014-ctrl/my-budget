@@ -23,6 +23,9 @@ type Props = {
  * Strategy: keep the raw text locally, parse to number for the parent, and
  * only resync local text when the parent value changes to something that
  * doesn't match the current parsed text (e.g. external reset to 0).
+ *
+ * Out of focus the figure reads with thousands separators; they are gone
+ * while it is typed, so the caret never jumps over one.
  */
 export default function DecimalInput({
   value,
@@ -32,6 +35,7 @@ export default function DecimalInput({
   style,
 }: Props) {
   const [text, setText] = useState(() => (value ? String(value) : ''));
+  const [typing, setTyping] = useState(false);
 
   useEffect(() => {
     const parsed = Number.parseFloat(text);
@@ -46,8 +50,10 @@ export default function DecimalInput({
     <input
       type="text"
       inputMode="decimal"
-      pattern="[0-9.]*"
-      value={text}
+      pattern="[0-9.,]*"
+      value={typing ? text : grouped(text)}
+      onFocus={() => setTyping(true)}
+      onBlur={() => setTyping(false)}
       onChange={(e) => {
         const raw = e.target.value.replace(/[^0-9.]/g, '');
         // Collapse multiple dots — keep only the first
@@ -66,3 +72,9 @@ export default function DecimalInput({
     />
   );
 }
+
+/** '52345.5' → '52,345.5': only the whole part is grouped. */
+const grouped = (text: string) => {
+  const [whole, ...rest] = text.split('.');
+  return [whole.replace(/\B(?=(\d{3})+(?!\d))/g, ','), ...rest].join('.');
+};

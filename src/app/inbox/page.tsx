@@ -325,6 +325,7 @@ export default function InboxPage() {
           <EmptyState
             icon={key ? Inbox : BellRing}
             title={key ? '들어온 알림이 없어요' : '자동 기록이 꺼져 있어요'}
+            cta={key ? undefined : { href: '/settings/auto-record', label: '켜기' }}
           />
         </section>
       ) : (

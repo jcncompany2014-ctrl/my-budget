@@ -489,41 +489,40 @@ function QuickAddPage() {
       </section>
 
       {myFavorites.length > 0 && (
-        <section className="px-5 pt-4">
-          <CardTitle className="mb-2">즐겨찾기 거래</CardTitle>
-          <div className="grid grid-cols-2 gap-2">
+        <section className="px-5 pt-3">
+          <div
+            className="overflow-hidden rounded-2xl pb-2 pt-5"
+            style={{ background: 'var(--color-card)' }}
+          >
+            <CardTitle className="mb-1 px-5">즐겨찾기 거래</CardTitle>
             {myFavorites.map((f) => (
               <button
                 key={f.id}
                 type="button"
                 onClick={() => applyFavorite(f.id)}
-                className="tap flex items-center gap-3 rounded-2xl px-4 py-3 text-left"
-                style={{ background: 'var(--color-card)' }}
+                className="tap flex w-full items-center gap-3 px-5 py-2.5 text-left"
               >
-                <MerchantAvatar merchant={f.name} catId={f.cat} size={32} />
-                <div className="min-w-0 flex-1">
-                  <p
-                    className="truncate"
-                    style={{
-                      color: 'var(--color-text-1)',
-                      fontSize: 'var(--text-sm)',
-                      fontWeight: 600,
-                    }}
-                  >
-                    {f.name}
-                  </p>
-                  <p
-                    className="tnum mt-0.5"
-                    style={{
-                      color:
-                        f.type === 'income' ? 'var(--color-primary-ink)' : 'var(--color-text-3)',
-                      fontSize: 'var(--text-xxs)',
-                    }}
-                  >
-                    {f.type === 'income' ? '+' : '−'}
-                    {fmt(f.amount)}원
-                  </p>
-                </div>
+                <MerchantAvatar merchant={f.name} catId={f.cat} size={40} />
+                <span
+                  className="min-w-0 flex-1 truncate"
+                  style={{
+                    color: 'var(--color-text-1)',
+                    fontSize: 'var(--text-base)',
+                    fontWeight: 500,
+                  }}
+                >
+                  {f.name}
+                </span>
+                <span
+                  className="tnum shrink-0"
+                  style={{
+                    color: f.type === 'income' ? 'var(--color-primary-ink)' : 'var(--color-text-3)',
+                    fontSize: 'var(--text-sm)',
+                  }}
+                >
+                  {f.type === 'income' ? '+' : ''}
+                  {fmt(f.amount)}원
+                </span>
               </button>
             ))}
           </div>
@@ -532,12 +531,12 @@ function QuickAddPage() {
 
       {/* The last things typed or recorded: one tap writes the line, which can still be changed. */}
       {!text && recent.length > 0 && (
-        <section className="px-5 pt-5">
-          <CardTitle className="mb-2">최근에 쓴 곳</CardTitle>
+        <section className="px-5 pt-3">
           <div
-            className="overflow-hidden rounded-2xl py-1.5"
+            className="overflow-hidden rounded-2xl pb-2 pt-5"
             style={{ background: 'var(--color-card)' }}
           >
+            <CardTitle className="mb-1 px-5">최근에 쓴 곳</CardTitle>
             {recent.map((t) => (
               <button
                 key={t.id}

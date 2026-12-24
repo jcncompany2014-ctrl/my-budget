@@ -4,15 +4,15 @@ import { Handshake } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo } from 'react';
 import Money from '@/components/Money';
-import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import EmptyState from '@/components/ui/EmptyState';
+import InitialAvatar from '@/components/ui/InitialAvatar';
+import ListCard from '@/components/ui/ListCard';
 import { CATEGORIES, isRevenueCategory, isTransferCategory } from '@/lib/categories';
 import { useTransactions } from '@/lib/storage';
 import { useVendors } from '@/lib/vendors';
 
 export default function BusinessVendorsPage() {
-  const toast = useToast();
   const { tx } = useTransactions();
   const { items: vendors } = useVendors();
 
@@ -65,129 +65,61 @@ export default function BusinessVendorsPage() {
         }
       />
 
-      <section className="px-5 pb-10 pt-2">
-        {ranked.length === 0 ? (
+      {ranked.length === 0 ? (
+        <section className="px-5 pt-2">
           <EmptyState
             icon={Handshake}
             title="거래처가 없어요"
             cta={{ href: '/settings/vendors', label: '거래처 등록' }}
           />
-        ) : (
-          <div className="space-y-2">
-            {ranked.map((v) => {
-              const net = v.in - v.out;
-              return (
-                <div
-                  key={v.id}
-                  className="rounded-2xl px-4 py-4"
-                  style={{ background: 'var(--color-card)' }}
+        </section>
+      ) : (
+        <ListCard>
+          {ranked.map((v) => (
+            <div key={v.id} className="flex items-center gap-3 px-5 py-3">
+              <InitialAvatar name={v.name} color={v.color} />
+              <div className="min-w-0 flex-1">
+                <p
+                  className="truncate"
+                  style={{
+                    color: 'var(--color-text-1)',
+                    fontSize: 'var(--text-base)',
+                    fontWeight: 500,
+                  }}
                 >
-                  <div className="flex items-center gap-3">
-                    <div
-                      className="flex h-11 w-11 items-center justify-center rounded-full font-semibold text-white"
-                      style={{ background: v.color, fontSize: 'var(--text-base)' }}
-                    >
-                      {v.name.slice(0, 1)}
-                    </div>
-                    <div className="flex-1">
-                      <p
-                        style={{
-                          color: 'var(--color-text-1)',
-                          fontSize: 'var(--text-base)',
-                          fontWeight: 600,
-                        }}
-                      >
-                        {v.name}
-                      </p>
-                      <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}>
-                        {v.kind === 'client' ? '매출처' : v.kind === 'supplier' ? '매입처' : '양쪽'}
-                        {' · '}
-                        {v.count}건 거래
-                      </p>
-                    </div>
-                  </div>
-                  <div className="mt-3 grid grid-cols-3 gap-2 text-center">
-                    <div
-                      className="rounded-xl py-2"
-                      style={{ background: 'var(--color-primary-soft)' }}
-                    >
-                      <p
-                        style={{
-                          color: 'var(--color-primary-ink)',
-                          fontSize: 'var(--text-xxs)',
-                          fontWeight: 600,
-                        }}
-                      >
-                        매출
-                      </p>
-                      <Money
-                        value={v.in}
-                        sign="never"
-                        className="mt-0.5 block"
-                        style={{
-                          color: 'var(--color-text-1)',
-                          fontSize: 'var(--text-xs)',
-                          fontWeight: 600,
-                        }}
-                      />
-                    </div>
-                    <div
-                      className="rounded-xl py-2"
-                      style={{ background: 'var(--color-danger-soft)' }}
-                    >
-                      <p
-                        style={{
-                          color: 'var(--color-danger-ink)',
-                          fontSize: 'var(--text-xxs)',
-                          fontWeight: 600,
-                        }}
-                      >
-                        매입
-                      </p>
-                      <Money
-                        value={v.out}
-                        sign="never"
-                        className="mt-0.5 block"
-                        style={{
-                          color: 'var(--color-text-1)',
-                          fontSize: 'var(--text-xs)',
-                          fontWeight: 600,
-                        }}
-                      />
-                    </div>
-                    <div
-                      className="rounded-xl py-2"
-                      style={{ background: 'var(--color-gray-100)' }}
-                    >
-                      <p
-                        style={{
-                          color: 'var(--color-text-3)',
-                          fontSize: 'var(--text-xxs)',
-                          fontWeight: 600,
-                        }}
-                      >
-                        순액
-                      </p>
-                      <Money
-                        value={net}
-                        sign="auto"
-                        className="mt-0.5 block"
-                        style={{
-                          color: net >= 0 ? 'var(--color-primary-ink)' : 'var(--color-danger-ink)',
-                          fontSize: 'var(--text-xs)',
-                          fontWeight: 600,
-                        }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      <p className="hidden">{toast ? '' : ''}</p>
+                  {v.name}
+                </p>
+                <p
+                  className="tnum"
+                  style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+                >
+                  {v.kind === 'client' ? '매출처' : v.kind === 'supplier' ? '매입처' : '양쪽'}
+                  {' · '}
+                  {v.count > 0 ? `${v.count}건` : '거래 없음'}
+                </p>
+              </div>
+              {/* A side with nothing in it is left out. */}
+              <div className="shrink-0 text-right">
+                {v.in !== 0 && <Side label="매출" value={v.in} />}
+                {v.out !== 0 && <Side label="매입" value={v.out} />}
+              </div>
+            </div>
+          ))}
+        </ListCard>
+      )}
     </>
+  );
+}
+
+function Side({ label, value }: { label: string; value: number }) {
+  return (
+    <p className="flex items-baseline justify-end gap-1.5">
+      <span style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}>{label}</span>
+      <Money
+        value={value}
+        sign={value < 0 ? 'auto' : 'never'}
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 600 }}
+      />
+    </p>
   );
 }
