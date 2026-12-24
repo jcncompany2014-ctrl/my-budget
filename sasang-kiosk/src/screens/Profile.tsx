@@ -3,6 +3,7 @@ import { Ghost, Head, Lamp, Rise, useLeave, useScene, world } from '../ui/stage'
 import { say, sound } from '../audio/sound'
 import { ease } from '../world/math'
 import type { Profile } from '../lib/scoring'
+import { FigureDefs, Man, Woman } from '../ui/Figures'
 
 const FLOOR = 1424
 /** cm → 무대 y */
@@ -52,7 +53,7 @@ export function ProfileScreen({ profile, setProfile, onNext, onBack }: { profile
             ))}
           </div>
         </div>
-        <Dial label="나이" unit="세" min={10} max={95} value={profile.age} onChange={(age) => setProfile({ ...profile, age })} delay={0.85} />
+        <Dial label="나이" unit="세" min={14} max={95} value={profile.age} onChange={(age) => setProfile({ ...profile, age })} delay={0.85} />
         <Dial label="키" unit="cm" min={120} max={210} value={profile.height} onChange={(height) => setProfile({ ...profile, height })} delay={1} />
         <Dial label="몸무게" unit="kg" min={30} max={150} value={profile.weight} onChange={(weight) => setProfile({ ...profile, weight })} delay={1.15} />
       </div>
@@ -128,22 +129,22 @@ function Dial({ label, unit, min, max, value, onChange, delay }: { label: string
 
 /** 한지 자 위의 먹 그림: 도포·치마 차림의 사람이 키에 맞춰 선다 */
 function Figure({ profile, bmi }: { profile: Profile; bmi: number }) {
-  const h = profile.height * 4.72, w = Math.max(0.86, Math.min(1.24, 0.72 + bmi / 80 + (bmi - 22) * 0.012))
+  // 몸무게만큼 넓어지되 한지 자를 벗어나지 않는다(반폭 110 × 0.95)
+  const h = profile.height * 4.72, wide = Math.max(0.7, Math.min(0.95, (0.84 + (bmi - 22) * 0.017) * (0.62 + 0.38 * (profile.height / 165))))
   const y = yOf(profile.height)
   const label = bmi < 18.5 ? '적은 편' : bmi < 23 ? '보통' : bmi < 25 ? '조금 많은 편' : '많은 편'
   return (
     <div className="figure" aria-hidden="true">
       <svg viewBox="0 0 1080 1920" width="1080" height="1920">
         <defs>
-          <filter id="ink" x="-20%" y="-5%" width="140%" height="110%"><feTurbulence type="fractalNoise" baseFrequency=".035" numOctaves="3" seed="4" result="n" /><feDisplacementMap in="SourceGraphic" in2="n" scale="9" /></filter>
-          <linearGradient id="wash" x1="0" y1="0" x2="1" y2="0.2"><stop offset="0" stopColor="#1a1714" stopOpacity=".5" /><stop offset=".45" stopColor="#1a1714" stopOpacity=".72" /><stop offset="1" stopColor="#0c0b0a" stopOpacity=".95" /></linearGradient>
+          <FigureDefs />
         </defs>
         {/* 척(尺) 눈금 */}
         {Array.from({ length: 22 }, (_, i) => i * 10).map((cm) => (
           <g key={cm}><line x1={392 - (cm % 50 === 0 ? 42 : 20)} x2={392} y1={yOf(cm)} y2={yOf(cm)} stroke="#2a2119" strokeWidth={cm % 50 === 0 ? 2.4 : 1.4} opacity=".7" />{cm % 50 === 0 && cm > 0 && <text x="342" y={yOf(cm) + 8} textAnchor="end" className="tk">{cm}</text>}</g>
         ))}
-        <g filter="url(#ink)" style={{ transform: `translate(196px, ${FLOOR}px) scale(${(h / 800) * w * 0.9}, ${h / 800})`, transition: 'transform .45s cubic-bezier(.2,.8,.2,1)' }}>
-          {profile.sex === 'M' ? <Man /> : <Woman />}
+        <g style={{ transform: `translate(189px, ${FLOOR}px) scale(1, ${h / 750})`, transition: 'transform .45s cubic-bezier(.2,.8,.2,1)' }}>
+          {profile.sex === 'M' ? <Man wide={wide} /> : <Woman wide={wide} />}
         </g>
         {/* 앰버 수평선이 정수리를 짚는다 */}
         <g style={{ transform: `translateY(${y}px)`, transition: 'transform .45s cubic-bezier(.2,.8,.2,1)' }}>
@@ -155,26 +156,3 @@ function Figure({ profile, bmi }: { profile: Profile; bmi: number }) {
     </div>
   )
 }
-// 키 800, 발끝 y=0 기준의 먹 실루엣
-const Man = () => (
-  <g fill="url(#wash)">
-    <path d="M-74 -712 C-40 -724 40 -724 74 -712 C60 -700 -60 -700 -74 -712Z" fill="#100e0c" />
-    <path d="M-27 -716 L-24 -778 C-12 -786 12 -786 24 -778 L27 -716Z" fill="#14110f" opacity=".9" />
-    <path d="M-25 -706 C-29 -672 -16 -640 0 -634 C16 -640 29 -672 25 -706Z" fill="#4a3a2b" opacity=".5" /><path d="M-26 -706 C-27 -690 -24 -676 -20 -668 L-19 -706Z M26 -706 C27 -690 24 -676 20 -668 L19 -706Z" fill="#14110f" opacity=".85" /><path d="M-24 -704 C-27 -660 -12 -612 -4 -566 M24 -704 C27 -660 12 -612 4 -566" fill="none" stroke="#14110f" strokeWidth="2.4" opacity=".7" />
-    <path d="M-16 -640 L16 -640 L22 -618 L-22 -618Z" opacity=".6" />
-    <path d="M-24 -622 C-70 -610 -92 -590 -100 -548 C-118 -470 -138 -400 -148 -338 C-128 -318 -100 -316 -82 -326 L-70 -420 C-72 -300 -86 -160 -98 -44 C-50 -26 50 -26 98 -44 C86 -160 72 -300 70 -420 L82 -326 C100 -316 128 -318 148 -338 C138 -400 118 -470 100 -548 C92 -590 70 -610 24 -622 L0 -588Z" />
-    <path d="M-24 -622 L4 -520 L34 -470 M24 -622 L0 -566 M2 -500 C-10 -400 -14 -280 -20 -40 M8 -500 C22 -420 40 -380 36 -330" fill="none" stroke="#e9dcc0" strokeWidth="3.4" opacity=".5" strokeLinecap="round" />
-    <path d="M-46 -36 L-54 -4 C-40 4 -20 4 -14 -4 L-14 -34Z M14 -34 L14 -4 C20 4 40 4 54 -4 L46 -36Z" fill="#12100e" />
-  </g>
-)
-const Woman = () => (
-  <g fill="url(#wash)">
-    <path d="M-31 -722 C-33 -762 -18 -786 0 -787 C18 -786 33 -762 31 -722 C31 -700 27 -686 20 -676 L-20 -676 C-27 -686 -31 -700 -31 -722Z" fill="#100e0c" />
-    <path d="M-23 -726 C-20 -752 -8 -764 0 -768 C8 -764 20 -752 23 -726 C25 -690 13 -654 0 -648 C-13 -654 -25 -690 -23 -726Z" fill="#8a7258" opacity=".78" />
-    <path d="M-46 -684 L46 -692" stroke="#100e0c" strokeWidth="5" strokeLinecap="round" /><circle cx="46" cy="-692" r="6.5" fill="#100e0c" />
-    <path d="M-13 -648 L13 -648 L20 -624 L-20 -624Z" opacity=".55" />
-    <path d="M-22 -628 C-62 -616 -82 -598 -90 -560 C-102 -500 -116 -450 -124 -404 C-108 -386 -84 -386 -68 -396 L-56 -470 L-52 -516 L52 -516 L56 -470 L68 -396 C84 -386 108 -386 124 -404 C116 -450 102 -500 90 -560 C82 -598 62 -616 22 -628 L0 -596Z" opacity=".8" />
-    <path d="M-52 -520 C-92 -420 -136 -200 -150 -22 C-90 2 90 2 150 -22 C136 -200 92 -420 52 -520Z" />
-    <path d="M-22 -628 L6 -540 M22 -628 L0 -580 M6 -540 C-2 -500 -14 -450 -10 -400 M10 -540 C22 -500 26 -460 40 -430 M-40 -480 C-62 -330 -84 -160 -92 -30 M0 -500 C-4 -340 -8 -170 -6 -20 M42 -480 C62 -330 82 -160 94 -30" fill="none" stroke="#e9dcc0" strokeWidth="3.2" opacity=".42" strokeLinecap="round" />
-  </g>
-)

@@ -70,6 +70,18 @@ const CASES = {
     c.ok('처음으로 돌아왔고 방문자 초상이 남지 않았다', await p.evaluate(() => window.world.photo !== 'visitor' && !window.world.bustData), `${((Date.now() - c.t0) / 1000).toFixed(0)}초`)
   },
   async camera(c) { await c.camera(); await CASES.full(c, '') },
+  /** 운영자 패널의 기기 점검: 항목을 모두 살피고, 보이던 장면과 카메라를 제자리로 돌려놓는다 */
+  async check(c) {
+    const { p } = c; await c.camera(); await p.goto(`${c.base}?debug&q=0.12`, { waitUntil: 'commit' }); await c.wait('.attract'); await p.waitForTimeout(1500)
+    const b = await p.locator('.corner').boundingBox(); await p.mouse.move(b.x + 20, b.y + 20); await p.mouse.down(); await c.wait('.admin', 9000); await p.mouse.up()
+    await p.locator('.admin .line').tap(); await c.wait('.checks .verdict', 100000)
+    const l = await p.locator('.checks li:not(.verdict)').evaluateAll((a) => a.map((e) => ({ n: e.querySelector('b').innerText, c: e.className, t: e.querySelector('p').innerText.replace(/\s+/g, ' ') })))
+    c.ok('여덟 항목을 살폈다', ['그래픽', '그리는 속도', '화면', '카메라', '얼굴 찾기', '소리', '터치', '설정 저장'].every((n) => l.some((x) => x.n === n)), l.map((x) => `${x.n}:${x.c}`).join(' '))
+    c.ok('그래픽 칩을 쓰지 않는 기기를 알아본다', l.find((x) => x.n === '그래픽').c === 'bad'); c.ok('카메라에서 얼굴을 찾는다', /얼굴이 보입니다/.test(l.find((x) => x.n === '얼굴 찾기').t), l.find((x) => x.n === '얼굴 찾기').t)
+    const s = await p.evaluate(() => ({ fixed: window.world.fixed, pearl: window.world.s.pearl, cam: window.__cam?.track?.readyState ?? 'ended', keep: Object.keys(localStorage).join() }))
+    c.ok('장면과 카메라를 되돌리고 잰 값을 남기지 않는다', s.fixed === 0.12 && s.pearl === 0 && s.cam === 'ended' && !/probe/.test(s.keep), JSON.stringify(s))
+    await p.locator('.admin .solid').tap(); await c.wait('.attract'); c.ok('닫으면 대기 화면으로', !(await p.locator('.admin').count()))
+  },
   /** 재는 도중 사람이 자리를 비우면 처음부터 다시 재고, 카메라가 뽑히면 알려 준다 */
   async away(c) {
     const { p } = c, say = (t, ms) => p.waitForFunction((t) => document.querySelector('.sc-foot')?.innerText.includes(t), t, { timeout: ms })
@@ -141,7 +153,7 @@ const srv = await serve(root, 0), base = `http://localhost:${srv.address().port}
 let failed = 0
 for (const n of run) {
   if (!CASES[n]) { console.error(`없는 시험: ${n}  (${Object.keys(CASES).join(' ')})`); process.exit(2) }
-  const cam = CAM && ['camera', 'forget', 'away'].includes(n)
+  const cam = CAM && ['camera', 'forget', 'away', 'check'].includes(n)
   const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', ...(cam ? ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${CAM}`] : [])] })
   const ctx = await b.newContext({ viewport: { width: 540, height: 960 }, permissions: cam ? ['camera'] : [], hasTouch: true }), p = await ctx.newPage(), c = new Case(n, p, base), errs = []
   p.on('pageerror', (e) => { if (!/일부러/.test(e.message)) errs.push(e.message) }); p.on('requestfailed', (r) => { if (!r.url().startsWith(base) && !r.url().startsWith('blob:') && !r.url().startsWith('data:')) errs.push('외부 요청 ' + r.url()) })

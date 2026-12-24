@@ -82,7 +82,7 @@ uniform vec4 uBlm[10]; uniform vec4 uBlmB[10]; uniform int uNB; // x,y,r,농도 
 uniform vec4 uRip[4];  // x,y,진행,세기
 uniform vec4 uSwal;    // 진행,x,y,_
 uniform vec2 uExt;
-uniform vec4 uMisc; // 창살, 고른 빛, _, _
+uniform vec4 uMisc; // 창살, 고른 빛, 진주 초상의 몸(뒤가 비치지 않게), 모임
 uniform vec4 uLamp[8]; uniform vec4 uLampG[2];
 
 vec3 ramp(float L){
@@ -229,7 +229,10 @@ void main(){
     }
     if(uPaperB.w>.001){
       vec2 bu=(p-pc)/(ph*2.)+.5; vec2 sw=(ns(vec2(uT*.010,bu.y*.12)).rg-.5)*.030*(1.1-bu.y); sw+=(ns(vec2(uT*.031,bu.x*.3+.4)).rg-.5)*.006;
-      vec4 br=texture(uBranch,bu+sw); float ctr=1.-.88*exp(-(q.x*q.x/.42+(q.y+.02)*(q.y+.02)/.24)); L*=1.-uPaperB.w*ctr*(.50*br.r+.30*br.g);
+      vec4 br=texture(uBranch,bu+sw); float ctr=1.-.88*exp(-(q.x*q.x/.42+(q.y+.02)*(q.y+.02)/.24)); 
+      // 매화 그림자는 사람의 얼굴 위로 지지 않는다
+      float who=uInkP.x>.001?smoothstep(.1,.8,inkAt(p,4.).b)*uInkP.x*smoothstep(.1,.8,uFaceB.x):0.;
+      L*=1.-uPaperB.w*ctr*(1.-.9*who)*(.50*br.r+.30*br.g);
     }
     // 먹
     if(uNB>0) D+=blooms(p,n1,n2,fb.b);
@@ -372,6 +375,12 @@ void main(){
   }
   col+=vec3(1.,.80,.55)*beam*.13*inP;
 
+  /* ── 진주 초상의 몸: 뒤의 빛을 가리고 살결을 옅게 받친다 ── */
+  if(uMisc.z>.001){
+    vec2 q=(p-uFaceA.xy)/uFaceA.z; float up=smoothstep(.0,.22,uMisc.w-.54*clamp((1600.-p.y)/1300.,0.,1.)-.25);
+    if(up>.001&&abs(q.x)<2.5&&abs(q.y)<3.){ vec4 k=inkAt(p,2.); float v=smoothstep(.2,.9,k.b)*up*uMisc.z; col=mix(col,col*.05+vec3(.0065,.006,.0058),v*.94)+vec3(.22,.180,.138)*pow(k.g,1.5)*v*mix(.3,.95,smoothstep(1.5,-1.7,q.y)); }
+  }
+
   /* ── 손끝 파문 ── */
   for(int i=0;i<4;i++){ vec4 r=uRip[i]; if(r.w<=0.) continue;
     float D=length(p-r.xy); float R=r.z*340.; float w=exp(-pow((D-R)/(5.+22.*r.z),2.))*.8+exp(-pow((D-R*.62)/(4.+14.*r.z),2.))*.4;
@@ -443,6 +452,54 @@ void main(){
 export const FS_POINT = `#version 300 es
 precision highp float; in vec4 vC; in float vSoft; out vec4 o;
 void main(){ vec2 q=gl_PointCoord*2.-1.; float r=dot(q,q); if(r>1.) discard; float a=mix(1.-r*r,1.-r,vSoft)*vC.a; o=vec4(vC.rgb*a,a); }`
+
+/** 진주 초상: 방문자의 먹 초상을 그대로 진주 가루로 옮긴다. 점의 자리는 꼭짓점 번호에서 바로 나온다(고르게 흩어지는 R2 수열) */
+export const VS_MOTE = `#version 300 es
+uniform sampler2D uInk,uNoise;
+uniform vec4 uView2,uB,uC,uRoi; // 논리→클립 / x,y,크기,포인트배율 / yaw,pitch,모임,세기 / 초상 영역
+uniform vec2 uD; // 림, 심도
+uniform vec3 uTint; uniform float uT,uBeamX;
+out vec4 vC; out float vSoft;
+float h1(float x){ return fract(sin(x*127.1)*43758.5453); }
+void main(){
+  uvec2 h=uint(gl_VertexID+1)*uvec2(3242174889u,2447445414u); vec2 uv=vec2(h>>8u)/16777216.;
+  float s=fract(float(gl_VertexID%9973)*.61803+uv.x*7.), r1=h1(s+.13), r2=h1(s+.71+uv.y), r3=h1(s+.37+uv.x);
+  uv+=(vec2(r2,r3)-.5)*.0032;
+  vec4 k=textureLod(uInk,uv,.6); float m=k.b, far=textureLod(uInk,uv,5.).b, near=textureLod(uInk,uv,3.).b;
+  vC=vec4(0.); vSoft=0.; gl_PointSize=1.; gl_Position=vec4(2.,2.,2.,1.);
+  if(m<.03) return;
+  vec2 q=uRoi.xy+uv*uRoi.zw;
+  // 고개를 돌리면 코가 볼보다 더 움직인다(먹 초상과 같은 2.5D)
+  float e=max(0.,1.-(q.x*q.x/1.25+(q.y+.05)*(q.y+.05)/2.3)), z=sqrt(e)*.34+.10*exp(-(q.x*q.x/.035+(q.y-.12)*(q.y-.12)/.07))-.07;
+  vec2 sc=uB.xy+(q+vec2(uC.x,uC.y)*z)*uB.z;
+  // 살은 빛 부조로, 머리와 옷은 붓결로 읽는다
+  float t=k.g, dark=smoothstep(.18,.62,k.r), strand=pow(k.a,2.2);
+  float top=smoothstep(1.5,-1.7,q.y); // 빛은 위에서 떨어진다
+  float a=.022+1.42*pow(t,1.32)*mix(.40,1.16,top)+dark*(.02+.42*strand*strand)*(.18+.82*top*top);
+  float edge=1.-smoothstep(.42,.93,mix(near,far,.45)); float rim=edge*smoothstep(.25,.7,m)*smoothstep(2.3,.6,q.y);
+  a+=rim*(.10+.78*uD.x)*mix(.55,1.,top);
+  vec3 col=mix(vec3(.955,.930,.885),r1<.16?vec3(.95,.80,.58):(r1>.9?vec3(.84,.90,.95):vec3(.955,.930,.885)),.8);
+  col=mix(col,uTint*1.5+.14,clamp(rim*1.35*uD.x,0.,1.));
+  a*=mix(1.,.80+.36*sin(uT*(1.2+r2*2.6)+r3*40.),.5);
+  // 가장자리는 가루가 되어 흩어진다
+  float loose=(1.-smoothstep(.15,.95,m)); sc+=(texture(uNoise,uv*3.+vec2(uT*.012,-uT*.009)).rg-.5)*vec2(150.,210.)*loose*(.4+r1); a*=mix(1.,.55,loose);
+  // 어깨 끝에서는 가루가 바닥으로 흘러내린다
+  float drip=step(.80,r2)*smoothstep(.95,.35,m)*smoothstep(.6,1.4,q.y), fall=fract(uT*(.045+.05*r1)+r3); sc+=vec2((r1-.5)*60.,(1590.-sc.y)*fall*fall)*drip; a=mix(a,(.30+.5*r1)*(1.-fall)*smoothstep(.0,.12,fall),drip);
+  // 바닥 가루에서 떠올라 모인다(가슴 → 턱 → 눈 → 정수리)
+  float g=uC.z, fly=0.;
+  if(g<1.){
+    float ny=clamp((1600.-sc.y)/1300.,0.,1.), d=clamp((g-.54*ny-.17*r1)/.29,0.,1.);
+    float an=r2*6.2832, rd=pow(r3,.72)*(1.+.35*r1*r1); vec2 st=vec2(uBeamX+cos(an)*rd*420.,1600.+sin(an)*rd*34.);
+    float w=d*d*(3.-2.*d); fly=sin(d*3.14159);
+    vec2 sw=(texture(uNoise,vec2(s*7.,uT*.03+s)).rg-.5)*vec2(320.,130.)*fly;
+    sc=mix(st,sc,w)+sw; a=mix((.05+.30*r1*step(.62,r2))*(1.-.75*rd),a,smoothstep(.55,1.,d)); a*=1.-.45*fly; a+=fly*.26*step(.55,r1); if(d<=0.) a*=.55+.45*sin(uT*2.+s*60.);
+  }
+  float blur=clamp((1.-e)*uD.y*.55,0.,1.)*step(.62,r3); vSoft=blur;
+  gl_PointSize=(1.05+1.55*sqrt(clamp(a,0.,1.))+.9*r2*r2+2.2*blur*r1)*uB.w*(1.+fly*.5);
+  vC=vec4(col*mix(vec3(1.),vec3(1.12,.98,.80),.45*smoothstep(.3,.9,t)),min(1.7,a*1.75*mix(1.,.62,blur))*uC.w);
+  gl_Position=vec4(sc.x*uView2.x+uView2.z,-(sc.y*uView2.y+uView2.w),0.,1.);
+  if(vC.a<.004){ gl_Position=vec4(2.,2.,2.,1.); gl_PointSize=1.; }
+}`
 
 /** 먼지·보케 */
 export const VS_DUST = `#version 300 es

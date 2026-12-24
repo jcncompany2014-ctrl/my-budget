@@ -18,7 +18,7 @@ export function Survey({ answers, setAnswers, hasFace, onDone, onBack }: {
 
   useScene(() => {
     const w = world
-    w.to({ px: 540, py: 404, pw: 124, ph: 152, flat: 0, pr: 3, silk: 1, roll: 1, ring: 0, ap: 0, glass: 0, wood: 0, branch: 0, floor: 0, glow: hasFace ? 0.92 : 0.5, beam: 0.7, beamDrop: 0.07, beamW: 0.16, beamX: 540, bokeh: 0.7, zoom: 1, swallow: 0 }, 0.8, ease.inOut)
+    w.to({ px: 540, py: 404, pw: 124, ph: 152, flat: 0, pr: 3, silk: 1, roll: 1, ring: 0, ap: 0, glass: 0, wood: 0, branch: 0, floor: 0.5, floorY: 1676, glow: hasFace ? 0.98 : 0.6, beam: 1.05, beamDrop: 0.62, beamW: 0.24, beamX: 540, bokeh: 1.15, zoom: 1, swallow: 0 }, 0.8, ease.inOut)
     if (hasFace) {
       w.to({ fx: 540, fy: w.photo ? 402 : 408, fs: w.photo ? 62 : 74, rev: 1, amber: 0 }, 0.8, ease.inOut)
       w.portrait(1)
@@ -28,6 +28,12 @@ export function Survey({ answers, setAnswers, hasFace, onDone, onBack }: {
     let stop = w.at(1.2, sway)
     return () => { stop(); w.to({ yaw: 0 }, 0.6) }
   })
+  // 물음이 바뀔 때마다 빛이 한 번 숨을 쉬고 조금 옮겨 앉는다
+  useEffect(() => {
+    if (!idx) return
+    world.to({ beam: 1.5 }, 0.35, ease.sine); world.to({ beam: 1.05 }, 1.6, ease.sine, 0.4)
+    world.to({ beamX: 540 + (idx % 2 ? 74 : -74) }, 2.4, ease.inOut)
+  }, [idx])
   useEffect(() => { say(`${idx + 1}번. ${q.text} ${q.options.map((o, i) => `${i + 1}, ${o.label}`).join('. ')}`) }, [idx, q])
 
   const choose = (i: number) => {

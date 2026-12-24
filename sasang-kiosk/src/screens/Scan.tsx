@@ -169,7 +169,7 @@ export function Scan({ sex, onNext, onBack, onSkip }: { sex: 'M' | 'F'; onNext: 
   }, [tryN, demo, busy, sex])
 
   const next = () => result && (sound.paper(), leave(1.2, () => onNext(result), () => {
-    result.portrait = world.capture(LENS.x, LENS.y, LENS.r - 14)
+    result.portrait = world.print() || world.capture(LENS.x, LENS.y, LENS.r - 14)
     // 렌즈가 줄어들며 족자가 된다
     world.lampsOff(0.4)
     world.to({ ring: 0, glass: 0 }, 0.7)

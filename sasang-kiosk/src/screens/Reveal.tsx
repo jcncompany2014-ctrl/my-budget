@@ -12,8 +12,8 @@ export function Reveal({ result, onNext }: { result: Result; onNext: () => void 
   const a = CONSTITUTIONS[result.primary], b = CONSTITUTIONS[result.secondary], pc = percents(result)
 
   useScene((cue) => {
-    const w = world
-    w.set({ px: 540, py: 960, pw: 2, ph: 2, glow: 0, ink: 0, wood: 0, floor: 0, beam: 0, beamX: 540, beamDrop: 0, beamW: 0.045, pearl: 1, gather: 0, bx: 540, by: 735, bs: 196, byaw: -0.62, bpitch: 0.05, rim: 0, foc: 1.6, dof: 0.75, spark: 0, sx: 540, sy: 26, sk: 9, pool: 0, zoom: 1.045, camy: 60, bokeh: 0 })
+    const w = world, own = !!w.photo // 방문자의 초상이 있으면 그 얼굴이, 없으면 흉상이 선다
+    w.set({ px: 540, py: 960, pw: 2, ph: 2, glow: 0, ink: 0, wood: 0, floor: 0, beam: 0, beamX: 540, beamDrop: 0, beamW: 0.045, pearl: 1, gather: 0, bx: 540, by: own ? 742 : 735, bs: own ? 226 : 196, byaw: -0.62, bpitch: 0.05, rim: 0, foc: 1.6, dof: 0.75, spark: 0, sx: 540, sy: 26, sk: 9, pool: 0, zoom: 1.045, camy: 60, bokeh: 0 })
     w.setTint(a.color)
     w.to({ spark: 1.2 }, 0.28, ease.in, 0.1); w.to({ spark: 0 }, 1.4, ease.out, 0.4)
     // 칼날 같은 빛이 바닥까지 그어지고, 천천히 원뿔로 열린다
@@ -29,7 +29,7 @@ export function Reveal({ result, onNext }: { result: Result; onNext: () => void 
     w.to({ bokeh: 1.3, rim: 0.95 }, 2.4, ease.sine, 4.2)
     // 비켜서고 이름이 맺힌다
     const t = 6.3
-    w.to({ bx: 392, beamX: 392, byaw: 0.3 }, 1.8, ease.inOut, t)
+    w.to({ bx: own ? 384 : 392, beamX: own ? 384 : 392, byaw: 0.3 }, 1.8, ease.inOut, t)
     cue(t + 0.7, () => { setN(1); sound.bell(220, 1); sound.bell(330, 0.5, 0.35) })
     cue(t + 2.3, () => setN(2))
     cue(t + 3.4, () => { setN(3); sound.seal(); w.set({ camy: 6 }); w.to({ camy: 0 }, 0.45, ease.back) })

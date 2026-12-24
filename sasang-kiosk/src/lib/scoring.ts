@@ -32,8 +32,10 @@ function softmax(d: Dist, temp = 1): Dist {
 /** 설문: 선택지 점수를 문항별 최대치 대비 비율로 누적 */
 export type Engine = 'evidence' | 'classic'
 
-function surveyRaw(answers: Record<string, number>, list: Question[]): { raw: Dist; dims: Record<Dim, number> } {
+function surveyRaw(answers: Record<string, number>, list: Question[]): { raw: Dist; base: Dist; dims: Record<Dim, number> } {
   const raw = zero()
+  /** 답한 문항의 평균 배점: 아무 답이나 골랐을 때 저절로 쌓이는 점수 */
+  const base = zero()
   const dims: Record<Dim, number> = { heat: 0, extro: 0, digest: 0, sweat: 0 }
   const dimMax: Record<Dim, number> = { heat: 0, extro: 0, digest: 0, sweat: 0 }
   for (const q of list) {
@@ -44,10 +46,14 @@ function surveyRaw(answers: Record<string, number>, list: Question[]): { raw: Di
     if (idx == null) continue
     const opt = q.options[idx]
     for (const k of TYPE_KEYS) raw[k] += opt.score[k] ?? 0
+    if (Object.keys(opt.score).length) {
+      const told = q.options.filter((o) => Object.keys(o.score).length)
+      for (const k of TYPE_KEYS) base[k] += told.reduce((v, o) => v + (o.score[k] ?? 0), 0) / told.length
+    }
     for (const dk of Object.keys(dims) as Dim[]) dims[dk] += opt.dim?.[dk] ?? 0
   }
   for (const dk of Object.keys(dims) as Dim[]) dims[dk] = dimMax[dk] ? dims[dk] / dimMax[dk] : 0 // -1..1
-  return { raw, dims }
+  return { raw, base, dims }
 }
 
 /** 안면 형상: 각 지표의 표준점수(z)에 체질별 가중치 */
@@ -93,12 +99,12 @@ function bodyClassic(p: Profile): { dist: Dist; bmi: number } {
   return { dist: softmax(raw, 0.9), bmi }
 }
 
-// 일반적으로 알려진 체질 분포 (태양인은 매우 드묾)
+// 임의로 정한 값(태양인을 드물게만 둔다). 실제 태양인은 이보다 훨씬 드물다
 const PRIOR_CLASSIC: Dist = { taeyang: 0.35, soyang: 1.0, taeeum: 1.1, soeum: 1.0 }
 
 
 /* ───── 근거 기준 엔진 ─────
- * · 태음·소양·소음 세 갈래. 태양인은 연구 표본이 거의 없어(911명 중 6명) 판별하지 않는다
+ * · 태음·소양·소음 세 갈래. 태양인은 표본이 너무 적어 대부분의 연구가 제외하므로 판별하지 않는다
  * · 사전 분포: 한의원 다기관 은행(KCMB) 직접표준화 추정 39 : 34 : 27
  * · 세 가닥(설문 0.5 · 체격 0.3 · 안면 0.2)을 로그-선형으로 합친다. 비중은 잠정치
  * · 얼굴은 문헌이 받쳐 주는 두 지표(얼굴 길이비·턱 폭)만, 태음–소음 축으로만 쓴다
@@ -155,7 +161,8 @@ export function computeResult(answers: Record<string, number>, profile: Profile,
   let final: Dist, survey: Dist, f: Dist | null, body: Dist, bmi: number
   let weights: Result['weights']
   if (engine === 'evidence') {
-    survey = soft3(Object.fromEntries(E3.map((k) => [k, q.raw[k] / 6])) as Partial<Dist>)
+    // 체질마다 배점의 합이 다르므로 문항 평균을 빼고 견준다(아무렇게나 답하면 어느 쪽으로도 기울지 않는다)
+    survey = soft3(Object.fromEntries(E3.map((k) => [k, (q.raw[k] - q.base[k]) / 6])) as Partial<Dist>)
     f = face ? faceEvidence(face) : null
     const b = bodyEvidence(profile)
     body = b.dist; bmi = b.bmi
@@ -207,7 +214,7 @@ export interface Factor {
   detail: string
   /** 판정 체질 방향 기여도(+ 지지, − 반대) */
   value: number
-  /** 이 방향이 연구에서 확인된 신호인지 */
+  /** 체질별 차이가 연구에 보고된 신호인지(그것만으로 체질을 가릴 수 있다는 뜻은 아니다) */
   backed: boolean
 }
 
@@ -215,8 +222,6 @@ const FACE_LABEL: Partial<Record<keyof FaceMetrics, string>> = {
   faceRatio: '얼굴 길이비', foreheadRatio: '이마 폭', jawRatio: '턱 폭', eyeOpen: '눈 크기',
   noseRatio: '코볼 폭', mouthRatio: '입 폭', lipRatio: '입술 두께', upper: '상정 비율', lower: '하정 비율',
 }
-/** 체질별 차이가 반복 보고된 설문 영역 */
-const BACKED = new Set(['sweat', 'temp', 'hands', 'stool', 'stress', 'digest', 'first', 'work'])
 
 export function explain(r: Result, answers: Record<string, number>, face: FaceMetrics | null): Factor[] {
   const t = r.primary, out: Factor[] = [], ev = r.engine === 'evidence'
@@ -225,7 +230,7 @@ export function explain(r: Result, answers: Record<string, number>, face: FaceMe
     for (const [k, w] of Object.entries((ev ? FACE_EVIDENCE : FACE_CLASSIC)[t])) {
       const key = k as keyof FaceMetrics, z = metricZ(face, key)
       if (Math.abs(z) < 0.35) continue
-      out.push({ source: '안면', label: FACE_LABEL[key] ?? k, detail: `${face[key].toFixed(2)} · 기준보다 ${z >= 0 ? '+' : '−'}${Math.abs(z).toFixed(1)}σ`, value: w! * z * r.weights.face * 2.2, backed: ev })
+      out.push({ source: '안면', label: FACE_LABEL[key] ?? k, detail: `${face[key].toFixed(2)} · 기준보다 ${Math.abs(z) < 1 ? '조금 ' : ''}${z >= 0 ? '큼' : '작음'}`, value: w! * z * r.weights.face * 2.2, backed: ev })
     }
   }
   for (const q of questionsFor(r.engine)) {
@@ -233,8 +238,8 @@ export function explain(r: Result, answers: Record<string, number>, face: FaceMe
     if (i == null || !q.options[i]) continue
     const o = q.options[i], mine = o.score[t] ?? 0, other = Math.max(0, ...others.map((k) => o.score[k] ?? 0))
     const v = (mine - other * 0.6) * r.weights.survey * 0.55
-    if (v !== 0) out.push({ source: '설문', label: q.category, detail: o.label, value: v, backed: ev && BACKED.has(q.id) })
+    if (v !== 0) out.push({ source: '설문', label: q.category, detail: o.label, value: v, backed: ev && !!o.seen && (v > 0 ? o.seen.includes(t) : !o.seen.includes(t)) })
   }
-  out.push({ source: '체격', label: '체질량지수', detail: `BMI ${r.bmi.toFixed(1)}`, value: (r.components.body[t] - 1 / r.types.length) * r.weights.body * 4, backed: t !== 'soyang' })
+  out.push({ source: '체격', label: '체질량지수', detail: `BMI ${r.bmi.toFixed(1)}`, value: (r.components.body[t] - 1 / r.types.length) * r.weights.body * 4, backed: ev && t !== 'soyang' })
   return out.sort((a, z) => Math.abs(z.value) - Math.abs(a.value))
 }

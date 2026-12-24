@@ -3,12 +3,13 @@
  * 화면(React)은 상태값의 목표만 정하고(to), 월드는 그 사이를 이어 준다. 컷이 아니라 변형으로 이어지게 하는 핵심.
  */
 import { bakeBranch, bakeFiber, bakeLattice, bakeNoise, bakeStipple } from './bake'
+import { Governor, type Learned } from './quality'
 import { BUST_STRIDE, buildBust, loadBody } from './bust'
 import { NEUTRAL_UNIT, bakeFace, bakeZone, subMesh, type FaceTextures } from './facekit'
 import { bindTex, freeTarget, params, program, target, texFrom, type GL, type Prog, type Target } from './gl'
 import { InkEngine, ROI, type InkSlot } from './ink'
 import { clamp, ease, lerp, rng, type Ease } from './math'
-import { FS_DOWN, FS_DUST, FS_FACE, FS_FINAL, FS_POINT, FS_SET, FS_UP, VS_DUST, VS_FACE, VS_FULL, VS_PEARL } from './shaders'
+import { FS_DOWN, FS_DUST, FS_FACE, FS_FINAL, FS_POINT, FS_SET, FS_UP, VS_DUST, VS_FACE, VS_FULL, VS_MOTE, VS_PEARL } from './shaders'
 
 export const W = 1080
 export const H = 1920
@@ -53,6 +54,9 @@ export interface VideoMap { ax: number; bx: number; cy: number; dy: number; expo
 /** 준비된 초상: 초상 영역으로 잘라 둔 투명 배경 그림과 얼굴 좌표 */
 export interface Portrait { image: HTMLImageElement; unit: Float32Array; expo: number }
 
+const QKEY = 'mukgwang.quality.v1'
+const recall = () => { try { return JSON.parse(localStorage.getItem(QKEY) ?? 'null') as Learned | null } catch { return null } }
+
 const EXT = [1.3, 1.65]
 const FT = [1248, 1584]
 
@@ -60,14 +64,15 @@ export class World {
   s: Record<Key, number> = { ...STATE }
   /** 화면 크기 → 논리 좌표 */
   view = { x0: 0, y0: 0, k: 1 }
-  quality = 1
+  gov = new Governor(recall())
+  get quality() { return this.gov.q }
   ok = false
   time = 0
   private gl!: GL
   private tw: Tween[] = []
   private bl: Bloom[] = []
   private rp: Ripple[] = []
-  private P!: Record<'set' | 'face' | 'pearl' | 'dust' | 'down' | 'up' | 'final', Prog>
+  private P!: Record<'set' | 'face' | 'pearl' | 'mote' | 'dust' | 'down' | 'up' | 'final', Prog>
   private T!: Record<'noise' | 'fiber' | 'lattice' | 'branch' | 'feat' | 'shade' | 'dots' | 'stip' | 'video', WebGLTexture>
   private base: Target | null = null
   private ds: Target[] = []
@@ -96,10 +101,6 @@ export class World {
   private seenAt = -1
   private morphDir = 0
   private last = 0
-  private ema = 16
-  private hold = 2.5
-  private ceil = 1
-  private raised = -99
   canvas: HTMLCanvasElement
   /** 그래픽이 끊기거나 돌아왔을 때 */
   onGl: (ok: boolean) => void = () => {}
@@ -122,7 +123,7 @@ export class World {
     this.half = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float')
     gl.getExtension('OES_texture_float_linear')
     this.P = {
-      set: program(gl, VS_FULL, FS_SET, 'set'), face: program(gl, VS_FACE, FS_FACE, 'face'), pearl: program(gl, VS_PEARL, FS_POINT, 'pearl'),
+      set: program(gl, VS_FULL, FS_SET, 'set'), face: program(gl, VS_FACE, FS_FACE, 'face'), pearl: program(gl, VS_PEARL, FS_POINT, 'pearl'), mote: program(gl, VS_MOTE, FS_POINT, 'mote'),
       dust: program(gl, VS_DUST, FS_DUST, 'dust'), down: program(gl, VS_FULL, FS_DOWN, 'down'), up: program(gl, VS_FULL, FS_UP, 'up'), final: program(gl, VS_FULL, FS_FINAL, 'final'),
     }
     this.tex ??= bakeFace()
@@ -272,7 +273,7 @@ export class World {
   private relive() {
     if (!this.ok) return
     if (this.photo === 'model' && this.hung) this.hang(this.hung)
-    else if (this.photo) { this.photo = null; this.set({ ink: Math.max(this.s.ink, this.s.video), video: 0 }) }
+    else if (this.photo) { this.photo = null; this.buildBust(this.unit); this.set({ ink: Math.max(this.s.ink, this.s.video), video: 0 }) }
   }
   /** 방문자의 얼굴을 메모리와 그래픽 메모리에서 모두 지운다 */
   forget() {
@@ -300,6 +301,29 @@ export class World {
   }
   /** 초상 농도: 먹 초상이 있으면 그것을, 없으면 메시 초상을 */
   portrait(v: number, dur = 0.8, e: Ease = ease.sine, delay = 0) { this.to(this.photo ? { video: v, ink: 0 } : { ink: v }, dur, e, delay) }
+  /** 먹 초상만 투명한 바탕에 옮긴 그림(판독서의 한지 위에 그대로 앉는다) */
+  print(size = 720): string {
+    const t = this.ink?.t, gl = this.gl
+    if (!this.ok || !this.photo || !t) return ''
+    const [x0, y0, rw, rh] = ROI, bx = -1.86, by = -2.28, side = 3.72
+    const x = Math.round(((bx - x0) / rw) * t.w), y = Math.round(((by - y0) / rh) * t.h), w = Math.round((side / rw) * t.w), h = Math.round((side / rh) * t.h)
+    const px = new Uint8Array(w * h * 4), im = new ImageData(w, h)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb)
+    gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    // 먹이 겹칠수록 짙어지는 흡수율을 불투명도로 옮긴다
+    for (let i = 0; i < px.length; i += 4) { im.data[i] = 24; im.data[i + 1] = 18; im.data[i + 2] = 13; im.data[i + 3] = 255 * (1 - Math.exp((-px[i] / 255) * 1.6 * 2.6)) }
+    const a = document.createElement('canvas'), c = document.createElement('canvas')
+    a.width = w; a.height = h; a.getContext('2d')!.putImageData(im, 0, 0)
+    c.width = c.height = size
+    const g = c.getContext('2d')!
+    g.imageSmoothingQuality = 'high'; g.drawImage(a, 0, 0, size, size)
+    g.globalCompositeOperation = 'destination-in'
+    const q = g.createRadialGradient(size / 2, size * 0.47, size * 0.38, size / 2, size * 0.47, size * 0.53)
+    q.addColorStop(0, '#000'); q.addColorStop(1, 'transparent')
+    g.fillStyle = q; g.fillRect(0, 0, size, size)
+    return c.toDataURL('image/webp', 0.92)
+  }
   /** 화면의 둥근 자리를 이미지로(판독서에 싣는 초상) */
   capture(x: number, y: number, r: number, size = 640): string {
     if (!this.ok) return ''
@@ -348,7 +372,7 @@ export class World {
   lampsOff(dur = 0.4) { for (let i = 0; i < 8; i++) this.lamp(i, 0, dur) }
 
   /** 새 방문자: 한때의 끊김으로 낮아진 화질 천장을 풀어 준다 */
-  fresh() { this.ceil = 1; this.raised = -99 }
+  fresh() { this.gov.fresh() }
 
   toLogical(cx: number, cy: number) { return { x: this.view.x0 + cx * this.view.k, y: this.view.y0 + cy * this.view.k } }
 
@@ -427,18 +451,10 @@ export class World {
     this.bl = this.bl.filter((b) => t < b.out + b.outDur)
     this.rp = this.rp.filter((r) => t - r.t0 < 1.25)
   }
-  /** 프레임 시간이 밀리면 내부 해상도를 낮추고, 여유가 있으면 되돌린다 */
+  /** 프레임이 밀리면 화질을 낮추고, 배운 화질은 다음에 켤 때를 위해 적어 둔다 */
   private adapt(ms: number) {
-    if (this.fixed || ms > 400) return
-    this.ema += (ms - this.ema) * 0.06
-    if (this.time < this.hold) return
-    if (this.ema > 24 && this.quality > 0.42) {
-      // 올려 본 직후에 밀리면 그 화질은 이 기기의 천장이다
-      if (this.time - this.raised < 8) this.ceil = this.quality * 0.9
-      this.quality = Math.max(0.42, this.quality * 0.86); this.hold = this.time + 1.2; this.ema = 17
-    } else if (this.ema < 17.8 && this.quality < this.ceil - 0.01) {
-      this.quality = Math.min(this.ceil, this.quality * 1.1); this.raised = this.time; this.hold = this.time + 6
-    }
+    if (this.fixed || !this.gov.tick(this.time, ms)) return
+    try { localStorage.setItem(QKEY, JSON.stringify(this.gov.learned)) } catch { /* 저장소를 못 쓰는 환경 */ }
   }
 
   private drawFace(yaw: number, pitch: number, roll: number, sx: number, tp: number, sy: number) {
@@ -458,6 +474,30 @@ export class World {
     gl.drawElements(gl.TRIANGLES, this.nIdx, gl.UNSIGNED_SHORT, 0)
     gl.disable(gl.DEPTH_TEST)
     gl.bindVertexArray(null)
+  }
+
+  /** 그래픽 칩의 이름 */
+  get gpu() { const gl = this.gl, x = gl?.getExtension('WEBGL_debug_renderer_info'); return x ? String(gl.getParameter(x.UNMASKED_RENDERER_WEBGL)).replace(/^ANGLE \((.*)\)$/, '$1').split(',').slice(0, 2).join(',').trim() : '' }
+  /** 점검: 무거운 장면을 온전한 화질로 그려 한 장에 걸리는 시간(ms)을 잰다. 보이던 장면은 그대로 되돌린다 */
+  bench(i: number): { name: string; ms: number } {
+    const keep = { ...this.s }, fixed = this.fixed, one = new Uint8Array(4), gl = this.gl
+    const paper = { ...STATE, px: 540, py: 800, pw: 400, ph: 560, glow: 0.95, beam: 0.9, beamDrop: 0.3, floor: 0.8, floorY: 1500, fx: 540, fy: 812, fs: 212, rev: 1, video: 1, bokeh: 1, dust: 1 }
+    const [name, st] = [
+      ['초상', { ...paper, branch: 0.6, wood: 1, lattice: 1 }],
+      ['렌즈', { ...paper, amber: 0.9, scan: 1, past: 1, sy: 900, mag: 1, mr: 206, mx: 540, my: 760, mzoom: 2, mamb: 1.3 }],
+      ['결과', { ...STATE, px: 540, py: 960, pw: 2, ph: 2, beam: 1.1, beamX: 540, beamDrop: 1, beamW: 0.25, pool: 1, pearl: 1, gather: 0.6, bx: 540, by: 742, bs: 226, rim: 0.95, bokeh: 1.3, dust: 1 }],
+    ][i] as [string, Record<Key, number>]
+    Object.assign(this.s, st); this.fixed = 1
+    // 한 점을 읽어 와야 칩이 정말 다 그린 것이다
+    const draw = () => { this.render(); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, one) }
+    draw(); draw()
+    const t0 = performance.now()
+    let n = 0
+    do { draw(); n++ } while (n < 30 && performance.now() - t0 < 350)
+    const ms = (performance.now() - t0) / n
+    Object.assign(this.s, keep); this.fixed = fixed
+    this.render()
+    return { name, ms }
   }
 
   render() {
@@ -493,19 +533,22 @@ export class World {
     bindTex(gl, 0, T.noise, p.u('uNoise')); bindTex(gl, 1, T.fiber, p.u('uFiber')); bindTex(gl, 2, T.lattice, p.u('uLattice'))
     bindTex(gl, 3, T.branch, p.u('uBranch')); bindTex(gl, 4, this.faceT.tex, p.u('uFace')); 
     const I = v ? this.inkLive : this.ink
+    // 초상이 있으면 흉상 대신 그 사람의 초상이 진주 가루로 선다
+    const like = s.pearl > 0.001 && !v && !!this.photo && !!this.ink, yaw = like ? s.byaw * 0.5 : s.yaw
     bindTex(gl, 5, I?.t.tex ?? null, p.u('uInk')); bindTex(gl, 6, (this.inkPrev ?? I)?.t.tex ?? null, p.u('uInkB')); bindTex(gl, 7, T.stip, p.u('uStip'))
     f4('uView', vx, vy, k, h)
     gl.uniform1f(p.u('uT'), uT)
     gl.uniform2f(p.u('uExt'), EXT[0], EXT[1])
     f4('uPaper', s.px, s.py, s.pw, s.ph); f4('uPaperB', Math.min(s.pr, s.pw, s.ph), s.glow, s.wood, s.branch)
     f4('uRoom', s.room, s.floor, s.pool, s.floorY); f4('uBeam', s.beam, s.beamW, s.beamX, s.beamDrop)
-    f4('uFaceA', s.fx, s.fy, s.fs, s.ink); f4('uFaceB', s.rev, s.amber, s.lat, s.fblur)
+    if (like) f4('uFaceA', s.bx, s.by, s.bs, 0); else f4('uFaceA', s.fx, s.fy, s.fs, s.ink)
+    f4('uFaceB', s.rev, s.amber, s.lat, s.fblur)
     f4('uScan', s.scanY, s.scan, s.past, s.echoY)
-    f4('uInkP', I ? s.video : 0, v ? 1 : s.swap, s.yaw, pic && I ? 1 : 0); f4('uRoi', ...ROI)
+    f4('uInkP', I ? s.video : 0, v ? 1 : s.swap, yaw, pic && I ? 1 : 0); f4('uRoi', ...ROI)
     f4('uRing', s.ring, s.ringR, s.tick, s.glass); f4('uAp', s.apOpen, s.ap, s.apRot, 0)
     f4('uMag', s.mx, s.my, s.mr, s.mag); f4('uMagB', s.mzoom, s.mamb, s.mfoc, 0)
     f4('uRoll', s.roll, s.silk, 0, 0); f4('uSpark', s.sx, s.sy, s.sk, s.spark); f4('uSwal', s.swallow, s.swx, s.swy, 0)
-    f4('uMisc', s.lattice, s.flat, 0, 0)
+    f4('uMisc', s.lattice, s.flat, like ? s.pearl : 0, s.gather)
     const A = new Float32Array(40), B = new Float32Array(40)
     let n = 0
     for (const b of this.bl) {
@@ -528,7 +571,16 @@ export class World {
     /* 입자 */
     gl.enable(gl.BLEND)
     const ps = ss * s.zoom
-    if (s.pearl > 0.001 && this.bustVao) {
+    if (like) {
+      p = P.mote
+      gl.useProgram(p.p)
+      bindTex(gl, 0, this.ink!.t.tex, p.u('uInk')); bindTex(gl, 1, T.noise, p.u('uNoise'))
+      gl.uniform4f(p.u('uView2'), c2[0], c2[1], c2[2], c2[3]); f4('uRoi', ...ROI)
+      f4('uB', s.bx, s.by, s.bs, ps * 1.12); f4('uC', yaw, s.bpitch * 0.4, s.gather, s.pearl); gl.uniform2f(p.u('uD'), s.rim, s.dof)
+      gl.uniform3f(p.u('uTint'), this.tint[0], this.tint[1], this.tint[2]); gl.uniform1f(p.u('uT'), uT); gl.uniform1f(p.u('uBeamX'), s.beamX)
+      gl.blendFunc(gl.ONE, gl.ONE)
+      gl.drawArrays(gl.POINTS, 0, 210000)
+    } else if (s.pearl > 0.001 && this.bustVao) {
       p = P.pearl
       gl.useProgram(p.p)
       bindTex(gl, 0, T.noise, p.u('uNoise'))

@@ -32,7 +32,8 @@ export function Reading({ scan, result, onDone }: { scan: ScanResult | null; res
   useScene((cue) => {
     const w = world
     w.lampsOff(0.3)
-    cue(0.05, () => w.buildBust(scan?.unit ?? NEUTRAL_UNIT))
+    // 초상이 있으면 그 초상이 그대로 진주 가루가 된다. 흉상은 초상이 없을 때만 빚는다
+    cue(0.05, () => { if (!w.photo) w.buildBust(scan?.unit ?? NEUTRAL_UNIT) })
     say('형상과 응답을 함께 읽고 있습니다.')
     // 족자가 다시 한 장의 창으로 다가온다
     w.to({ px: 540, py: 800, pw: 400, ph: 560, silk: 0, roll: 0, glow: 0.9, floor: 0.8, floorY: 1500, beam: 0.8, beamDrop: 0.2, beamW: 0.2 }, 1.5, ease.inOut)

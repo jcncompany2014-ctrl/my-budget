@@ -96,10 +96,11 @@ function Qr({ text }: { text: string }) {
 const REFS = [
   ['Do J.H. 외, 2012', '얼굴·체형·음성·설문을 합친 사상체질 통합 판별', 'BMC Complement Altern Med 12:85'],
   ['Nam J. 외, 2017', '통합 판별 모형의 수정(모달리티 가중·체질 비율 반영)', 'Evid Based Complement Alternat Med, 9180159'],
-  ['Pham D.D. 외, 2011', '체질량지수와 얼굴 단서로 본 사상 유형', 'Evid Based Complement Alternat Med, 749209'],
-  ['Jin H.J. 외, 2015', '한의원 다기관 체질 정보은행(KCMB)의 체질 분포', 'BMC Complement Altern Med'],
-  ['Baek Y. 외, 2015', '간이 체질진단지 KS-15의 개발과 타당화', '사상체질의학회지 27(2):211–221'],
-  ['노민영 외, 2017', '체질 진단용 안면 특징의 반복성 예비 연구', '사상체질의학회지 29(1):29–39'],
+  ['Pham D.D. 외, 2011', '체질량지수와 얼굴 지표의 체질별 차이(주로 태음인과 비태음인)', 'Evid Based Complement Alternat Med, 749209'],
+  ['Jin H.J. 외, 2015', '한의원 다기관 체질 정보은행(KCMB)의 체질 분포', 'BMC Complement Altern Med 15:46'],
+  ['Baek Y. 외, 2015', '단축형 사상체질 진단설문지 KS-15의 개발과 타당도', '사상체질의학회지 27(2):211–221'],
+  ['노민영 외, 2017', '체질 진단용 안면 특징의 반복성 예비 연구(2명 반복 촬영)', '사상체질의학회지 29(1):29–39'],
+  ['사상체질의학회지, 2022', 'KS-15로 예측한 체질이 2년 뒤 얼마나 달라지는지', '34(2):1–14'],
 ]
 
 /** 판독서 본문 — 키오스크와 휴대폰이 함께 쓴다 */
@@ -135,18 +136,19 @@ export function ReportBody({ result: r, metrics: m, profile, answers, portrait, 
 
       <section>
         <h2>무엇을 보고 그렇게 읽었나</h2>
-        <p className="body">설문 {Math.round(r.weights.survey * 100)}, 체격 {Math.round(r.weights.body * 100)}{m ? `, 안면 ${Math.round(r.weights.face * 100)}` : ''}의 비중으로 합쳤습니다. {kor(r.primary)} 쪽으로 기울게 한 것과 그 반대를 큰 순서로 적습니다.</p>
+        <p className="body">설문 {Math.round(r.weights.survey * 100)}, 체격 {Math.round(r.weights.body * 100)}{m ? `, 안면 ${Math.round(r.weights.face * 100)}` : ''}의 비중으로 합쳤습니다. {ev && '출발점은 연구에서 추정한 체질 분포(태음 39, 소양 34, 소음 27)입니다. '}{kor(r.primary)} 쪽으로 기울게 한 것과 그 반대를 큰 순서로 적습니다.</p>
         <ul className="why">
           {top.map((f, i) => (
             <li key={i} className={f.value < 0 ? 'neg' : ''}>
               <span className="src">{f.source}</span>
               <div><b>{f.label}</b><p>{f.detail}</p></div>
               <div className="bar"><i style={{ width: `${(Math.abs(f.value) / mx) * 50}%`, transitionDelay: `${0.3 + i * 0.09}s` }} /></div>
-              <small>{f.backed ? '연구에서 확인' : '이론·참고'}</small>
+              <small>{f.backed ? '연구에 보고됨' : '이론·참고'}</small>
             </li>
           ))}
         </ul>
         <p className="fine axis"><span>← 반대</span><span>{kor(r.primary)} 쪽 →</span></p>
+        {ev && <p className="fine">‘연구에 보고됨’은 체질별로 차이가 있었다는 뜻이며, 그 답만으로 체질을 가릴 수 있다는 뜻은 아닙니다.</p>}
       </section>
 
       {m && (
@@ -161,7 +163,7 @@ export function ReportBody({ result: r, metrics: m, profile, answers, portrait, 
               <div className="mk3"><dt>삼정 비율</dt><dd><div className="three">{([['上', m.upper], ['中', m.middle], ['下', m.lower]] as const).map(([h, v]) => <i key={h} style={{ flex: v }}><b lang="zh-Hant">{h}</b>{v.toFixed(2)}</i>)}</div></dd></div>
             </dl>
           </div>
-          {shape && <p className="theory"><b>이론으로 읽으면</b> {shape.name}에 가깝습니다. {shape.desc}으로 봅니다. 오행형과 삼정은 전통 이론의 해석이며 체질 경향 계산에는 {ev ? '쓰지 않았습니다' : '일부만 썼습니다'}.</p>}
+          {shape && <p className="theory"><b>이론으로 읽으면</b> {shape.name}에 가깝습니다. {shape.desc}으로 봅니다. 오행형과 삼정은 전통 이론의 해석이며 체질 경향 계산에는 {ev ? '쓰지 않았습니다' : '일부만 썼습니다'}. 위(上)는 이마 끝을 직접 재지 못해 추정한 값입니다.</p>}
         </section>
       )}
 
@@ -169,8 +171,8 @@ export function ReportBody({ result: r, metrics: m, profile, answers, portrait, 
         <h2>몸의 결</h2>
         <div className="grain">
           <Pole l="차가움" r="뜨거움" v={heat} t={heat > 0.25 ? '열이 많은 편입니다' : heat < -0.25 ? '몸이 찬 편입니다' : '한쪽으로 치우치지 않습니다'} />
-          <Pole l="소화 여림" r="소화 튼튼" v={dg} t={dg > 0.25 ? '소화가 잘되는 편입니다' : dg < -0.25 ? '소화를 살필 만합니다' : '무난한 편입니다'} />
-          <Pole l="땀 적음" r="땀 많음" v={sw} t={sw > 0.25 ? '땀이 많은 편입니다' : sw < -0.25 ? '땀을 아끼는 편이 좋습니다' : '무난한 편입니다'} />
+          <Pole l="소화 여림" r="소화 튼튼" v={dg} t={dg > 0.25 ? '소화가 잘되는 편입니다' : dg < -0.25 ? '소화가 약한 편이라고 답하셨습니다' : '무난한 편입니다'} />
+          <Pole l="땀 뒤 지침" r="땀 뒤 개운" v={sw} t={sw > 0.25 ? '땀을 흘리면 개운한 편입니다' : sw < -0.25 ? '땀을 흘리면 지치는 편입니다' : '한쪽으로 치우치지 않습니다'} />
         </div>
         <p className="fine">같은 체질 안에서도 찬 편과 뜨거운 편이 나뉩니다. 위 결은 응답을 옮긴 것이며 체질 경향에 다시 더하지 않았습니다.</p>
       </section>
@@ -184,8 +186,8 @@ export function ReportBody({ result: r, metrics: m, profile, answers, portrait, 
           <div><h3>움직임</h3><p>{list(c.exercise)}</p></div>
           <div><h3>마음가짐</h3><p>{list(c.lifestyle)}</p></div>
         </div>
-        <p className="sign"><b>몸이 편할 때의 신호</b>{c.healthSign}</p>
-        <p className="fine">전통 양생서의 권고를 옮긴 것으로, 효과가 연구로 확인된 처방은 아닙니다. 드시는 약이나 앓는 병이 있으면 의료진의 말을 먼저 따르세요.</p>
+        <p className="sign"><b>이론에서 보는 편안한 신호</b>{c.healthSign}</p>
+        <p className="fine">전통 체질 양생법에 요즘의 건강 상식을 더해 적은 것으로, 체질에 따른 효과가 연구로 확인된 것은 아닙니다. 알레르기가 있는 음식은 체질과 상관없이 피하고, 드시는 약이나 앓는 병이 있으면 의료진의 말을 먼저 따르세요.</p>
       </section>
 
       <section className="rp-org">
@@ -199,15 +201,16 @@ export function ReportBody({ result: r, metrics: m, profile, answers, portrait, 
       <section className="rp-end">
         <h2>읽기 전에 알아 둘 것</h2>
         <ul>
-          <li>비슷한 연구에서 여러 정보를 합친 도구와 전문가 진단이 일치한 비율은 55~69% 정도였습니다. 이 기기는 아직 그 수준으로도 검증되지 않았습니다.</li>
+          <li>비슷한 연구에서 여러 정보를 합친 도구와 전문가 진단이 일치한 비율은 대체로 55~69%였습니다. 이 기기는 아직 그 수준으로도 검증되지 않았습니다.</li>
           <li>체질 판정은 바뀔 수 있습니다. 설문 판정은 2년 뒤 약 24%가 달라졌다는 보고가 있습니다.</li>
           {ev && <li>태양인은 인구의 0.1% 미만으로 추정되어 이 기기는 판별하지 않습니다. 해당한다고 느끼면 사상체질 전문의의 진찰을 받아 보세요.</li>}
+          {!ev && r.primary === 'taeyang' && <li>태양인은 인구의 0.1% 미만으로 추정될 만큼 드뭅니다. 태양인으로 나온 결과는 특히 조심해서 보세요.</li>}
           {profile.age >= 70 && <li>일흔이 넘으면 설문 판정과 전문가 진단이 잘 맞지 않는 경향이 있습니다. 참고로만 보세요.</li>}
-          <li>기준은 한국의 한의원 내원자 자료입니다. 다른 인종이나 연령대에는 맞지 않을 수 있습니다.</li>
+          <li>참고한 연구는 대부분 한국 한의원 내원자를 대상으로 했고, 얼굴 기준값은 한국인 평균이 아니라 표준 얼굴 모형에서 잡은 잠정값입니다. 다른 인종이나 연령대에는 맞지 않을 수 있습니다.</li>
         </ul>
         <h3>참고한 연구</h3>
         <ol>{REFS.map(([w, t, j]) => <li key={w}><b>{w}</b> {t}. <i>{j}</i></li>)}</ol>
-        <p className="fine">문항 배점과 비중은 이 연구들에서 학습한 값이 아니라 결과를 참고해 손으로 정한 값입니다.</p>
+        <p className="fine">이 기기의 문항은 KS-15가 아니라 따로 만든 것이며, 배점과 비중도 연구에서 학습한 값이 아니라 결과를 참고해 손으로 정한 값입니다.</p>
         <p className="last">이 판독서는 참고용 건강 정보이며 의학적 진단이 아닙니다.</p>
       </section>
     </article>

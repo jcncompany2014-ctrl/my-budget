@@ -24,6 +24,8 @@ export class Sound {
   private noise!: AudioBuffer
   volume = 0.7
 
+  /** 소리 장치가 열려 있다 */
+  get running() { return this.c?.state === 'running' }
   unlock(offline?: OfflineAudioContext) {
     if (this.c && !offline) { if (this.c.state === 'suspended') void (this.c as AudioContext).resume().catch(() => {}); return }
     try {

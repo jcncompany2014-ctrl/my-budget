@@ -7,6 +7,8 @@ export interface Option {
   sub?: string
   score: Partial<Record<TypeKey, number>>
   dim?: Partial<Record<Dim, number>>
+  /** 이 답이 더 흔하다고 연구에 보고된 체질(판독서의 '연구에 보고됨'). 없으면 이론뿐이거나 보고가 엇갈린다 */
+  seen?: TypeKey[]
 }
 
 export interface Question {
@@ -158,9 +160,9 @@ export const QUESTIONS_CLASSIC: Question[] = [
     text: '땀은 어떻게 나나요?',
     options: [
       { label: '땀이 많고, 흘리고 나면 개운하다', score: { taeeum: 3 }, dim: { sweat: 2 } },
-      { label: '머리·가슴 위주로 나고 열이 오른다', score: { soyang: 2 }, dim: { sweat: 1, heat: 1 } },
-      { label: '땀을 흘리면 기운이 쭉 빠진다', score: { soeum: 3 }, dim: { sweat: -1 } },
-      { label: '땀이 별로 없는 편이다', score: { taeyang: 1, soeum: 1 }, dim: { sweat: -2 } },
+      { label: '머리·가슴 위주로 나고 열이 오른다', score: { soyang: 2 }, dim: { heat: 1 } },
+      { label: '땀을 흘리면 기운이 쭉 빠진다', score: { soeum: 3 }, dim: { sweat: -2 } },
+      { label: '땀이 별로 없는 편이다', score: { taeyang: 1, soeum: 1 } },
     ],
   },
   {
@@ -195,7 +197,7 @@ export const QUESTIONS_CLASSIC: Question[] = [
     options: [
       { label: '항상 따뜻하거나 뜨거운 편', score: { soyang: 2 }, dim: { heat: 2 } },
       { label: '차갑고 시린 편', score: { soeum: 2 }, dim: { heat: -2 } },
-      { label: '땀이 나서 축축한 편', score: { taeeum: 2 }, dim: { sweat: 1 } },
+      { label: '땀이 나서 축축한 편', score: { taeeum: 2 } },
       { label: '보통이다', score: { taeyang: 1 } },
     ],
   },
@@ -239,42 +241,42 @@ export const QUESTIONS_CLASSIC: Question[] = [
 
 /**
  * 근거 기준 3체질 설문(12문항) — 연구에서 반복된 영역(기질·소화·배변·땀·한열·수면·스트레스)만 남기고
- * 문항당 배점을 1~3점으로 제한했다. 배점은 연구에서 학습된 값이 아니라 수작업으로 정한 잠정치다.
+ * 문항당 배점을 1~3점으로 제한했다. 보고가 엇갈리거나 이론과 반대로 나온 답(따뜻한 손발·변비·빨리 먹음)은 배점을 낮추거나 나눴다. 배점은 연구에서 학습된 값이 아니라 수작업으로 정한 잠정치다.
  */
 const NEUTRAL: Option = { label: '어느 쪽도 뚜렷하지 않다', score: {} }
 export const QUESTIONS_EVIDENCE: Question[] = ([
   { id: 'sweat', category: '땀', categoryHanja: '汗', text: '땀은 어떻게 나나요?', options: [
-    { label: '많이 흘리고, 나면 개운하다', score: { taeeum: 3 }, dim: { sweat: 2 } },
-    { label: '얼굴·가슴에 열과 함께 난다', score: { soyang: 2 }, dim: { sweat: 1, heat: 1 } },
+    { label: '많이 흘리고, 나면 개운하다', score: { taeeum: 3 }, dim: { sweat: 2 }, seen: ['taeeum'] },
+    { label: '얼굴·가슴에 열과 함께 난다', score: { soyang: 2 }, dim: { heat: 1 } },
     { label: '흘리고 나면 기운이 빠진다', score: { soeum: 2 }, dim: { sweat: -2 } }] },
   { id: 'temp', category: '한열', categoryHanja: '寒熱', text: '더위와 추위, 무엇이 더 힘든가요?', options: [
-    { label: '더위를 많이 탄다', score: { soyang: 2, taeeum: 2 }, dim: { heat: 2 } },
-    { label: '추위를 많이 탄다', score: { soeum: 2 }, dim: { heat: -2 } },
+    { label: '더위를 많이 탄다', score: { soyang: 2, taeeum: 2 }, dim: { heat: 2 }, seen: ['taeeum'] },
+    { label: '추위를 많이 탄다', score: { soeum: 2 }, dim: { heat: -2 }, seen: ['soeum'] },
     { label: '더위도 추위도 다 힘들다', score: { taeeum: 1 } }] },
   { id: 'hands', category: '한열', categoryHanja: '寒熱', text: '손발의 온도는 어떤가요?', options: [
-    { label: '늘 따뜻하거나 뜨겁다', score: { soyang: 2 }, dim: { heat: 2 } },
-    { label: '땀으로 축축한 편이다', score: { taeeum: 2 }, dim: { sweat: 1 } },
-    { label: '차고 시린 편이다', score: { soeum: 2 }, dim: { heat: -2 } }] },
+    { label: '늘 따뜻하거나 뜨겁다', score: { soyang: 1, taeeum: 1 }, dim: { heat: 2 } },
+    { label: '땀으로 축축한 편이다', score: { taeeum: 1 } },
+    { label: '차고 시린 편이다', score: { soeum: 2 }, dim: { heat: -2 }, seen: ['soeum'] }] },
   { id: 'appetite', category: '식욕', categoryHanja: '食慾', text: '식사량은 어떤 편인가요?', options: [
-    { label: '식욕이 좋고 많이 먹는다', score: { taeeum: 2 }, dim: { digest: 2 } },
-    { label: '잘 먹고, 빨리 먹는다', score: { soyang: 2 }, dim: { digest: 1 } },
-    { label: '조금만 먹어도 배가 부르다', score: { soeum: 2 }, dim: { digest: -2 } }] },
+    { label: '식욕이 좋고 많이 먹는다', score: { taeeum: 2 }, dim: { digest: 2 }, seen: ['taeeum'] },
+    { label: '잘 먹고, 빨리 먹는다', score: { soyang: 1, taeeum: 1 }, dim: { digest: 1 } },
+    { label: '조금만 먹어도 배가 부르다', score: { soeum: 2 }, dim: { digest: -2 }, seen: ['soeum'] }] },
   { id: 'digest', category: '소화', categoryHanja: '消化', text: '평소 소화는 어떤가요?', options: [
-    { label: '웬만해서는 탈이 없다', score: { taeeum: 2 }, dim: { digest: 2 } },
+    { label: '웬만해서는 탈이 없다', score: { taeeum: 2 }, dim: { digest: 2 }, seen: ['taeeum'] },
     { label: '잘되지만 속이 화끈거리곤 한다', score: { soyang: 2 }, dim: { digest: 1, heat: 1 } },
     { label: '자주 체하고 더부룩하다', score: { soeum: 2 }, dim: { digest: -2 } }] },
   { id: 'stool', category: '배변', categoryHanja: '便', text: '대변은 주로 어떤가요?', options: [
     { label: '양이 많고 규칙적이다', score: { taeeum: 1 }, dim: { digest: 1 } },
-    { label: '단단하고, 거르는 날이 있다', score: { soyang: 2 }, dim: { heat: 1 } },
-    { label: '무르거나 설사가 잦다', score: { soeum: 2 }, dim: { heat: -1, digest: -1 } }] },
+    { label: '단단하고, 거르는 날이 있다', score: { soyang: 1 }, dim: { heat: 1 } },
+    { label: '무르거나 설사가 잦다', score: { soeum: 1 }, dim: { heat: -1, digest: -1 } }] },
   { id: 'first', category: '기질', categoryHanja: '氣質', text: '처음 만난 사람들 사이에서 나는?', options: [
-    { label: '먼저 말을 걸고 금방 친해진다', score: { soyang: 2 }, dim: { extro: 2 } },
+    { label: '먼저 말을 걸고 금방 친해진다', score: { soyang: 2 }, dim: { extro: 2 }, seen: ['soyang'] },
     { label: '분위기를 보며 천천히 어울린다', score: { taeeum: 2 } },
-    { label: '듣는 편이고 소수와 깊게 사귄다', score: { soeum: 2 }, dim: { extro: -2 } }] },
+    { label: '듣는 편이고 소수와 깊게 사귄다', score: { soeum: 2 }, dim: { extro: -2 }, seen: ['soeum'] }] },
   { id: 'work', category: '기질', categoryHanja: '氣質', text: '일을 할 때 나는?', options: [
-    { label: '빨리 정하고 빨리 시작한다', score: { soyang: 2 }, dim: { extro: 1 } },
+    { label: '빨리 정하고 빨리 시작한다', score: { soyang: 2 }, dim: { extro: 1 }, seen: ['soyang'] },
     { label: '느긋해도 잡으면 끝까지 간다', score: { taeeum: 2 } },
-    { label: '계획을 세우고 꼼꼼히 확인한다', score: { soeum: 2 }, dim: { extro: -1 } }] },
+    { label: '계획을 세우고 꼼꼼히 확인한다', score: { soeum: 2 }, dim: { extro: -1 }, seen: ['soeum'] }] },
   { id: 'stress', category: '스트레스', categoryHanja: '鬱', text: '스트레스를 받으면?', options: [
     { label: '욱하지만 금방 털어낸다', score: { soyang: 2 }, dim: { heat: 1, extro: 1 } },
     { label: '먹거나 쉬면서 넘긴다', score: { taeeum: 2 } },
