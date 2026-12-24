@@ -30,7 +30,7 @@ import { useAllAccounts } from '@/lib/accounts';
 import { useLedgerBudgets } from '@/lib/budgets';
 import { CATEGORIES } from '@/lib/categories';
 import { useCustomCategories } from '@/lib/customCategories';
-import { localDayKey } from '@/lib/dates';
+import { dayTitle, localDayKey } from '@/lib/dates';
 import { fmt } from '@/lib/format';
 import { haptics } from '@/lib/haptics';
 import {
@@ -86,9 +86,7 @@ function dayLabel(key: string): string {
   y.setDate(y.getDate() - 1);
   if (key === today) return '오늘';
   if (key === localDayKey(y)) return '어제';
-  const [yy, mm, dd] = key.split('-').map(Number);
-  const d = new Date(yy, mm - 1, dd);
-  return d.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' });
+  return dayTitle(key);
 }
 
 function timeLabel(iso: string): string {

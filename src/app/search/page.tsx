@@ -13,6 +13,7 @@ import Section from '@/components/ui/Section';
 import WonInput from '@/components/ui/WonInput';
 import { useAccounts, useAllAccounts } from '@/lib/accounts';
 import { CATEGORIES, expenseCategoriesByScope } from '@/lib/categories';
+import { rowDate } from '@/lib/dates';
 import { flowOf } from '@/lib/flow';
 import { fmt, fmtSigned } from '@/lib/format';
 import {
@@ -212,7 +213,7 @@ export default function SearchPage() {
         <button
           type="button"
           onClick={() => setShowFilters(!showFilters)}
-          className="tap inline-flex items-center gap-1.5 rounded-full px-3 py-1.5"
+          className="tap inline-flex h-9 items-center gap-1.5 rounded-full px-3.5"
           style={{
             background:
               showFilters ||
@@ -475,10 +476,7 @@ export default function SearchPage() {
                         className="truncate"
                         style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
                       >
-                        {new Date(t.date).toLocaleDateString('ko-KR', {
-                          month: 'long',
-                          day: 'numeric',
-                        })}
+                        {rowDate(t.date)}
                         {acc ? ` · ${acc.bank || acc.name}` : ''}
                         {t.memo ? ' · ' : ''}
                         {t.memo ? (

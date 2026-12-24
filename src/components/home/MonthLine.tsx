@@ -18,7 +18,7 @@ export default function MonthLine({ footer }: { footer: SkeletonFooter }) {
   return (
     <Link
       href={`/reports/closing?ym=${footer.ym}`}
-      className="tap tnum mt-5 flex justify-between gap-2 pt-4"
+      className="tap tnum mt-2.5 flex justify-between gap-2 pt-4"
       style={{ borderTop: '1px solid var(--color-divider)' }}
     >
       {cells.map((c) => (

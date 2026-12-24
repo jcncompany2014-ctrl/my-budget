@@ -3,7 +3,7 @@
 @theme static {
   /* ─── Brand hues ─── */
   --color-green-50: #E6F7EE;
-  --color-green-500: #00944A;
+  --color-green-500: #008844;
   --color-green-600: #00803F;
   --color-blue-50: #E8F3FF;
   --color-blue-500: #2272EB;
@@ -47,7 +47,7 @@
 
   /* Each colour comes as a fill (white text sits on it), an ink (it is the text)
      and a soft wash (ink sits on it). Default = personal/green. */
-  --color-primary: #00944A;
+  --color-primary: #008844;
   --color-primary-ink: #00803F;
   --color-primary-soft: #E6F7EE;
   --color-primary-strong: #00803F;
@@ -100,7 +100,7 @@ html[data-mode="business"] {
 }
 
 /* ─── Dark: follows the phone. Plain CSS, so it is right from the first paint. ─── */
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root {
     --color-green-50: #14301F;
     --color-blue-50: #15263F;
@@ -135,7 +135,7 @@ html[data-mode="business"] {
     --color-text-3: #98A1AE;
     --color-text-4: #5F6A78;
 
-    --color-primary: #0E9F56;
+    --color-primary: #0C8848;
     --color-primary-ink: #3DD68C;
     --color-primary-soft: #14301F;
     --color-primary-strong: #3DD68C;
@@ -149,7 +149,7 @@ html[data-mode="business"] {
     --color-warn-soft: #352714;
   }
   html[data-mode="business"] {
-    --color-primary: #2F7DF0;
+    --color-primary: #266FDE;
     --color-primary-ink: #74AEFF;
     --color-primary-soft: #15263F;
     --color-primary-strong: #74AEFF;
@@ -378,4 +378,26 @@ input:focus:not(:focus-visible) {
 }
 .no-scrollbar {
   scrollbar-width: none;
+}
+
+/* ─── Paper (월말 결산 · 연간 리포트): white, no app around it, no card cut in two ─── */
+@media print {
+  :root {
+    --color-bg: #fff;
+  }
+  .app-frame {
+    max-width: 560px;
+    box-shadow: none !important;
+  }
+  nav {
+    display: none !important;
+  }
+  section > .rounded-2xl {
+    border: 1px solid var(--color-divider);
+    break-inside: avoid;
+  }
+  .print-exact {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
 }

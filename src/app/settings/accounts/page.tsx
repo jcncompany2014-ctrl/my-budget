@@ -228,7 +228,10 @@ export default function AccountsSettingsPage() {
         {accounts.length === 0 ? (
           <EmptyState icon={Wallet} title="계좌가 없어요" />
         ) : (
-          <div className="space-y-2">
+          <div
+            className="overflow-hidden rounded-2xl py-1"
+            style={{ background: 'var(--color-card)' }}
+          >
             {accounts.map((a) => (
               <button
                 key={a.id}
@@ -237,14 +240,19 @@ export default function AccountsSettingsPage() {
                   setEditing(a);
                   setCreating(false);
                 }}
-                className="tap flex w-full items-center gap-3 rounded-2xl px-4 py-4 text-left"
-                style={{ background: 'var(--color-card)' }}
+                className="tap flex w-full items-center gap-3 px-5 py-3 text-left"
               >
-                {a.type === 'card' ? (
-                  <CardIcon name={a.bank || a.name} size={36} />
-                ) : (
-                  <BankIcon name={a.bank || a.name} size={44} />
-                )}
+                {/* One column of marks: a card's is wider than a bank's round one. */}
+                <span className="flex w-10 shrink-0 justify-center">
+                  {a.type === 'card' ? (
+                    <CardIcon name={a.bank || a.name} size={32} />
+                  ) : (
+                    <BankIcon
+                      name={a.type === 'receivable' ? a.name : a.bank || a.name}
+                      size={40}
+                    />
+                  )}
+                </span>
                 <div className="min-w-0 flex-1">
                   <p
                     className="truncate text-base font-medium"
@@ -253,12 +261,15 @@ export default function AccountsSettingsPage() {
                     {a.name}
                   </p>
                   <p className="tnum truncate text-xs" style={{ color: 'var(--color-text-3)' }}>
-                    {TYPE_LABELS[a.type]} · {a.bank || '—'}
-                    {a.last4 ? ` · ${a.last4}` : ''}
-                    {a.type === 'card' && a.billingDay ? ` · 매월 ${a.billingDay}일 결제` : ''}
-                    {a.main ? ' · 주거래' : ''}
-                    {isLocked(a, recurring) ? ' · 묶인 돈' : ''}
-                    {a.scope === 'personal' && isOwnerLoanReceivable(a) ? ' · 사업자 대여금' : ''}
+                    {[
+                      a.bank || TYPE_LABELS[a.type],
+                      a.last4,
+                      a.type === 'card' && a.billingDay ? `매월 ${a.billingDay}일` : null,
+                      a.main ? '주거래' : null,
+                      isLocked(a, recurring) ? '묶인 돈' : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </p>
                   {a.type === 'card' && !a.billingDay ? (
                     <p
@@ -278,10 +289,13 @@ export default function AccountsSettingsPage() {
                   ) : null}
                 </div>
                 <p
-                  className="tnum text-sm font-semibold"
+                  className="tnum shrink-0 text-base font-semibold"
                   style={{
-                    // Owed (a card, a 마이너스 account) is red; a paid-off card is not.
-                    color: a.balance < 0 ? 'var(--color-danger-ink)' : 'var(--color-text-1)',
+                    // Red only where below zero is wrong: a card always owes.
+                    color:
+                      a.balance < 0 && a.type !== 'card'
+                        ? 'var(--color-danger-ink)'
+                        : 'var(--color-text-1)',
                   }}
                 >
                   {a.balance < 0 ? '−' : ''}

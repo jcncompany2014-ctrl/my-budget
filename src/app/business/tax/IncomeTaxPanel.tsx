@@ -189,11 +189,9 @@ function Row({
         style={{
           color: muted
             ? 'var(--color-text-2)'
-            : strong
-              ? 'var(--color-primary-ink)'
-              : value < 0
-                ? 'var(--color-danger-ink)'
-                : 'var(--color-text-1)',
+            : value < 0
+              ? 'var(--color-danger-ink)'
+              : 'var(--color-text-1)',
           fontSize: 'var(--text-base)',
           fontWeight: strong ? 700 : 600,
         }}

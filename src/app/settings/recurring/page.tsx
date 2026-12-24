@@ -39,7 +39,7 @@ import type { Account, RecurringItem, Transaction } from '@/lib/types';
 /** '7.2만' from 10,000 up, '9,900원' below. */
 const won = (n: number) => (Math.abs(n) >= 10_000 ? fmtShort(n) : `${fmt(n)}원`);
 
-const MODE_SHORT: Record<RecurringMode, string> = {
+const _MODE_SHORT: Record<RecurringMode, string> = {
   post: '자동이체',
   card: '카드',
   none: '기록 안 함',
@@ -145,10 +145,10 @@ export default function RecurringSettingsPage() {
               // Not posted until it has somewhere to land (see ensureAutoRecurring).
               const waits = active && m === 'post' && transferWaits(r, allAccounts);
               const where = waits
-                ? '입금 계좌를 다시 골라 주세요'
+                ? ' · 입금 계좌를 다시 골라 주세요'
                 : r.toAcc
-                  ? `→ ${accountName(r.toAcc) ?? '계좌'}`
-                  : `${accountName(r.acc) ?? '주거래'} · ${MODE_SHORT[m]}`;
+                  ? ` → ${accountName(r.toAcc) ?? '계좌'}`
+                  : ` · ${accountName(r.acc) ?? '주거래'}`;
               const urgent = active && days !== null && days <= 3;
               const badge = !active
                 ? r.cancelledAt
@@ -178,46 +178,34 @@ export default function RecurringSettingsPage() {
                     >
                       {r.name}
                     </p>
-                    <div className="mt-0.5 flex items-center gap-1.5">
-                      <span
-                        className="truncate"
-                        style={{
-                          color: waits ? 'var(--color-danger-ink)' : 'var(--color-text-3)',
-                          fontSize: 'var(--text-xxs)',
-                        }}
-                      >
-                        {cycleLabel(r)} · {where}
-                      </span>
-                      {badge && (
-                        <span
-                          className="tnum shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5"
-                          style={{
-                            background: 'var(--color-gray-100)',
-                            color: urgent ? 'var(--color-text-1)' : 'var(--color-text-3)',
-                            fontSize: 'var(--text-xxs)',
-                            fontWeight: 700,
-                          }}
-                        >
-                          {badge}
-                        </span>
-                      )}
-                    </div>
+                    <p
+                      className="mt-0.5 break-keep"
+                      style={{
+                        color: waits ? 'var(--color-danger-ink)' : 'var(--color-text-3)',
+                        fontSize: 'var(--text-xs)',
+                      }}
+                    >
+                      {cycleLabel(r)}
+                      {where}
+                    </p>
                   </div>
                   <div className="shrink-0 text-right">
                     <p
                       className="tnum text-base font-semibold"
                       style={{ color: 'var(--color-text-1)' }}
                     >
-                      {r.usd ? usdLabel(r.usd) : `${fmt(r.amount)}원`}
+                      {fmt(r.usd ? chargeKRW(r, rate) : r.amount)}원
                     </p>
-                    {r.usd ? (
-                      <p
-                        className="tnum"
-                        style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
-                      >
-                        ≈{fmt(chargeKRW(r, rate))}원
-                      </p>
-                    ) : null}
+                    <p
+                      className="tnum mt-0.5"
+                      style={{
+                        color: urgent ? 'var(--color-text-1)' : 'var(--color-text-3)',
+                        fontSize: 'var(--text-xs)',
+                        fontWeight: urgent ? 600 : 500,
+                      }}
+                    >
+                      {[r.usd ? usdLabel(r.usd) : null, badge].filter(Boolean).join(' · ')}
+                    </p>
                   </div>
                 </button>
               );

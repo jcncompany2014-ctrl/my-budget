@@ -246,7 +246,7 @@ function BusinessMoneyCard() {
         return {
           id: l.id,
           name: l.name,
-          text: `다음 ${what} ${mmdd(localDayKey(due.date))} 약 ${fmtShort(pay)}`,
+          text: `${what} ${mmdd(localDayKey(due.date))} · 약 ${fmtShort(pay)}`,
           known: true,
         };
       }),
@@ -299,7 +299,8 @@ function BusinessMoneyCard() {
             <Row
               href="/business/cashflow"
               label="다음 나갈 돈"
-              value={next ? `${fmtShort(-next.amount)} · ${mmdd(next.date)} ${next.name}` : '없음'}
+              sub={next?.name}
+              value={next ? `${mmdd(next.date)} · ${fmtShort(-next.amount)}` : '없음'}
               tone={next ? 'var(--color-text-1)' : 'var(--color-text-3)'}
             />
             {bankLoans.map((l) => (
@@ -327,24 +328,37 @@ function BusinessMoneyCard() {
 function Row({
   href,
   label,
+  sub,
   value,
   tone,
 }: {
   href: string;
   label: string;
+  /** What it is about, under the label. */
+  sub?: string;
   value: string;
   tone: string;
 }) {
   return (
     <Link href={href} className="tap flex min-h-11 items-center gap-3 px-5 py-2">
-      <span
-        className="shrink-0"
-        style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
-      >
-        {label}
+      <span className="min-w-0 flex-1">
+        <span
+          className="block"
+          style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
+        >
+          {label}
+        </span>
+        {sub && (
+          <span
+            className="block"
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+          >
+            {sub}
+          </span>
+        )}
       </span>
       <span
-        className="tnum min-w-0 flex-1 truncate text-right"
+        className="tnum shrink-0 text-right"
         style={{ color: tone, fontSize: 'var(--text-sm)', fontWeight: 600 }}
       >
         {value}

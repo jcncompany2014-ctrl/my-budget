@@ -217,7 +217,7 @@ export default function TransferPage() {
               </span>
             </>
           ) : (
-            <span style={{ color: 'var(--color-text-4)' }}>0원</span>
+            <span style={{ color: 'var(--color-text-3)' }}>0원</span>
           )}
         </p>
         {/* Fixed height so the keypad does not jump when the tag appears. */}
@@ -269,7 +269,7 @@ export default function TransferPage() {
                 type="button"
                 disabled={!p.from || !p.to}
                 onClick={() => applyPreset(p)}
-                className="tap shrink-0 rounded-full px-3 py-1.5 disabled:opacity-40"
+                className="tap h-9 shrink-0 rounded-full px-3.5 disabled:opacity-40"
                 style={{
                   background: on ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
                   color: on ? 'var(--color-primary-ink)' : 'var(--color-text-2)',

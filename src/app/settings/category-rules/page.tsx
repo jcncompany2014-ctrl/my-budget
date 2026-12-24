@@ -187,7 +187,7 @@ function MatchToggle({
     <button
       type="button"
       onClick={onToggle}
-      className={`tap shrink-0 rounded-xl px-3 ${tall ? 'h-11' : 'h-8'}`}
+      className={`tap shrink-0 rounded-xl px-3 ${tall ? 'h-11' : 'h-9'}`}
       style={{
         background: exact ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
         color: exact ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
@@ -245,7 +245,7 @@ function RuleRow({
           onKeyDown={(e) => {
             if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
           }}
-          className="h-8 w-full rounded-lg px-2.5 outline-none"
+          className="h-9 w-full rounded-lg px-2.5 outline-none"
           style={inputStyle}
           aria-label="소비처"
         />
@@ -254,7 +254,7 @@ function RuleRow({
           <select
             value={rule.cat}
             onChange={(e) => onCat(e.target.value)}
-            className="h-8 min-w-0 flex-1 rounded-lg px-2 outline-none"
+            className="h-9 min-w-0 flex-1 rounded-lg px-2 outline-none"
             style={inputStyle}
             aria-label="카테고리"
           >
@@ -270,7 +270,7 @@ function RuleRow({
       <button
         type="button"
         onClick={onDelete}
-        className="tap flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
+        className="tap flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
         style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-3)' }}
         aria-label="규칙 지우기"
       >

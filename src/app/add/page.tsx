@@ -591,7 +591,7 @@ function AddPage() {
                   </span>
                 </>
               ) : (
-                <span style={{ color: 'var(--color-text-4)' }}>0원</span>
+                <span style={{ color: 'var(--color-text-3)' }}>0원</span>
               )}
             </p>
           </section>
@@ -601,7 +601,7 @@ function AddPage() {
               <button
                 type="button"
                 onClick={() => setAmount(String(amountHint))}
-                className="tap inline-flex items-center gap-1 rounded-full px-3 py-1.5"
+                className="tap inline-flex h-9 items-center gap-1 rounded-full px-3.5"
                 style={{
                   background: 'var(--color-primary-soft)',
                   color: 'var(--color-primary-ink)',
@@ -676,7 +676,7 @@ function AddPage() {
                 key={n}
                 type="button"
                 onClick={() => addQuick(n)}
-                className="tap rounded-full px-3 py-1.5"
+                className="tap h-9 rounded-full px-3.5"
                 style={{
                   border: '1px solid var(--color-gray-200)',
                   background: 'var(--color-card)',
@@ -804,7 +804,7 @@ function AddPage() {
                     key={n}
                     type="button"
                     onClick={() => setInstallment(n)}
-                    className="tap shrink-0 rounded-full px-3 py-1.5"
+                    className="tap h-9 shrink-0 rounded-full px-3.5"
                     style={chipStyle(installment === n)}
                   >
                     {n === 1 ? '일시불' : `${n}개월`}
@@ -819,7 +819,7 @@ function AddPage() {
               <button
                 type="button"
                 onClick={() => setReimburse(!reimburse)}
-                className="tap inline-flex items-center gap-1.5 rounded-full px-3 py-1.5"
+                className="tap inline-flex h-9 items-center gap-1.5 rounded-full px-3.5"
                 style={chipStyle(reimburse)}
               >
                 {reimburse && <Check size={12} strokeWidth={3} aria-hidden />}
@@ -895,7 +895,7 @@ function AddPage() {
                     key={m}
                     type="button"
                     onClick={() => setMerchant(m)}
-                    className="tap rounded-full px-3 py-1"
+                    className="tap h-9 rounded-full px-3.5"
                     style={{
                       background: 'var(--color-gray-100)',
                       color: 'var(--color-text-2)',
@@ -941,7 +941,7 @@ function AddPage() {
                       key={p}
                       type="button"
                       onClick={() => setMemo(on ? '' : p)}
-                      className="tap rounded-full px-3 py-1.5"
+                      className="tap h-9 rounded-full px-3.5"
                       style={chipStyle(on)}
                     >
                       {p}

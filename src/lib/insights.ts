@@ -9,6 +9,18 @@ import { nextLoanDue, principalCategory } from '@/lib/loans';
 import { chargeKRW, isActiveAt, occurrenceIn, runsInMonth } from '@/lib/recurring';
 import type { Account, Loan, RecurringItem, Scope, Transaction } from '@/lib/types';
 
+/** Bills: a fixed cost whatever the recurring flag says, and never a spending habit. */
+export const BILL_CATS: ReadonlySet<string> = new Set([
+  'subs',
+  'telecom',
+  'insurance',
+  'loan_payment',
+  'loan_principal',
+]);
+
+/** Under this, a change is noise: '+69%' of 만원 is one coffee. */
+const WORTH_SAYING = 20_000;
+
 /* ─── Anomalies ───────────────────────────────────────────────────────── */
 
 export type Anomaly = { cat: string; current: number; avg: number; deltaPct: number };
@@ -31,7 +43,7 @@ function anomaliesFrom(months: readonly ReadonlyMap<string, number>[]): Anomaly[
     const avg = past.reduce((s, m) => s + (m.get(cat) ?? 0), 0) / covered;
     if (avg < 10_000) continue; // tiny categories
     const deltaPct = Math.round(((current - avg) / avg) * 100);
-    if (deltaPct >= 30 && current > 0) out.push({ cat, current, avg, deltaPct });
+    if (deltaPct >= 30 && current - avg >= WORTH_SAYING) out.push({ cat, current, avg, deltaPct });
   }
   return out.sort((a, b) => b.deltaPct - a.deltaPct).slice(0, 3);
 }
@@ -134,6 +146,12 @@ export function monthBars(
   });
 }
 
+/** From the first month with anything in it: the empty ones before the ledger began are not zeros. */
+export function sinceFirst<T>(months: readonly T[], filled: (m: T) => boolean): T[] {
+  const first = months.findIndex(filled);
+  return first < 0 ? [] : months.slice(first);
+}
+
 /** Spending per category, largest first. */
 export function categoryShares(
   byCat: ReadonlyMap<string, number>,
@@ -205,6 +223,7 @@ export function detectPatterns(
   const weekdayTotals = new Array<number>(7).fill(0);
   const catTotals = new Map<string, number>();
   const sampleCounts = new Map<string, number>();
+  const largest = new Map<string, number>();
   for (const t of recent) {
     const w = new Date(t.date).getDay();
     weekdayTotals[w] += Math.abs(t.amount);
@@ -213,6 +232,7 @@ export function detectPatterns(
       const key = `${w}:${part.cat}`;
       buckets.set(key, (buckets.get(key) ?? 0) + amt);
       sampleCounts.set(key, (sampleCounts.get(key) ?? 0) + 1);
+      largest.set(key, Math.max(largest.get(key) ?? 0, amt));
       catTotals.set(part.cat, (catTotals.get(part.cat) ?? 0) + amt);
     }
   }
@@ -223,7 +243,9 @@ export function detectPatterns(
     const [wStr, cat] = key.split(':');
     const w = Number(wStr);
     const sample = sampleCounts.get(key) ?? 0;
-    if (sample < 3) return; // need enough recurrence
+    if (sample < 3 || BILL_CATS.has(cat)) return; // need enough recurrence
+    // One big purchase is not a habit of that weekday.
+    if ((largest.get(key) ?? 0) > amtOnWeekday / 2) return;
     const catTotal = catTotals.get(cat) ?? 0;
     const otherDaysAmt = catTotal - amtOnWeekday;
     const otherAvg = otherDaysAmt / 6;
@@ -275,12 +297,12 @@ export function detectPatterns(
 
   let bestTrend: SpendingPattern | null = null;
   catTotals.forEach((total, cat) => {
-    if (total < 30000) return;
+    if (total < 30000 || BILL_CATS.has(cat)) return;
     const first = bucket[0].get(cat) ?? 0;
     const last = bucket[2].get(cat) ?? 0;
     if (first < 10000) return; // need baseline
     const deltaPct = Math.round(((last - first) / first) * 100);
-    if (Math.abs(deltaPct) < 30) return;
+    if (Math.abs(deltaPct) < 30 || Math.abs(last - first) < WORTH_SAYING) return;
     if (!bestTrend || Math.abs(deltaPct) > Math.abs((bestTrend as { deltaPct: number }).deltaPct)) {
       bestTrend = {
         kind: 'category-trend',

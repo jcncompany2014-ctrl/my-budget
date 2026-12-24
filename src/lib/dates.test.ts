@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { dayKeyOffset, daysUntilKey, localDayKey, localTimeHHMM, parseLocalDay } from './dates';
+import {
+  dayKeyOffset,
+  daysUntilKey,
+  dayTitle,
+  localDayKey,
+  localTimeHHMM,
+  parseLocalDay,
+  rowDate,
+} from './dates';
 
 describe('parseLocalDay', () => {
   it('returns LOCAL midnight (new Date("YYYY-MM-DD") would be UTC midnight)', () => {
@@ -52,5 +60,30 @@ describe('dayKeyOffset', () => {
   it('crosses month boundaries', () => {
     expect(dayKeyOffset(-1, new Date(2026, 10, 1, 9))).toBe('2026-10-31');
     expect(dayKeyOffset(1, new Date(2026, 11, 31, 9))).toBe('2027-01-01');
+  });
+});
+
+describe('dayTitle', () => {
+  it('reads the same as the Korean locale format, for a key and for a timestamp', () => {
+    for (const d of [new Date(2026, 11, 24, 1), new Date(2027, 0, 3, 23, 59)]) {
+      const said = d.toLocaleDateString('ko-KR', {
+        month: 'long',
+        day: 'numeric',
+        weekday: 'short',
+      });
+      expect(dayTitle(localDayKey(d))).toBe(said);
+      expect(dayTitle(d.toISOString())).toBe(said);
+    }
+  });
+});
+
+describe('rowDate', () => {
+  it('says 어제, drops this year and keeps another one', () => {
+    const now = new Date();
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12);
+    expect(rowDate(yesterday.toISOString())).toBe('어제');
+    expect(rowDate(new Date(now.getFullYear() - 1, 2, 5, 12).toISOString())).toBe(
+      `${String(now.getFullYear() - 1).slice(2)}/3/5`,
+    );
   });
 });

@@ -8,6 +8,7 @@ import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import Money from '@/components/Money';
 import { SkeletonHome } from '@/components/Skeleton';
 import TopBar from '@/components/TopBar';
+import CardSection from '@/components/ui/CardSection';
 import Section from '@/components/ui/Section';
 import Segmented from '@/components/ui/Segmented';
 import { useAllAccounts } from '@/lib/accounts';
@@ -91,60 +92,41 @@ export default function CashflowPage() {
         </div>
       </Section>
 
-      <Section title="나갈 돈 · 60일" right={<SubTotal value={outTotal} />}>
-        <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
+      <CardSection title="60일 안에 나갈 돈" right={<SubTotal value={outTotal} />} rows>
+        <div>
           {outs.length === 0 ? (
             <p
-              className="px-4 py-3.5"
+              className="px-5 py-3"
               style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)' }}
             >
               60일 안에 잡힌 지출 없음
             </p>
           ) : (
-            outs.map((e, i) => (
-              <div
-                key={e.id}
-                className="flex items-center gap-3 px-4 py-2.5"
-                style={{
-                  borderBottom: i < outs.length - 1 ? '1px solid var(--color-divider)' : 'none',
-                }}
-              >
-                <span
-                  className="tnum w-11 shrink-0"
-                  style={{
-                    color: 'var(--color-text-3)',
-                    fontSize: 'var(--text-xs)',
-                    fontWeight: 600,
-                  }}
-                >
-                  {mmdd(e.date)}
-                </span>
+            outs.map((e) => (
+              <div key={e.id} className="flex items-center gap-3 px-5 py-2.5">
                 <MerchantAvatar
                   merchant={e.name}
                   catId={e.cat ?? (e.kind === 'card' ? 'transfer' : 'biz_tax')}
-                  size={28}
+                  size={36}
                 />
-                <span
-                  className="min-w-0 flex-1 truncate"
-                  style={{
-                    color: 'var(--color-text-1)',
-                    fontSize: 'var(--text-sm)',
-                    fontWeight: 500,
-                  }}
-                >
-                  {e.name}
-                  {e.kind === 'tax' && (
-                    <span
-                      style={{
-                        color: 'var(--color-text-3)',
-                        fontSize: 'var(--text-xxs)',
-                        fontWeight: 600,
-                        marginLeft: 6,
-                      }}
-                    >
-                      추정
-                    </span>
-                  )}
+                <span className="min-w-0 flex-1">
+                  <span
+                    className="block truncate"
+                    style={{
+                      color: 'var(--color-text-1)',
+                      fontSize: 'var(--text-sm)',
+                      fontWeight: 500,
+                    }}
+                  >
+                    {e.name}
+                  </span>
+                  <span
+                    className="tnum block"
+                    style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+                  >
+                    {mmdd(e.date)}
+                    {e.kind === 'tax' ? ' · 추정' : ''}
+                  </span>
                 </span>
                 <Money
                   value={-e.amount}
@@ -162,11 +144,10 @@ export default function CashflowPage() {
             <Link
               key={l.id}
               href="/settings/loans"
-              className="tap flex items-center gap-3 px-4 py-2.5"
-              style={{ borderTop: '1px solid var(--color-divider)' }}
+              className="tap flex min-h-11 items-center gap-3 px-5 py-2.5"
             >
               <span
-                className="min-w-0 flex-1 truncate"
+                className="min-w-0 flex-1 break-keep"
                 style={{
                   color: 'var(--color-text-3)',
                   fontSize: 'var(--text-xs)',
@@ -179,10 +160,11 @@ export default function CashflowPage() {
             </Link>
           ))}
         </div>
-      </Section>
+      </CardSection>
 
-      <Section
-        title="지난 현금흐름"
+      <CardSection
+        rows
+        title="지난 흐름"
         right={
           <Segmented<Period>
             size="sm"
@@ -197,10 +179,10 @@ export default function CashflowPage() {
           />
         }
       >
-        <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
+        <div className="px-5 pb-4 pt-2">
           <div className="flex items-baseline justify-between">
             <span
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
             >
               {period}개월 순증감
             </span>
@@ -218,19 +200,14 @@ export default function CashflowPage() {
           <Flows m={total} />
         </div>
 
-        <div
-          className="mt-2 overflow-hidden rounded-2xl"
-          style={{ background: 'var(--color-card)' }}
-        >
-          {[...rows].reverse().map(({ key, m }, i, arr) => {
+        <div>
+          {[...rows].reverse().map(({ key, m }) => {
             const net = m ? cashNet(m) : 0;
             return (
               <div
                 key={key}
-                className="px-4 py-3"
-                style={{
-                  borderBottom: i < arr.length - 1 ? '1px solid var(--color-divider)' : 'none',
-                }}
+                className="px-5 py-3"
+                style={{ borderTop: '1px solid var(--color-divider)' }}
               >
                 <div className="flex items-baseline justify-between">
                   <span
@@ -258,11 +235,11 @@ export default function CashflowPage() {
             );
           })}
         </div>
-      </Section>
+      </CardSection>
 
       <Section bottomGap={40}>
         <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}>
-          사업 통장 기준 · 대납은 대표 돈이라 빠져요
+          사업 통장 기준 · 대납 제외
         </p>
       </Section>
     </>

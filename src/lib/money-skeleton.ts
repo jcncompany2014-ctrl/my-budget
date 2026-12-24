@@ -314,7 +314,9 @@ function emergencyRow(ctx: Ctx): SkeletonRow {
   }
   const { spendable, monthly, months } = fund;
   const { floor, target } = principles.emergency;
-  const parts = [`목표 ${floor} → ${target}개월`, `바로 쓸 돈 ${fmtShort(spendable)}`];
+  // Toward the floor first; once that holds, toward the target.
+  const goal = months !== null && months >= floor ? target : floor;
+  const parts = [`목표 ${goal}개월`, `바로 쓸 돈 ${fmtShort(spendable)}`];
   if (monthly === null || months === null) {
     parts.push('한 달 지출 기록·예산 없음');
     return { ...base, value: '—', sub: parts.join(' · '), tone: 'muted' };
@@ -354,8 +356,7 @@ function emergencyRow(ctx: Ctx): SkeletonRow {
     value: `${months.toFixed(1)}개월치`,
     sub: parts.join(' · '),
     tone: months < floor ? 'warn' : months >= target ? 'ok' : 'muted',
-    // Toward the floor first; once that holds, toward the target.
-    progress: share(months, months < floor ? floor : target),
+    progress: share(months, goal),
     ...(fund.estimated ? { estimate: true } : {}),
   };
 }
@@ -383,15 +384,14 @@ function autoSavingRow(ctx: Ctx): SkeletonRow {
     else if (!pending || occ < pending) pending = occ;
   }
   if (expected <= 0) return { ...base, value: '—', sub: '정기 저축이 없어요', tone: 'muted' };
-  const head = `${m + 1}월 ${manPair(posted, expected)}`;
-  const progress = share(posted, expected);
-  if (!pending) return { ...base, value: `${head} ✓`, tone: 'ok', progress };
+  const head = manPair(posted, expected);
+  if (!pending) return { ...base, value: `${head} ✓`, tone: 'ok' };
   const late = pending < ctx.startOfToday;
   return {
     ...base,
-    value: `${head} · ${pending.getDate()}일 ${late ? '미반영' : '예정'}`,
+    value: head,
+    sub: `${pending.getDate()}일 ${late ? '미반영' : '예정'}`,
     tone: late ? 'warn' : 'muted',
-    progress,
   };
 }
 
@@ -412,7 +412,8 @@ function investRow(ctx: Ctx): SkeletonRow {
   const pct = pctOf(value, target);
   return {
     ...base,
-    value: `${manPair(value, target)} · ${pct}%`,
+    value: manPair(value, target),
+    sub: `목표의 ${pct}%`,
     tone: value >= target ? 'ok' : 'muted',
     progress: share(value, target),
   };
@@ -499,7 +500,7 @@ function receivableRow(ctx: Ctx): SkeletonRow | null {
     if (since && (oldest === null || since < oldest)) oldest = since;
   }
   const age = oldest ? ageLabel(oldest, today) : null;
-  if (age) parts.push(`가장 오래된 돈 ${age}`);
+  if (age) parts.push(age);
   const todayKey = localDayKey(today);
   const overdue = lent.filter((a) => a.promisedAt && a.promisedAt.slice(0, 10) < todayKey).length;
   if (overdue > 0) parts.push(`약속일 지남 ${overdue}명`);
@@ -507,8 +508,8 @@ function receivableRow(ctx: Ctx): SkeletonRow | null {
     id: 'receivable',
     // Friends only — 자산's 받을 돈 also holds what the business owes.
     label: '빌려준 돈',
-    value: `${fmtShort(total)} · ${lent.length}명`,
-    ...(parts.length > 0 ? { sub: parts.join(' · ') } : {}),
+    value: fmtShort(total),
+    sub: [`${lent.length}명`, ...parts].join(' · '),
     tone: 'muted',
     href: '/receivables',
   };

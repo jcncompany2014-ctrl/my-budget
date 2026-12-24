@@ -6,7 +6,11 @@ import { useMemo } from 'react';
 import TxRow from '@/components/TxRow';
 import { localDayKey, todayKey } from '@/lib/dates';
 import { tint } from '@/lib/tint';
+import { foldTransfers } from '@/lib/transfer-rows';
 import type { Transaction } from '@/lib/types';
+
+/** Rows on the card. */
+const SHOWN = 4;
 
 export function EmptyInline({
   icon: Icon,
@@ -62,20 +66,22 @@ export default function RecentTransactions({
 }) {
   // The store keeps entry order, not date order: a backdated row or one a
   // generator posted would sit on top. Rows dated ahead (planned) are left out.
-  const { recent, today } = useMemo(() => {
+  const { recent, into, today } = useMemo(() => {
     const end = new Date();
     end.setHours(23, 59, 59, 999);
     const limit = end.toISOString();
     const top: Transaction[] = [];
     for (const t of tx) {
       if (t.date > limit) continue;
-      if (top.length === 4 && t.date <= top[3].date) continue;
+      // Twice what is shown: a transfer's two rows fold into one below.
+      if (top.length === SHOWN * 2 && t.date <= top[top.length - 1].date) continue;
       let i = top.length;
       while (i > 0 && top[i - 1].date < t.date) i--;
       top.splice(i, 0, t);
-      if (top.length > 4) top.pop();
+      if (top.length > SHOWN * 2) top.pop();
     }
-    return { recent: top, today: todayKey() };
+    const folded = foldTransfers(top);
+    return { recent: folded.rows.slice(0, SHOWN), into: folded.into, today: todayKey() };
   }, [tx]);
   return (
     <section className="px-5 pb-3">
@@ -102,6 +108,7 @@ export default function RecentTransactions({
               <TxRow
                 key={t.id}
                 tx={t}
+                into={into.get(t.id)}
                 showTime
                 showDate={localDayKey(t.date) !== today}
                 showAccount

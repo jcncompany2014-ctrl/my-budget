@@ -5,12 +5,14 @@ import CategoryIcon from '@/components/icons/CategoryIcon';
 import { useMode } from '@/components/ModeProvider';
 import Money from '@/components/Money';
 import TopBar from '@/components/TopBar';
-import CardTitle from '@/components/ui/CardTitle';
+import CardSection from '@/components/ui/CardSection';
 import Hero from '@/components/ui/Hero';
+import MonthPairs from '@/components/ui/MonthPairs';
 import { CATEGORIES, isIncomeCategory } from '@/lib/categories';
 import { localDayKey } from '@/lib/dates';
 import { spendByMerchant } from '@/lib/flow';
 import { fmt } from '@/lib/format';
+import { sinceFirst } from '@/lib/insights';
 import { ledgerIndex, monthAgg } from '@/lib/ledger-index';
 import { fxRateToKRW } from '@/lib/quotes';
 import { chargeKRW, isActiveAt, monthlyKRW, useRecurring } from '@/lib/recurring';
@@ -27,7 +29,7 @@ const sectionLabel = {
 } as const;
 
 const schedule = (r: RecurringItem) =>
-  (r.everyMonths ?? 1) === 12 && r.month ? `매년 ${r.month}월 ${r.day}일` : `매월 ${r.day}일`;
+  (r.everyMonths ?? 1) === 12 && r.month ? `매년 ${r.month}/${r.day}` : `매월 ${r.day}일`;
 
 export default function YearlyReportPage() {
   const { tx, ready } = useAllTransactions();
@@ -76,7 +78,12 @@ export default function YearlyReportPage() {
   }, [recurring, now]);
 
   if (!data) return null;
-  const maxMonthly = Math.max(...data.monthly.map((m) => Math.max(m.income, m.expense)), 1);
+  // From the first month with anything in it to the last one that has begun.
+  const begun = year === now.getFullYear() ? now.getMonth() + 1 : 12;
+  const months = sinceFirst(
+    data.monthly.slice(0, begun).map((m, i) => ({ ...m, label: `${i + 1}월` })),
+    (m) => m.income !== 0 || m.expense !== 0,
+  );
   const inWord = mode === 'business' ? '매출' : '들어온 돈';
 
   return (
@@ -126,76 +133,20 @@ export default function YearlyReportPage() {
         ]}
       />
 
-      <section className="px-5 pb-3 pt-2">
-        <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
-          <CardTitle
-            right={
-              <span className="flex gap-3">
-                <span className="flex items-center gap-1.5">
-                  <span
-                    aria-hidden
-                    className="print-exact h-2 w-2 rounded-full"
-                    style={{ background: 'var(--color-primary)' }}
-                  />
-                  {inWord}
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span
-                    aria-hidden
-                    className="print-exact h-2 w-2 rounded-full"
-                    style={{ background: 'var(--color-gray-400)' }}
-                  />
-                  {mode === 'business' ? '비용' : '지출'}
-                </span>
-              </span>
-            }
-          >
-            월별 추이
-          </CardTitle>
-          <div className="flex items-end gap-1" style={{ height: 100 }}>
-            {data.monthly.map((m, i) => {
-              const exH = (m.expense / maxMonthly) * 100;
-              const inH = (m.income / maxMonthly) * 100;
-              return (
-                <div key={i} className="flex flex-1 flex-col items-center gap-1">
-                  <div className="flex h-[80px] w-full items-end gap-[2px]">
-                    <div
-                      className="print-exact flex-1 rounded-t-sm"
-                      style={{ height: `${inH}%`, background: 'var(--color-primary)' }}
-                    />
-                    <div
-                      className="print-exact flex-1 rounded-t-sm"
-                      style={{ height: `${exH}%`, background: 'var(--color-gray-400)' }}
-                    />
-                  </div>
-                  <span
-                    style={{
-                      fontSize: 'var(--text-xxs)',
-                      color: 'var(--color-text-3)',
-                      fontWeight: 500,
-                    }}
-                  >
-                    {i + 1}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
+      {months.length > 1 && (
+        <CardSection title="월별">
+          <MonthPairs
+            names={[inWord, mode === 'business' ? '비용' : '지출']}
+            rows={months.map((m) => ({ label: m.label, inflow: m.income, outflow: m.expense }))}
+          />
+        </CardSection>
+      )}
 
       {data.topCats.length > 0 && (
-        <section className="px-5 pb-3 pt-2">
-          <CardTitle className="mb-2">많이 쓴 카테고리</CardTitle>
-          <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
-            {data.topCats.map(([cat, val], i, arr) => (
-              <div
-                key={cat}
-                className="flex items-center gap-3 px-4 py-3"
-                style={{
-                  borderBottom: i < arr.length - 1 ? '1px solid var(--color-divider)' : 'none',
-                }}
-              >
+        <CardSection title="많이 쓴 카테고리" rows>
+          <div>
+            {data.topCats.map(([cat, val], i) => (
+              <div key={cat} className="flex items-center gap-3 px-5 py-2.5">
                 <span
                   className="tnum w-4 shrink-0 text-center"
                   style={{
@@ -229,22 +180,19 @@ export default function YearlyReportPage() {
               </div>
             ))}
           </div>
-        </section>
+        </CardSection>
       )}
 
       {fixed.rows.length > 0 && (
-        <section className="px-5 pb-3 pt-2">
-          <CardTitle className="mb-2" right={`1년 ${fmt(fixed.total)}원`}>
-            고정비
-          </CardTitle>
-          <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
+        <CardSection title="고정비" right={`1년 ${fmt(fixed.total)}원`} rows>
+          <div>
             <table className="w-full" style={{ borderCollapse: 'collapse' }}>
               <thead>
                 <tr style={{ borderBottom: '1px solid var(--color-divider)' }}>
                   {['항목', '주기', '한 번', '1년'].map((h, i) => (
                     <th
                       key={h}
-                      className={`px-3 py-2 ${i >= 2 ? 'text-right' : 'text-left'}`}
+                      className={`px-2 py-2 first:pl-5 last:pr-5 ${i >= 2 ? 'text-right' : 'text-left'}`}
                       style={{ ...sectionLabel, fontWeight: 600 }}
                     >
                       {h}
@@ -253,16 +201,10 @@ export default function YearlyReportPage() {
                 </tr>
               </thead>
               <tbody>
-                {fixed.rows.map(({ r, charge, yearly }, i) => (
-                  <tr
-                    key={r.id}
-                    style={{
-                      borderBottom:
-                        i < fixed.rows.length - 1 ? '1px solid var(--color-divider)' : 'none',
-                    }}
-                  >
+                {fixed.rows.map(({ r, charge, yearly }) => (
+                  <tr key={r.id}>
                     <td
-                      className="max-w-[120px] truncate px-3 py-2.5"
+                      className="break-keep py-2.5 pl-5 pr-2"
                       style={{
                         color: 'var(--color-text-1)',
                         fontSize: 'var(--text-sm)',
@@ -272,19 +214,19 @@ export default function YearlyReportPage() {
                       {r.name}
                     </td>
                     <td
-                      className="whitespace-nowrap px-3 py-2.5"
+                      className="whitespace-nowrap px-2 py-2.5"
                       style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
                     >
                       {schedule(r)}
                     </td>
                     <td
-                      className="tnum whitespace-nowrap px-3 py-2.5 text-right"
+                      className="tnum whitespace-nowrap px-2 py-2.5 text-right last:pr-5"
                       style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)' }}
                     >
                       {fmt(charge)}
                     </td>
                     <td
-                      className="tnum whitespace-nowrap px-3 py-2.5 text-right"
+                      className="tnum whitespace-nowrap px-2 py-2.5 text-right last:pr-5"
                       style={{
                         color: 'var(--color-text-1)',
                         fontSize: 'var(--text-xs)',
@@ -298,23 +240,14 @@ export default function YearlyReportPage() {
               </tbody>
             </table>
           </div>
-        </section>
+        </CardSection>
       )}
 
       {data.topMerchants.length > 0 && (
-        <section className="px-5 pb-3 pt-2">
-          <CardTitle className="mb-2">
-            {mode === 'business' ? '많이 쓴 거래처' : '많이 쓴 곳'}
-          </CardTitle>
-          <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
-            {data.topMerchants.map(([m, val], i, arr) => (
-              <div
-                key={m}
-                className="flex items-center gap-3 px-4 py-3"
-                style={{
-                  borderBottom: i < arr.length - 1 ? '1px solid var(--color-divider)' : 'none',
-                }}
-              >
+        <CardSection title={mode === 'business' ? '많이 쓴 거래처' : '많이 쓴 곳'} rows>
+          <div>
+            {data.topMerchants.map(([m, val], i) => (
+              <div key={m} className="flex items-center gap-3 px-5 py-2.5">
                 <span
                   className="tnum w-4 shrink-0 text-center"
                   style={{
@@ -347,7 +280,7 @@ export default function YearlyReportPage() {
               </div>
             ))}
           </div>
-        </section>
+        </CardSection>
       )}
 
       <section className="px-5 pb-10 pt-2 print:hidden">
@@ -365,15 +298,6 @@ export default function YearlyReportPage() {
           PDF 인쇄
         </button>
       </section>
-
-      <style jsx global>{`
-        @media print {
-          html, body { background: #fff !important; }
-          nav { display: none !important; }
-          [class*="print:hidden"] { display: none !important; }
-          .print-exact { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-        }
-      `}</style>
     </>
   );
 }

@@ -186,7 +186,7 @@ describe('돈의 골격 · 비상금', () => {
     expect(r?.tone).toBe('warn');
     // Fixed on top: 적금 70만 + 청약 2만 out of this cash, car 459,285 not in the recorded
     // spending — named for what it adds.
-    expect(r?.sub).toBe('목표 3 → 6개월 · 바로 쓸 돈 520만 · 저축·대출 포함 1.6개월');
+    expect(r?.sub).toBe('목표 3개월 · 바로 쓸 돈 520만 · 저축·대출 포함 1.6개월');
   });
 
   it('does not count the loan twice when the recorded months already carry its instalments', () => {
@@ -236,7 +236,7 @@ describe('돈의 골격 · 비상금', () => {
     // Neither a recorded month nor a plan: no figure, and no made-up month either.
     const none = find(computeSkeleton(input({ tx: thin })).rows, 'emergency');
     expect(none).toMatchObject({ value: '—', tone: 'muted' });
-    expect(none?.sub).toBe('목표 3 → 6개월 · 바로 쓸 돈 520만 · 한 달 지출 기록·예산 없음');
+    expect(none?.sub).toBe('목표 3개월 · 바로 쓸 돈 520만 · 한 달 지출 기록·예산 없음');
     expect(none?.estimate).toBeUndefined();
   });
 
@@ -252,7 +252,7 @@ describe('돈의 골격 · 비상금', () => {
 describe('돈의 골격 · 자동 저축', () => {
   it('this month’s expected savings against what has been posted, 노란우산 included', () => {
     const r = find(computeSkeleton(input()).rows, 'autosave');
-    expect(r).toMatchObject({ value: '12월 72/77만 · 25일 예정', tone: 'muted' });
+    expect(r).toMatchObject({ value: '72/77만', sub: '25일 예정', tone: 'muted' });
   });
 
   it('a tick when everything is posted', () => {
@@ -260,7 +260,7 @@ describe('돈의 골격 · 자동 저축', () => {
       x.id === 'r-yellow' ? { ...x, postedThrough: postedOn(25) } : x,
     );
     const r = find(computeSkeleton(input({ recurring })).rows, 'autosave');
-    expect(r).toMatchObject({ value: '12월 77/77만 ✓', tone: 'ok' });
+    expect(r).toMatchObject({ value: '77/77만 ✓', tone: 'ok' });
   });
 
   it('flags a day that has passed without the transfer being posted', () => {
@@ -268,14 +268,15 @@ describe('돈의 골격 · 자동 저축', () => {
       x.id === 'r-leap' ? { ...x, postedThrough: undefined } : x,
     );
     const r = find(computeSkeleton(input({ recurring })).rows, 'autosave');
-    expect(r).toMatchObject({ value: '12월 2/77만 · 1일 미반영', tone: 'warn' });
+    expect(r).toMatchObject({ value: '2/77만', sub: '1일 미반영', tone: 'warn' });
   });
 });
 
 describe('돈의 골격 · the other rows', () => {
   it('investment accounts against the target', () => {
     expect(find(computeSkeleton(input()).rows, 'invest')).toMatchObject({
-      value: '690/1,000만 · 69%',
+      value: '690/1,000만',
+      sub: '목표의 69%',
       tone: 'muted',
     });
   });
@@ -314,8 +315,8 @@ describe('돈의 골격 · the other rows', () => {
 
   it('money lent to friends: total, how many, the oldest and promises passed', () => {
     expect(find(computeSkeleton(input()).rows, 'receivable')).toMatchObject({
-      value: '1,300만 · 2명',
-      sub: '가장 오래된 돈 8개월째 · 약속일 지남 1명',
+      value: '1,300만',
+      sub: '2명 · 8개월째 · 약속일 지남 1명',
       href: '/receivables',
     });
   });
@@ -369,8 +370,8 @@ describe('돈의 골격 · 어디까지 왔는지 (progress)', () => {
     expect(r?.progress).toBeLessThan(0.5);
   });
 
-  it('자동 저축 and 투자 are the share done, never past full', () => {
-    expect(progress({}, 'autosave')).toBeCloseTo(72 / 77, 2);
+  it('투자 is the share done, never past full; 자동 저축 says it in its figure', () => {
+    expect(progress({}, 'autosave')).toBeUndefined();
     expect(progress({}, 'invest')).toBeCloseTo(0.69, 2);
     const over = { ...DEFAULT_PRINCIPLES, investTarget: 1_000_000 };
     expect(progress({ principles: over }, 'invest')).toBe(1);

@@ -44,6 +44,8 @@ type Item = {
   daysUntil: number;
   /** Account the money leaves, when known. */
   from?: string;
+  /** What it is, when the name does not say ('카드값'). */
+  what?: string;
   href: string;
 };
 
@@ -103,7 +105,8 @@ export default function UpcomingRecurring() {
       if (!bill || bill.amount <= 0 || bill.daysUntil > HORIZON_DAYS) continue;
       list.push({
         id: `bill-${card.id}`,
-        name: `${card.name} 카드값`,
+        name: card.name,
+        what: '카드값',
         cat: 'transfer',
         amount: bill.amount,
         daysUntil: bill.daysUntil,
@@ -120,9 +123,10 @@ export default function UpcomingRecurring() {
     const warn = [...short.entries()]
       .map(([id, s]) => ({ account: accounts.find((a) => a.id === id), ...s }))
       .filter((w) => w.account && (w.account.type === 'bank' || w.account.type === 'cash'));
-    const names = new Map(accounts.map((a) => [a.id, a.name]));
+    // The 주거래 account goes without saying; another one is named.
+    const names = new Map(accounts.filter((a) => a.id !== mainId).map((a) => [a.id, a.name]));
     return {
-      upcoming: list.map((i) => ({ ...i, fromName: i.from && names.get(i.from) })),
+      upcoming: list.map((i) => ({ ...i, note: i.what ?? (i.from && names.get(i.from)) })),
       warnings: warn,
       // What leaves within the horizon — the figure the card's title carries.
       total: list.reduce((s, i) => s + i.amount, 0),
@@ -139,7 +143,7 @@ export default function UpcomingRecurring() {
       <div className="rounded-2xl pb-2 pt-4" style={{ background: 'var(--color-card)' }}>
         <Link
           href="/settings/recurring"
-          className="tap flex items-center justify-between gap-3 px-5 py-1"
+          className="tap flex h-9 items-center justify-between gap-3 px-5"
         >
           <span
             style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
@@ -201,7 +205,7 @@ export default function UpcomingRecurring() {
                   style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
                 >
                   {dayWord(r.daysUntil)}
-                  {r.fromName ? ` · ${r.fromName}` : ''}
+                  {r.note ? ` · ${r.note}` : ''}
                 </span>
               </span>
               <span

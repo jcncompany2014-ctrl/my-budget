@@ -176,14 +176,13 @@ export default function BudgetsSettingsPage() {
                     className="tnum truncate"
                     style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
                   >
-                    {r.key === REST_KEY ? '예산 없는 항목 전부 · ' : ''}
                     지난달 {spent > 0 ? `${fmtShort(spent)}원` : '0원'}
                   </p>
                 </div>
                 <p
                   className="tnum shrink-0"
                   style={{
-                    color: limit > 0 ? 'var(--color-text-1)' : 'var(--color-text-4)',
+                    color: limit > 0 ? 'var(--color-text-1)' : 'var(--color-text-3)',
                     fontSize: 'var(--text-sm)',
                     fontWeight: 600,
                   }}
@@ -280,7 +279,7 @@ function BudgetEditor({
           <button
             type="button"
             onClick={() => setValue(String(Math.ceil(lastSpent / 10_000) * 10_000))}
-            className="tap rounded-full px-2.5 py-1"
+            className="tap h-9 rounded-full px-3.5"
             style={{
               background: 'var(--color-gray-100)',
               color: 'var(--color-text-2)',

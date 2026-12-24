@@ -27,7 +27,7 @@ export default function ModeToggle() {
             aria-pressed={active}
             className="tap flex h-11 items-center px-1.5"
             style={{
-              color: active ? 'var(--color-text-1)' : 'var(--color-text-4)',
+              color: active ? 'var(--color-text-1)' : 'var(--color-text-3)',
               fontSize: 'var(--text-xl)',
               fontWeight: 700,
               letterSpacing: '-0.02em',

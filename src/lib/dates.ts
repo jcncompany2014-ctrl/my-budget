@@ -38,6 +38,23 @@ if (typeof document !== 'undefined') {
 /** Today's local day key. */
 export const todayKey = () => localDayKey(new Date());
 
+/**
+ * '12월 24일 (목)' for a day key or a timestamp. Written by hand: asking the
+ * browser's locale formatter builds a new one per call, once per day in a list.
+ */
+export function dayTitle(input: string): string {
+  const [y, m, d] = (input.length === 10 ? input : localDayKey(input)).split('-').map(Number);
+  return `${m}월 ${d}일 (${'일월화수목금토'[new Date(y, m - 1, d).getDay()]})`;
+}
+
+/** A row's date, short enough for the account after it to fit: '어제', '12/22', '25/12/22'. */
+export function rowDate(iso: string): string {
+  const key = localDayKey(iso);
+  if (key === dayKeyOffset(-1)) return '어제';
+  const [y, m, d] = key.split('-').map(Number);
+  return y === new Date().getFullYear() ? `${m}/${d}` : `${String(y).slice(2)}/${m}/${d}`;
+}
+
 /** Local 'HH:MM' for an ISO timestamp or Date. */
 export function localTimeHHMM(input: Date | string): string {
   const d = typeof input === 'string' ? new Date(input) : input;

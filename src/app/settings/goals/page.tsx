@@ -9,7 +9,7 @@ import Segmented from '@/components/ui/Segmented';
 import Sheet from '@/components/ui/Sheet';
 import WonInput from '@/components/ui/WonInput';
 import { useAllAccounts } from '@/lib/accounts';
-import { fmt } from '@/lib/format';
+import { fmt, fmtShort } from '@/lib/format';
 import { goalDueText, isGoalAccount, monthsGoalNote, useGoalProgress, useGoals } from '@/lib/goals';
 import { KEYS } from '@/lib/storage-keys';
 import { readStorageValue } from '@/lib/store-factory';
@@ -176,7 +176,9 @@ function GoalRows({
                 className="tnum truncate"
                 style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
               >
-                {signed(p.current)} / {p.target === null ? '—' : `${fmt(p.target)}원`} · {due.text}
+                {p.current < 0 ? '−' : ''}
+                {fmtShort(Math.abs(p.current))} / {p.target === null ? '—' : fmtShort(p.target)} ·{' '}
+                {due.text}
               </p>
             </div>
             <p

@@ -31,10 +31,10 @@ export default function Segmented<T extends string | number>({
             onClick={() => {
               if (!sel) onChange(k);
             }}
-            className={`tap whitespace-nowrap rounded-full ${fit ? '' : 'flex-1'} ${sm ? 'px-3 py-1' : 'px-4 py-2'}`}
+            className={`tap whitespace-nowrap rounded-full ${fit ? '' : 'flex-1'} ${sm ? 'h-8 px-3' : 'h-9 px-4'}`}
             style={{
               background: sel ? 'var(--color-thumb)' : 'transparent',
-              color: sel ? 'var(--color-text-1)' : 'var(--color-text-3)',
+              color: sel ? 'var(--color-text-1)' : 'var(--color-text-2)',
               boxShadow: sel ? '0 1px 2px rgba(0,0,0,0.08)' : 'none',
               fontSize: sm ? 'var(--text-xs)' : 'var(--text-sm)',
               fontWeight: 600,

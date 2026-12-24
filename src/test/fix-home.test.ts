@@ -384,14 +384,14 @@ describe('C73 — how long the oldest money has been lent', () => {
     const r = computeSkeleton(skeleton(tx, now, [MAIN, old, fresh])).rows.find(
       (x) => x.id === 'receivable',
     );
-    expect(r?.sub).toContain('가장 오래된 돈 17개월째');
+    expect(r?.sub).toContain('17개월째');
   });
 
   it('says nothing about money lent today', () => {
     const r = computeSkeleton(skeleton([], now, [MAIN, fresh])).rows.find(
       (x) => x.id === 'receivable',
     );
-    expect(r?.sub ?? '').not.toContain('가장 오래된 돈');
+    expect(r?.sub ?? '').not.toContain('째');
   });
 });
 

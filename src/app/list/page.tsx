@@ -13,7 +13,7 @@ import TxRow from '@/components/TxRow';
 import EmptyState from '@/components/ui/EmptyState';
 import Sheet from '@/components/ui/Sheet';
 import { CATEGORIES, expenseCategoriesByScope } from '@/lib/categories';
-import { localDayKey } from '@/lib/dates';
+import { dayTitle, localDayKey } from '@/lib/dates';
 import { flowOf } from '@/lib/flow';
 import { fmt } from '@/lib/format';
 import { ledgerIndex, monthAgg } from '@/lib/ledger-index';
@@ -24,6 +24,7 @@ import {
   useAllTransactions,
   useTransactions,
 } from '@/lib/storage';
+import { foldTransfers } from '@/lib/transfer-rows';
 import type { Transaction } from '@/lib/types';
 
 const fmtMonth = (d: Date) => `${d.getFullYear()}년 ${d.getMonth() + 1}월`;
@@ -40,10 +41,6 @@ const SEARCH_LIMIT = 200;
 
 // Local day, not the ISO (UTC) slice — a 02:00 KST purchase belongs to that day, not the one before.
 const dayKey = (iso: string) => localDayKey(iso);
-const fmtDay = (iso: string) => {
-  const d = new Date(iso);
-  return d.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' });
-};
 
 export default function ListPage() {
   const { tx, ready } = useTransactions();
@@ -75,14 +72,10 @@ export default function ListPage() {
     return d;
   }, [offset]);
 
-  const inMonth = useMemo(
-    () =>
-      tx.filter((t) => {
-        const d = new Date(t.date);
-        return d.getFullYear() === month.getFullYear() && d.getMonth() === month.getMonth();
-      }),
-    [tx, month],
-  );
+  const inMonth = useMemo(() => {
+    const ym = localDayKey(month).slice(0, 7);
+    return tx.filter((t) => dayKey(t.date).startsWith(ym));
+  }, [tx, month]);
 
   const searching = query.trim() !== '';
   const monthTx = useMemo(() => {
@@ -114,25 +107,27 @@ export default function ListPage() {
   // Future-dated rows (a planned payment) must be reachable too.
   const maxOffset = useMemo(() => {
     const now = new Date();
-    let max = 0;
+    let last = localDayKey(now);
     for (const t of tx) {
-      const d = new Date(t.date);
-      const ahead = (d.getFullYear() - now.getFullYear()) * 12 + d.getMonth() - now.getMonth();
-      if (ahead > max) max = ahead;
+      const k = dayKey(t.date);
+      if (k > last) last = k;
     }
-    return max;
+    const [y, m] = last.split('-').map(Number);
+    return (y - now.getFullYear()) * 12 + m - 1 - now.getMonth();
   }, [tx]);
 
-  const groupedByDay = useMemo(() => {
+  // A move between two of my accounts reads as one row, not one out and one in.
+  const { groupedByDay, into } = useMemo(() => {
     const map = new Map<string, Transaction[]>();
-    [...monthTx]
+    const folded = foldTransfers(monthTx);
+    [...folded.rows]
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
       .forEach((t) => {
         const k = dayKey(t.date);
         if (!map.has(k)) map.set(k, []);
         map.get(k)?.push(t);
       });
-    return Array.from(map.entries());
+    return { groupedByDay: Array.from(map.entries()), into: folded.into };
   }, [monthTx]);
 
   const cats =
@@ -398,7 +393,7 @@ export default function ListPage() {
                     fontWeight: 600,
                   }}
                 >
-                  {fmtDay(items[0].date)}
+                  {dayTitle(day)}
                 </span>
                 {total > 0 && (
                   <span
@@ -470,7 +465,7 @@ export default function ListPage() {
                       </div>
                       <Money
                         value={t.amount}
-                        sign="auto"
+                        sign={into.has(t.id) ? 'never' : 'auto'}
                         style={{
                           color: t.amount > 0 ? 'var(--color-primary-ink)' : 'var(--color-text-1)',
                           fontSize: 'var(--text-sm)',
@@ -482,6 +477,7 @@ export default function ListPage() {
                     <TxRow
                       key={t.id}
                       tx={t}
+                      into={into.get(t.id)}
                       showTime
                       // Search results span months and years; the day header alone would mislead.
                       showDate={searching}

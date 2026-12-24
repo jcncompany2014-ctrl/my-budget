@@ -20,6 +20,7 @@ import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import CardTitle from '@/components/ui/CardTitle';
 import EmptyState from '@/components/ui/EmptyState';
+import FactRows from '@/components/ui/FactRows';
 import Hero from '@/components/ui/Hero';
 import { findAccount, useAllAccounts } from '@/lib/accounts';
 import { isThinMonth, useLedgerBudgets } from '@/lib/budgets';
@@ -222,7 +223,7 @@ function ClosingPage() {
                 }
                 sub={
                   data.prevExpense > 0
-                    ? `지난 달${asOf ? ` ${asOf}일까지` : ''} ${fmtShort(data.prevExpense)}원`
+                    ? `지난달 ${fmtShort(data.prevExpense)}원`
                     : '비교할 기록 없음'
                 }
               />
@@ -340,15 +341,6 @@ function ClosingPage() {
       {mode === 'personal' && <MoneyFrame ym={ym} now={now} />}
 
       {nav}
-
-      <style jsx global>{`
-        @media print {
-          html, body { background: #fff !important; }
-          nav { display: none !important; }
-          [class*="print:hidden"] { display: none !important; }
-          .print-exact { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-        }
-      `}</style>
     </>
   );
 }
@@ -444,39 +436,7 @@ function MoneyFrame({ ym, now }: { ym: string; now: Date }) {
             </Link>
           )}
         </div>
-        <div className="grid grid-cols-2 gap-x-3 gap-y-3">
-          {rows.map((r) => (
-            <div key={r.key} className="min-w-0">
-              <p
-                style={{
-                  color: 'var(--color-text-3)',
-                  fontSize: 'var(--text-xxs)',
-                  fontWeight: 600,
-                }}
-              >
-                {r.label}
-              </p>
-              <p
-                className="tnum truncate"
-                style={{
-                  color: 'var(--color-text-1)',
-                  fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
-                }}
-              >
-                {r.value}
-              </p>
-              {r.sub && (
-                <p
-                  className="tnum truncate"
-                  style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
-                >
-                  {r.sub}
-                </p>
-              )}
-            </div>
-          ))}
-        </div>
+        <FactRows rows={rows} />
       </div>
     </section>
   );

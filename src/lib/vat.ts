@@ -514,7 +514,7 @@ const RULES: Rule[] = [
   {
     id: 'income',
     title: '종합소득세',
-    detail: '지난해 사업소득 신고·납부',
+    detail: '지난해 소득 신고·납부',
     kind: 'income',
     dates: [[5, 31]],
   },

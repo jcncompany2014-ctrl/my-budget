@@ -79,7 +79,7 @@ describe('C66 / C69 — the wallet’s 받을 돈 tiles are home’s rows', () =
       today: TODAY,
     }).rows;
     expect(home.find((r) => r.id === 'owner')?.value).toBe(fmtShort(parts.business));
-    expect(home.find((r) => r.id === 'receivable')?.value).toBe(`${fmtShort(parts.lent)} · 1명`);
+    expect(home.find((r) => r.id === 'receivable')?.value).toBe(fmtShort(parts.lent));
 
     // The old single tile showed all of it as 받을 돈, matching neither row.
     const nw = computeNetWorth({

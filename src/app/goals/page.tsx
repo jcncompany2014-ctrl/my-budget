@@ -190,12 +190,11 @@ function GoalCard({
           className="tnum mt-1"
           style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
         >
-          지출 {goal.targetMonths ?? 0}개월치
           {monthlySpend !== null && monthlySpend > 0
-            ? ` · 월 ${fmtShort(monthlySpend)}원 ${spendEstimated ? '추정' : '기준'} · ${
-                p.cardOwed > 0 ? `카드값 ${fmtShort(p.cardOwed)} 빼고 ` : ''
-              }지금 ${floorMonths(p.current / monthlySpend).toFixed(1)}개월치`
-            : ' · 월 지출 기록이 부족해요'}
+            ? `지금 ${floorMonths(p.current / monthlySpend).toFixed(1)}개월치 · 월 ${fmtShort(monthlySpend)} ${
+                spendEstimated ? '추정' : '기준'
+              }${p.cardOwed > 0 ? ` · 카드값 ${fmtShort(p.cardOwed)} 뺌` : ''}`
+            : '월 지출 기록이 부족해요'}
         </p>
       )}
     </Link>

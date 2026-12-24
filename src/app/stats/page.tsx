@@ -5,15 +5,16 @@ import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import CategoryIcon from '@/components/icons/CategoryIcon';
 import MerchantAvatar from '@/components/icons/MerchantAvatar';
-import LineChart from '@/components/LineChart';
 import { useMode } from '@/components/ModeProvider';
 import Money from '@/components/Money';
 import PaceChart from '@/components/PaceChart';
 import { SkeletonHome } from '@/components/Skeleton';
 import TopBar from '@/components/TopBar';
 import BarList from '@/components/ui/BarList';
+import CardSection from '@/components/ui/CardSection';
 import CardTitle from '@/components/ui/CardTitle';
 import Hero from '@/components/ui/Hero';
+import MonthPairs from '@/components/ui/MonthPairs';
 import Segmented from '@/components/ui/Segmented';
 import { computePnl, pnlByMonth } from '@/lib/biz-pnl';
 import { isThinMonth } from '@/lib/budgets';
@@ -23,10 +24,12 @@ import { flowOf, spendByCategory, spendByMerchant } from '@/lib/flow';
 import { fmt, fmtShort } from '@/lib/format';
 import {
   anomaliesFromIndex,
+  BILL_CATS,
   categoryShares,
   detectPatterns,
   monthPace,
   type SpendingPattern,
+  sinceFirst,
   statsAggregate,
   WEEKDAY_LABEL,
 } from '@/lib/insights';
@@ -42,15 +45,6 @@ type Period = 'month' | 'week';
 
 /** Categories shown before '더 보기'. */
 const FIRST_CATS = 6;
-
-// Personal categories that are fixed costs whatever the recurring flag says.
-const PERSONAL_FIXED_CATS: ReadonlySet<string> = new Set([
-  'subs',
-  'telecom',
-  'insurance',
-  'loan_payment',
-  'loan_principal',
-]);
 
 export default function StatsPage() {
   const { tx: allTx, ready } = useAllTransactions();
@@ -107,9 +101,7 @@ export default function StatsPage() {
     for (const t of periodRows) {
       const { spend } = flowOf(t);
       const isFixed =
-        t.recurring === true ||
-        PERSONAL_FIXED_CATS.has(t.cat) ||
-        names.has(t.merchant.trim().toLowerCase());
+        t.recurring === true || BILL_CATS.has(t.cat) || names.has(t.merchant.trim().toLowerCase());
       if (isFixed) fixed += spend;
       else variable += spend;
     }
@@ -127,6 +119,7 @@ export default function StatsPage() {
   const business = mode === 'business';
   const periodWord = period === 'month' ? '이번 달' : '최근 7일';
   const spendWord = business ? '비용' : '지출';
+  const months = sinceFirst(agg.months, (m) => m.expense !== 0 || m.inflow !== 0);
   const maxWeek = Math.max(...agg.weeks.map((w) => w.expense), 1);
 
   return (
@@ -152,11 +145,6 @@ export default function StatsPage() {
       {/* The period's total and, for the month, how it is going against the last one. */}
       <Hero
         label={`${periodWord} ${spendWord}`}
-        tag={
-          period === 'month' && pace.deltaPct !== null && !thinPace
-            ? `지난달 대비 ${pace.deltaPct > 0 ? '+' : ''}${pace.deltaPct}%`
-            : undefined
-        }
         value={fmt(period === 'month' ? pace.thisToDate : total)}
         sub={
           period === 'week' ? undefined : thinPace ? (
@@ -307,7 +295,7 @@ export default function StatsPage() {
                   >
                     <span style={{ fontWeight: 600 }}>{CATEGORIES[a.cat]?.name ?? a.cat}</span>{' '}
                     <span className="tnum" style={{ color: 'var(--color-text-3)' }}>
-                      평소 {fmtShort(a.avg)}원
+                      평소 {fmtShort(a.avg)} → {fmtShort(a.current)}
                     </span>
                   </span>
                   <span className="tnum" style={{ fontSize: 'var(--text-xs)', fontWeight: 600 }}>
@@ -363,35 +351,15 @@ export default function StatsPage() {
         </div>
       </section>
 
-      {/* 6-month trend line */}
-      <section className="px-5 pb-3">
-        <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
-          <CardTitle>6개월</CardTitle>
-          <LineChart
-            labels={agg.months.map((m) => m.label)}
-            series={[
-              {
-                label: spendWord,
-                values: agg.months.map((m) => m.expense),
-                color: 'var(--color-gray-500)',
-              },
-              {
-                label: business ? '매출' : '들어온 돈',
-                values: agg.months.map((m) => m.inflow),
-                color: 'var(--color-primary)',
-              },
-            ]}
-            height={140}
+      {/* Month by month, from the first one with anything in it */}
+      {months.length > 1 && (
+        <CardSection title="월별">
+          <MonthPairs
+            names={[business ? '매출' : '들어온 돈', spendWord]}
+            rows={months.map((m) => ({ label: m.label, inflow: m.inflow, outflow: m.expense }))}
           />
-          <div
-            className="mt-2 flex justify-center gap-4"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}
-          >
-            <Key color="var(--color-gray-500)">{spendWord}</Key>
-            <Key color="var(--color-primary)">{business ? '매출' : '들어온 돈 (보수 포함)'}</Key>
-          </div>
-        </div>
-      </section>
+        </CardSection>
+      )}
 
       {/* Spending patterns (90일) */}
       {patterns.length > 0 && (

@@ -112,7 +112,7 @@ describe('next actions', () => {
       }),
     );
     expect(actions).toEqual([
-      { id: 'hold:h1', text: '24시간 지났어요 · 모니터 25만 — 결정하기', href: '/holds' },
+      { id: 'hold:h1', text: '모니터 25만 · 살지 정할 때예요', href: '/holds' },
       { id: 'check:2026-11', text: '11월 돈 점검 · 2분', href: '/check' },
       {
         id: 'review:2026-12',
@@ -138,7 +138,7 @@ describe('next actions', () => {
     const [first] = nextActions(
       base({ holds: [hold({ id: 'h1' }), hold({ id: 'h2', name: '의자', amount: 400_000 })] }),
     );
-    expect(first.text).toBe('24시간 지났어요 · 모니터 25만 외 1건 — 결정하기');
+    expect(first.text).toBe('모니터 25만 외 1건 · 살지 정할 때예요');
   });
 
   it('drops the check once done, and the review once a check carries it', () => {

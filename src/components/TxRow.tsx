@@ -9,8 +9,9 @@ import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import Money from '@/components/Money';
 import { findAccount } from '@/lib/accounts';
 import { CATEGORIES, isTransferCategory } from '@/lib/categories';
-import { localTimeHHMM } from '@/lib/dates';
+import { localTimeHHMM, rowDate } from '@/lib/dates';
 import { haptics } from '@/lib/haptics';
+import { splitTransferName } from '@/lib/transfer-rows';
 import type { Transaction } from '@/lib/types';
 
 type Props = {
@@ -20,38 +21,43 @@ type Props = {
   showDate?: boolean;
   showAccount?: boolean;
   compact?: boolean;
+  /** The arriving half of a transfer, folded into this row (lib/transfer-rows). */
+  into?: Transaction;
 };
 
 const fmtTime = localTimeHHMM;
-
-const fmtDate = (iso: string) => {
-  const d = new Date(iso);
-  const sameYear = d.getFullYear() === new Date().getFullYear();
-  return sameYear
-    ? `${d.getMonth() + 1}월 ${d.getDate()}일`
-    : `${String(d.getFullYear()).slice(2)}년 ${d.getMonth() + 1}월 ${d.getDate()}일`;
-};
 
 // Long-press threshold — iOS-ish feel
 const LONG_PRESS_MS = 420;
 
 export default memo(TxRow);
 
-function TxRow({ tx, showTime, showDate, showAccount, compact }: Props) {
+function TxRow({ tx, showTime, showDate, showAccount, compact, into }: Props) {
   const cat = CATEGORIES[tx.cat];
   const router = useRouter();
   // A plain lookup across both ledgers: a store subscription per row made every
   // balance change re-render the whole list.
   const account = showAccount ? findAccount(tx.acc) : undefined;
   const isTransfer = isTransferCategory(tx.cat) || !!tx.transferPairId;
+  // "카드대금 → 아멕스 그린": what it was is the title, where it went goes underneath.
+  const halves = isTransfer ? splitTransferName(tx.merchant) : null;
+  const title = halves ? halves.title || '이체' : tx.merchant;
 
-  const subtitleParts: string[] = [];
-  if (showDate && showTime) subtitleParts.push(`${fmtDate(tx.date)} ${fmtTime(tx.date)}`);
-  else if (showDate) subtitleParts.push(fmtDate(tx.date));
-  else if (showTime) subtitleParts.push(fmtTime(tx.date));
+  // "정기결제 (자동)" says one thing here: nobody typed it — so its time says nothing.
+  const auto = !!tx.memo?.endsWith('(자동)');
+  const when = [
+    showDate ? rowDate(tx.date) : null,
+    showTime && !auto ? fmtTime(tx.date) : null,
+  ].filter(Boolean);
+  const subtitleParts: string[] = when.length > 0 ? [when.join(' ')] : [];
   if (!showTime && !showDate && !showAccount) subtitleParts.push(cat?.name ?? '기타');
-  if (showAccount && account) subtitleParts.push(account.bank || account.name);
-  if (tx.memo) subtitleParts.push(tx.memo);
+  if (halves) {
+    const way = `${halves.out ? '→' : '←'} ${halves.other}`;
+    // "12/22 → 카카오뱅크": the arrow is separator enough.
+    if (subtitleParts.length > 0) subtitleParts[0] += ` ${way}`;
+    else subtitleParts.push(way);
+  } else if (showAccount && account) subtitleParts.push(account.bank || account.name);
+  if (tx.memo) subtitleParts.push(auto ? '자동' : tx.memo);
 
   // Long-press merchant → drill-down. Short press behaves as Link navigation.
   const pressTimer = useRef<number | null>(null);
@@ -107,7 +113,7 @@ function TxRow({ tx, showTime, showDate, showAccount, compact }: Props) {
           className="flex min-w-0 items-center gap-1"
           style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 500 }}
         >
-          <span className="truncate">{tx.merchant}</span>
+          <span className="truncate">{title}</span>
           {tx.reimburse === 'due' && (
             <span
               className="shrink-0 rounded px-1"
@@ -143,7 +149,8 @@ function TxRow({ tx, showTime, showDate, showAccount, compact }: Props) {
       </div>
       <Money
         value={tx.amount}
-        sign="auto"
+        // Both halves in one row: the money only changed places.
+        sign={into ? 'never' : 'auto'}
         style={{
           color: isTransfer
             ? 'var(--color-text-2)'

@@ -288,7 +288,7 @@ describe('C66/C69 — home, /check and /receivables say 빌려준 돈 for one fi
       today: NOW,
     };
     const home = computeSkeleton(input).rows.find((r) => r.id === 'receivable');
-    expect(home).toMatchObject({ label: '빌려준 돈', value: '70만 · 2명' });
+    expect(home).toMatchObject({ label: '빌려준 돈', value: '70만' });
 
     const snap = buildMoneySnapshot({
       ym: '2026-11',

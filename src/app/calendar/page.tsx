@@ -7,6 +7,7 @@ import { useMode } from '@/components/ModeProvider';
 import { SkeletonHome } from '@/components/Skeleton';
 import TopBar from '@/components/TopBar';
 import TxRow from '@/components/TxRow';
+import CardSection from '@/components/ui/CardSection';
 import { useAllAccounts } from '@/lib/accounts';
 import { localDayKey, todayKey } from '@/lib/dates';
 import { fmt, fmtShort } from '@/lib/format';
@@ -16,6 +17,7 @@ import { useLoans } from '@/lib/loans';
 import { fxRateToKRW } from '@/lib/quotes';
 import { useAllRecurring } from '@/lib/recurring';
 import { useAllTransactions } from '@/lib/storage';
+import { foldTransfers } from '@/lib/transfer-rows';
 import type { Transaction } from '@/lib/types';
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
@@ -146,6 +148,8 @@ export default function CalendarPage() {
         : [],
     [byDay, selectedDay],
   );
+  // A move between two of my accounts is one row.
+  const shown = useMemo(() => foldTransfers(dayRows), [dayRows]);
   const daySchedule = selectedDay ? (scheduled.get(selectedDay) ?? []) : [];
 
   if (!ready) {
@@ -334,7 +338,7 @@ export default function CalendarPage() {
                           </span>
                         )}
                         {dueOut > 0 && (
-                          <span style={{ color: 'var(--color-text-4)' }}>{dayFigure(dueOut)}</span>
+                          <span style={{ color: 'var(--color-text-3)' }}>{dayFigure(dueOut)}</span>
                         )}
                       </span>
                     </button>
@@ -348,75 +352,50 @@ export default function CalendarPage() {
 
       {/* Selected day: 예정 first, then what happened */}
       {selectedDay && (
-        <section className="px-5 pb-6">
-          <div className="mb-2 flex items-baseline justify-between">
-            <h2 className="text-lg font-bold" style={{ color: 'var(--color-text-1)' }}>
-              {(() => {
-                // Parse the local YYYY-MM-DD ourselves; new Date(string) treats
-                // it as UTC midnight which can flip days in non-UTC zones.
-                const [yy, mm, dd] = selectedDay.split('-').map(Number);
-                const d = new Date(yy, mm - 1, dd);
-                return `${d.getMonth() + 1}월 ${d.getDate()}일 (${WEEKDAYS[d.getDay()]})`;
-              })()}
-            </h2>
-            <div className="flex items-center gap-2">
-              <span className="text-xs" style={{ color: 'var(--color-text-3)' }}>
-                {dayRows.length}건
-              </span>
-              <Link
-                href={`/add?type=expense&date=${selectedDay}`}
-                className="tap -mr-1 rounded-full px-2.5 py-1.5 text-xs font-semibold"
-                style={{
-                  background: 'var(--color-primary-soft)',
-                  color: 'var(--color-primary-ink)',
-                }}
-              >
-                + 추가
-              </Link>
-            </div>
-          </div>
-          {daySchedule.length > 0 && (
-            <div
-              className="mb-2 overflow-hidden rounded-2xl"
-              style={{ background: 'var(--color-card)' }}
+        <CardSection
+          rows
+          last
+          title={(() => {
+            // Parse the local YYYY-MM-DD ourselves; new Date(string) treats
+            // it as UTC midnight which can flip days in non-UTC zones.
+            const [yy, mm, dd] = selectedDay.split('-').map(Number);
+            const d = new Date(yy, mm - 1, dd);
+            return `${d.getMonth() + 1}월 ${d.getDate()}일 (${WEEKDAYS[d.getDay()]})`;
+          })()}
+          right={
+            <Link
+              href={`/add?type=expense&date=${selectedDay}`}
+              className="tap -my-2 -mr-2 flex h-9 items-center rounded-full px-3.5 text-xs font-semibold"
+              style={{
+                background: 'var(--color-primary-soft)',
+                color: 'var(--color-primary-ink)',
+              }}
             >
-              {daySchedule.map((s, i) => (
-                <ScheduledRow key={s.id} item={s} last={i === daySchedule.length - 1} />
-              ))}
-            </div>
+              + 추가
+            </Link>
+          }
+        >
+          {daySchedule.map((s) => (
+            <ScheduledRow key={s.id} item={s} />
+          ))}
+          {shown.rows.map((t) => (
+            <TxRow key={t.id} tx={t} into={shown.into.get(t.id)} showTime showAccount />
+          ))}
+          {dayRows.length === 0 && daySchedule.length === 0 && (
+            // One line, not the full illustration: most days of a month are empty.
+            <p className="px-5 pb-3 pt-1 text-sm" style={{ color: 'var(--color-text-3)' }}>
+              거래가 없어요
+            </p>
           )}
-          {dayRows.length === 0 ? (
-            daySchedule.length === 0 && (
-              // One line, not the full illustration: most days of a month are empty.
-              <p
-                className="rounded-2xl px-4 py-3.5 text-sm"
-                style={{ background: 'var(--color-card)', color: 'var(--color-text-3)' }}
-              >
-                거래가 없어요
-              </p>
-            )
-          ) : (
-            <div
-              className="overflow-hidden rounded-2xl"
-              style={{ background: 'var(--color-card)' }}
-            >
-              {dayRows.map((t) => (
-                <TxRow key={t.id} tx={t} showTime showAccount />
-              ))}
-            </div>
-          )}
-        </section>
+        </CardSection>
       )}
     </>
   );
 }
 
-function ScheduledRow({ item, last }: { item: Scheduled; last: boolean }) {
+function ScheduledRow({ item }: { item: Scheduled }) {
   return (
-    <div
-      className="flex items-center gap-3 px-4 py-3"
-      style={{ borderBottom: last ? 'none' : '1px solid var(--color-divider)', opacity: 0.85 }}
-    >
+    <div className="flex items-center gap-3 px-5 py-3">
       <MerchantAvatar merchant={item.name} catId={item.cat} size={32} />
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium" style={{ color: 'var(--color-text-2)' }}>

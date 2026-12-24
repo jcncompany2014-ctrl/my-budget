@@ -1,6 +1,6 @@
 'use client';
 
-import { CalendarPlus, Check, ChevronRight, Copy } from 'lucide-react';
+import { CalendarPlus, Check, ChevronRight, Copy, Pencil } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useMemo, useRef, useState } from 'react';
@@ -11,6 +11,7 @@ import Money from '@/components/Money';
 import { SkeletonHome } from '@/components/Skeleton';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
+import FactRows from '@/components/ui/FactRows';
 import WonInput from '@/components/ui/WonInput';
 import { useAllAccounts } from '@/lib/accounts';
 import {
@@ -474,7 +475,7 @@ function CheckPage() {
                       </div>
                       <Pill onClick={() => keep(r)}>유지</Pill>
                       <Pill tone="danger" onClick={() => cancelSub(r)}>
-                        해지할래요
+                        해지
                       </Pill>
                     </div>
                   ))}
@@ -504,7 +505,9 @@ function CheckPage() {
                       style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
                     >
                       {[
-                        lentNext.since ? `${shortKey(lentNext.since)} 빌려줌` : null,
+                        lentNext.since && !lentNext.account.promisedAt
+                          ? `${shortKey(lentNext.since)} 빌려줌`
+                          : null,
                         lentNext.account.promisedAt
                           ? `약속 ${shortKey(lentNext.account.promisedAt)}`
                           : null,
@@ -521,8 +524,8 @@ function CheckPage() {
                     href="/receivables"
                     className="tap shrink-0 rounded-full px-3 py-2"
                     style={{
-                      background: 'var(--color-primary)',
-                      color: '#fff',
+                      background: 'var(--color-primary-soft)',
+                      color: 'var(--color-primary-ink)',
                       fontSize: 'var(--text-xs)',
                       fontWeight: 700,
                     }}
@@ -550,7 +553,7 @@ function CheckPage() {
                     보류
                   </p>
                   <p
-                    className="tnum truncate"
+                    className="tnum"
                     style={{
                       color: 'var(--color-text-1)',
                       fontSize: 'var(--text-sm)',
@@ -558,7 +561,7 @@ function CheckPage() {
                     }}
                   >
                     {readyHolds[0].name} {fmt(readyHolds[0].amount)}원
-                    {readyHolds.length > 1 ? ` 외 ${readyHolds.length - 1}개` : ''} · 정할 때예요
+                    {readyHolds.length > 1 ? ` 외 ${readyHolds.length - 1}개` : ''}
                   </p>
                 </div>
                 <ChevronRight size={18} strokeWidth={2.4} color="var(--color-text-4)" />
@@ -695,7 +698,9 @@ function Pill({
 }: {
   children: React.ReactNode;
   onClick: () => void;
-  tone?: 'danger';
+  /** 'main': the one button that finishes something. */
+  tone?: 'danger' | 'main';
+  /** Ticked. */
   active?: boolean;
 }) {
   return (
@@ -705,15 +710,17 @@ function Pill({
       className="tap flex shrink-0 items-center gap-1 rounded-full px-3 py-2"
       style={{
         background: active
-          ? 'var(--color-primary)'
-          : tone === 'danger'
-            ? 'var(--color-danger-soft)'
+          ? 'var(--color-primary-soft)'
+          : tone === 'main'
+            ? 'var(--color-primary)'
             : 'var(--color-gray-100)',
         color: active
-          ? '#fff'
-          : tone === 'danger'
-            ? 'var(--color-danger-ink)'
-            : 'var(--color-text-1)',
+          ? 'var(--color-primary-ink)'
+          : tone === 'main'
+            ? '#fff'
+            : tone === 'danger'
+              ? 'var(--color-danger-ink)'
+              : 'var(--color-text-1)',
         fontSize: 'var(--text-xs)',
         fontWeight: 700,
       }}
@@ -791,34 +798,40 @@ function BalanceRow({
         ) : (
           <BankIcon name={account.bank || account.name} size={34} />
         )}
-        <div className="min-w-0 flex-1">
-          <p
-            className="truncate"
+        <button
+          type="button"
+          onClick={editing ? () => setEditing(false) : open}
+          aria-label={`${account.name} 잔액 고치기`}
+          className="tap min-w-0 flex-1 text-left"
+        >
+          <span
+            className="block truncate"
             style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
           >
             {account.name}
-            {account.scope === 'business' && (
-              <span style={{ color: 'var(--color-text-3)', fontWeight: 500 }}> · 사업</span>
-            )}
-          </p>
+          </span>
           <Money
             value={account.balance}
             sign={isCard ? 'negative' : 'auto'}
             style={{
-              color: isCard ? 'var(--color-danger-ink)' : 'var(--color-text-2)',
+              color: 'var(--color-text-2)',
               fontSize: 'var(--text-xs)',
               fontWeight: 600,
             }}
           />
-        </div>
+          <Pencil
+            size={12}
+            strokeWidth={2.4}
+            color="var(--color-text-3)"
+            className="ml-1.5 inline-block align-[-1px]"
+            aria-hidden
+          />
+        </button>
         {!editing && (
-          <>
-            <Pill onClick={open}>고치기</Pill>
-            <Pill onClick={onConfirm} active={checked}>
-              {checked && <Check size={12} strokeWidth={3} />}
-              맞아요
-            </Pill>
-          </>
+          <Pill onClick={onConfirm} active={checked}>
+            {checked && <Check size={12} strokeWidth={3} />}
+            맞아요
+          </Pill>
         )}
       </div>
       {editing && (
@@ -855,7 +868,7 @@ function BalanceRow({
             />
             <Pill onClick={() => setEditing(false)}>취소</Pill>
             <Pill
-              active
+              tone="main"
               onClick={() => {
                 if (!valid) return;
                 onFix(typed);
@@ -883,36 +896,7 @@ function Summary({ snap }: { snap: MoneySnapshot }) {
   const rows = summaryRows(snap);
   return (
     <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
-      <div className="grid grid-cols-2 gap-x-3 gap-y-3.5">
-        {rows.map((r) => (
-          <div key={r.key} className="min-w-0">
-            <p
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}
-            >
-              {r.label}
-            </p>
-            <p
-              className="tnum truncate"
-              style={{
-                color: 'var(--color-text-1)',
-                fontSize: 'var(--text-base)',
-                fontWeight: 700,
-                letterSpacing: '-0.01em',
-              }}
-            >
-              {r.value}
-            </p>
-            {r.sub && (
-              <p
-                className="tnum truncate"
-                style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
-              >
-                {r.sub}
-              </p>
-            )}
-          </div>
-        ))}
-      </div>
+      <FactRows rows={rows} />
 
       {snap.budgets.length > 0 && (
         <div
@@ -1062,7 +1046,7 @@ function Review({
       facts.owing.length > 0
         ? facts.owing.map(
             (l) =>
-              `${l.name} ${l.rate}% · 남은 ${fmtShort(l.remaining)}원${l.dueDate ? ` · 만기 ${l.dueDate.slice(0, 7)}` : ''}`,
+              `${l.name} ${fmtShort(l.remaining)}${l.rate > 0 ? ` · ${l.rate}%` : ''}${l.dueDate ? ` · ~${l.dueDate.slice(2, 7).replace('-', '.')}` : ''}`,
           )
         : ['대출 없음'],
     cards:

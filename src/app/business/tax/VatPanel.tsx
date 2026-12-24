@@ -160,12 +160,9 @@ export default function VatPanel() {
         value={fmt(Math.abs(settled ? est.payable : left))}
         tone={refund ? 'good' : 'ink'}
         sub={
-          <>
-            매출세액 {fmt(est.output)} · 매입세액 {fmt(est.input)}
-            {est.deemed > 0 ? ` · 의제매입 ${fmt(est.deemed)}` : ''}
-            {est.prepaid > 0 ? ` · ${noticeWord} ${fmt(est.prepaid)}` : ''}
-            {est.paid > 0 && est.payable > 0 && !settled ? ` · 납부 ${fmt(est.paid)}` : ''}
-          </>
+          est.paid > 0 && est.payable > 0 && !settled
+            ? `${fmt(est.paid)}원은 냈어요`
+            : `${md(period.due)}까지 신고·납부`
         }
       >
         {early && (
@@ -183,14 +180,9 @@ export default function VatPanel() {
           <Row
             label={est.simplified ? '납부세액 (부가가치율 20% · 제조업)' : '매출세액 (1/11)'}
             value={est.output}
-            tone="var(--color-primary-ink)"
           />
           <Row label="공제 매입 (설비 포함)" value={est.purchases} />
-          <Row
-            label={est.simplified ? '매입 공제 (0.5%)' : '매입세액 (1/11)'}
-            value={est.input}
-            tone="var(--color-primary-ink)"
-          />
+          <Row label={est.simplified ? '매입 공제 (0.5%)' : '매입세액 (1/11)'} value={est.input} />
           {est.raw !== 0 && (
             <>
               <Row
@@ -199,11 +191,7 @@ export default function VatPanel() {
                 }
                 value={est.deemedBase}
               />
-              <Row
-                label="의제매입세액 (4/104)"
-                value={est.deemed}
-                tone="var(--color-primary-ink)"
-              />
+              <Row label="의제매입세액 (4/104)" value={est.deemed} />
             </>
           )}
           <div
@@ -306,7 +294,7 @@ export default function VatPanel() {
   );
 }
 
-function Row({ label, value, tone }: { label: string; value: number; tone?: string }) {
+function Row({ label, value }: { label: string; value: number }) {
   return (
     <div
       className="flex items-center justify-between px-4 py-3"
@@ -319,7 +307,7 @@ function Row({ label, value, tone }: { label: string; value: number; tone?: stri
         value={value}
         sign="auto"
         style={{
-          color: tone ?? 'var(--color-text-1)',
+          color: 'var(--color-text-1)',
           fontSize: 'var(--text-base)',
           fontWeight: 600,
         }}

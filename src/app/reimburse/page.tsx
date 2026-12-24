@@ -4,11 +4,10 @@ import { AlertTriangle, Check, ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import DatePickerSection from '@/components/DatePickerSection';
-import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import { SkeletonHome } from '@/components/Skeleton';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
-import CardTitle from '@/components/ui/CardTitle';
+import CardSection from '@/components/ui/CardSection';
 import Hero from '@/components/ui/Hero';
 import Sheet from '@/components/ui/Sheet';
 import WonInput from '@/components/ui/WonInput';
@@ -33,7 +32,7 @@ import { type Recorded, repayOwnerLoan, settlePartially, settleRows } from '@/li
 
 const shortDate = (iso: string) => {
   const d = new Date(iso);
-  return `${d.getMonth() + 1}월 ${d.getDate()}일`;
+  return `${d.getMonth() + 1}/${d.getDate()}`;
 };
 
 /**
@@ -172,43 +171,33 @@ export default function ReimbursePage() {
 
       {due.length > 0 && (
         <>
-          <section className="px-5 pb-3">
-            <div className="mb-2 flex items-center justify-between">
-              <h2
-                style={{
-                  color: 'var(--color-text-1)',
-                  fontSize: 'var(--text-lg)',
-                  fontWeight: 700,
-                }}
-              >
-                대납 {due.length}건
-              </h2>
+          <CardSection
+            rows
+            title={`대납 ${due.length}건`}
+            right={
               <button
                 type="button"
                 onClick={() =>
                   setSkipped(skipped.size === 0 ? new Set(due.map((t) => t.id)) : new Set())
                 }
-                className="tap -mr-2 rounded-full px-2 py-1.5"
+                className="tap -my-2 -mr-3 flex h-10 items-center px-3"
                 style={{
                   color: 'var(--color-primary-ink)',
-                  fontSize: 'var(--text-xs)',
+                  fontSize: 'var(--text-sm)',
                   fontWeight: 600,
                 }}
               >
                 {skipped.size === 0 ? '전체 해제' : '전체 선택'}
               </button>
-            </div>
-            <div
-              className="overflow-hidden rounded-2xl"
-              style={{ background: 'var(--color-card)' }}
-            >
-              {due.map((t, i) => (
+            }
+          >
+            <div>
+              {due.map((t) => (
                 <DueRow
                   key={t.id}
                   t={t}
                   on={!skipped.has(t.id)}
                   account={accountName(t.acc)}
-                  last={i === due.length - 1}
                   onToggle={(on) =>
                     setSkipped((prev) => {
                       const next = new Set(prev);
@@ -220,10 +209,10 @@ export default function ReimbursePage() {
                 />
               ))}
             </div>
-          </section>
+          </CardSection>
 
           <section className="px-5 pb-3">
-            <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
+            <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
               <AccountChips
                 label={back ? '받을 사업 계좌' : '보낼 사업 계좌'}
                 accounts={bizAccounts}
@@ -283,9 +272,8 @@ export default function ReimbursePage() {
       )}
 
       {(receivable || lentOnLoan) && (
-        <section className="px-5 pb-3">
-          <CardTitle className="mb-2">대여금</CardTitle>
-          <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
+        <CardSection title="대여금">
+          <div>
             <div className="flex items-baseline justify-between gap-2">
               <span
                 className="truncate"
@@ -350,24 +338,19 @@ export default function ReimbursePage() {
               </Link>
             )}
           </div>
-        </section>
+        </CardSection>
       )}
 
       {history.length > 0 && (
-        <section className="px-5 pb-6">
-          <CardTitle className="mb-2">정산 내역</CardTitle>
-          <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
-            {history.map((t, i) => {
+        <CardSection title="정산 내역" rows last>
+          <div>
+            {history.map((t) => {
               const loanRow = isOwnerMoveRow(t);
               return (
                 <Link
                   key={t.id}
                   href={`/tx?id=${t.id}`}
-                  className="tap flex items-center justify-between px-4 py-3"
-                  style={{
-                    borderBottom:
-                      i < history.length - 1 ? '1px solid var(--color-divider)' : 'none',
-                  }}
+                  className="tap flex items-center justify-between gap-3 px-5 py-3"
                 >
                   <span className="min-w-0">
                     <span
@@ -402,7 +385,7 @@ export default function ReimbursePage() {
               );
             })}
           </div>
-        </section>
+        </CardSection>
       )}
 
       {sheet === 'part' && (
@@ -450,26 +433,21 @@ function DueRow({
   t,
   on,
   account,
-  last,
   onToggle,
 }: {
   t: Transaction;
   on: boolean;
   account: string;
-  last: boolean;
   onToggle: (on: boolean) => void;
 }) {
   return (
-    <div
-      className="flex items-center"
-      style={{ borderBottom: last ? 'none' : '1px solid var(--color-divider)' }}
-    >
+    <div className="flex items-center">
       <button
         type="button"
         role="checkbox"
         aria-checked={on}
         onClick={() => onToggle(!on)}
-        className="tap flex min-w-0 flex-1 items-center gap-3 py-3 pl-4 text-left"
+        className="tap flex min-w-0 flex-1 items-center gap-3 py-3 pl-5 text-left"
       >
         <span
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
@@ -480,7 +458,6 @@ function DueRow({
         >
           {on && <Check size={14} strokeWidth={3.2} color="#fff" />}
         </span>
-        <MerchantAvatar merchant={t.merchant} catId={t.cat} size={36} />
         <span className="min-w-0 flex-1">
           <span
             className="block truncate"
@@ -498,7 +475,7 @@ function DueRow({
         <span
           className="tnum shrink-0"
           style={{
-            color: on ? 'var(--color-text-1)' : 'var(--color-text-4)',
+            color: on ? 'var(--color-text-1)' : 'var(--color-text-3)',
             fontSize: 'var(--text-base)',
             fontWeight: 500,
           }}
@@ -509,7 +486,7 @@ function DueRow({
       </button>
       <Link
         href={`/tx?id=${t.id}`}
-        className="tap flex h-12 w-10 shrink-0 items-center justify-center"
+        className="tap flex h-12 w-9 shrink-0 items-center justify-center"
         aria-label={`${t.merchant} 상세`}
       >
         <ChevronRight size={18} color="var(--color-text-4)" />
@@ -756,7 +733,7 @@ function AccountChips({
                 {a.name}
                 <span
                   className="tnum ml-1.5"
-                  style={{ opacity: 0.75, fontSize: 'var(--text-xxs)', fontWeight: 500 }}
+                  style={{ fontSize: 'var(--text-xs)', fontWeight: 500 }}
                 >
                   {a.balance < 0 ? '−' : ''}
                   {fmtShort(Math.abs(a.balance))}

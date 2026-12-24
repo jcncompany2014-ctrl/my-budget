@@ -13,7 +13,7 @@ type Tab = {
 };
 
 /** The open tab is drawn filled, in ink; colour is left to the money on the screen. */
-const ink = (active: boolean) => (active ? 'var(--color-text-1)' : 'var(--color-text-4)');
+const ink = (active: boolean) => (active ? 'var(--color-text-1)' : 'var(--color-text-3)');
 
 const TABS: Tab[] = [
   {

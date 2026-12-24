@@ -112,7 +112,7 @@ export function nextActions(input: NextActionInput): NextAction[] {
     const more = ready.length > 1 ? ` 외 ${ready.length - 1}건` : '';
     out.push({
       id: `hold:${h.id}`,
-      text: `24시간 지났어요 · ${h.name} ${fmtShort(h.amount)}${more} — 결정하기`,
+      text: `${h.name} ${fmtShort(h.amount)}${more} · 살지 정할 때예요`,
       href: '/holds',
     });
   }

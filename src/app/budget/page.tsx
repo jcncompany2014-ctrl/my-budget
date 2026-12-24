@@ -127,7 +127,7 @@ function MonthSwitch({
   /** Absent on the current month: there is nothing ahead to look at yet. */
   onNext?: () => void;
 }) {
-  const btn = 'tap flex h-7 w-7 items-center justify-center rounded-full disabled:opacity-30';
+  const btn = 'tap flex h-9 w-9 items-center justify-center rounded-full disabled:opacity-30';
   const style = { background: 'var(--color-gray-100)', color: 'var(--color-text-1)' };
   return (
     <div className="flex items-center gap-1.5">
@@ -275,7 +275,8 @@ function Bar({
   const color =
     ratio > 1
       ? 'var(--color-danger)'
-      : ratio >= 0.8
+      : // Nearly gone with most of the month still ahead; on pace it is only a bar.
+        tick !== undefined && ratio >= 0.8 && ratio > tick
         ? 'var(--color-orange-500)'
         : 'var(--color-primary)';
   return (
@@ -524,9 +525,9 @@ function FixedCard(props: {
     <section className="px-5 pb-6">
       <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
         <div className="flex items-baseline justify-between px-4 pb-1 pt-4">
-          <p style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}>
+          <h2 style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}>
             {scope === 'business' ? '고정비' : '고정 · 저축'}
-          </p>
+          </h2>
           <p className="tnum" style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}>
             {done}/{expected} 나감
           </p>

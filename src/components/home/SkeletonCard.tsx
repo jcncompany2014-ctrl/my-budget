@@ -115,23 +115,20 @@ export default function SkeletonCard() {
     [tx, accounts, recurring, loans, invKey, principles, today, budgets, history],
   );
 
-  // 비상금 across the top — the rule everything else rests on — the others two by two.
-  const [emergency, ...others] = skeleton.rows;
-
   return (
     <section className="px-5 pb-3">
       <div className="rounded-2xl px-5 pb-5 pt-4" style={{ background: 'var(--color-card)' }}>
         <div className="flex items-center justify-between gap-3">
           <Link
             href="/settings/principles"
-            className="tap py-1"
+            className="tap flex h-9 items-center"
             style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
           >
             돈의 골격
           </Link>
           <Link
             href="/wallet"
-            className="tap tnum flex shrink-0 items-center gap-1 py-1"
+            className="tap tnum flex h-9 shrink-0 items-center gap-1"
             style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
           >
             순자산
@@ -148,20 +145,9 @@ export default function SkeletonCard() {
             <ChevronRight size={16} strokeWidth={2.2} aria-hidden />
           </Link>
         </div>
-        <div className="mt-3">
-          <Rule row={emergency} wide />
-        </div>
-        <div className="mt-5 grid grid-cols-2 gap-x-5 gap-y-5">
-          {others.map((row, i) => (
-            <div
-              key={row.id}
-              // An odd one out at the end takes the whole row rather than half of it.
-              className={
-                i === others.length - 1 && others.length % 2 === 1 ? 'col-span-2' : 'min-w-0'
-              }
-            >
-              <Rule row={row} />
-            </div>
+        <div className="mt-1">
+          {skeleton.rows.map((row) => (
+            <Rule key={row.id} row={row} />
           ))}
         </div>
         <MonthLine footer={skeleton.footer} />
@@ -170,49 +156,60 @@ export default function SkeletonCard() {
   );
 }
 
-function Rule({ row, wide }: { row: SkeletonRow; wide?: boolean }) {
+/** One rule: its name and what it rests on at the left, where it stands at the right. */
+function Rule({ row }: { row: SkeletonRow }) {
   const search = row.search;
   return (
     <Link
       href={row.href}
       onClick={search ? () => presetSearch(search) : undefined}
-      className="tap block min-w-0"
+      className="tap block py-2.5"
     >
-      <div className={wide ? 'flex items-baseline justify-between gap-3' : ''}>
-        <p
-          className="flex items-center gap-1.5"
-          style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
-        >
-          {row.label}
-          {row.estimate && (
+      <span className="flex items-center justify-between gap-3">
+        <span className="min-w-0">
+          <span
+            className="flex items-center gap-1.5"
+            style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
+          >
+            {row.label}
+            {row.estimate && (
+              <span
+                className="rounded px-1"
+                style={{
+                  background: 'var(--color-gray-100)',
+                  color: 'var(--color-text-3)',
+                  fontSize: 'var(--text-xxs)',
+                  fontWeight: 500,
+                }}
+              >
+                추정
+              </span>
+            )}
+          </span>
+          {row.sub && (
             <span
-              className="rounded px-1"
+              className="tnum mt-0.5 block"
               style={{
-                background: 'var(--color-gray-100)',
                 color: 'var(--color-text-3)',
                 fontSize: 'var(--text-xxs)',
                 fontWeight: 500,
+                lineHeight: 1.4,
               }}
             >
-              추정
+              {row.sub}
             </span>
           )}
-        </p>
-        <p
-          className={`tnum ${wide ? 'shrink-0' : 'mt-0.5'}`}
-          style={{
-            color: toneInk(row.tone),
-            fontSize: wide ? 'var(--text-lg)' : 'var(--text-base)',
-            fontWeight: 700,
-            lineHeight: 1.35,
-          }}
+        </span>
+        <span
+          className="tnum shrink-0"
+          style={{ color: toneInk(row.tone), fontSize: 'var(--text-base)', fontWeight: 700 }}
         >
           {row.value}
-        </p>
-      </div>
+        </span>
+      </span>
       {row.progress !== undefined && (
         <span
-          className={`block overflow-hidden rounded-full ${wide ? 'mt-2 h-2' : 'mt-2 h-1.5'}`}
+          className="mt-2 block h-1.5 overflow-hidden rounded-full"
           style={{ background: 'var(--color-gray-150)' }}
         >
           <span
@@ -223,19 +220,6 @@ function Rule({ row, wide }: { row: SkeletonRow; wide?: boolean }) {
             }}
           />
         </span>
-      )}
-      {row.sub && (
-        <p
-          className="tnum mt-1.5"
-          style={{
-            color: 'var(--color-text-3)',
-            fontSize: 'var(--text-xxs)',
-            fontWeight: 500,
-            lineHeight: 1.45,
-          }}
-        >
-          {row.sub}
-        </p>
       )}
     </Link>
   );

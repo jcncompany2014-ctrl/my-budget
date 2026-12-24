@@ -148,9 +148,7 @@ export default function LoansPage() {
                           fontSize: 'var(--text-xxs)',
                         }}
                       >
-                        {owner
-                          ? `${l.lender || '대표'} · 정산`
-                          : `${l.lender} · 연 ${l.rate}% · ${l.termMonths}개월`}
+                        {owner ? `${l.lender || '대표'} · 정산` : `${l.lender} · 연 ${l.rate}%`}
                       </p>
                       {waiting && (
                         <p
@@ -165,18 +163,16 @@ export default function LoansPage() {
                         </p>
                       )}
                     </div>
-                    <div className="text-right">
+                    <div className="shrink-0 text-right">
                       <p
-                        className="tnum tracking-tight"
+                        className="tnum"
                         style={{
-                          color: over > 0 ? 'var(--color-text-1)' : 'var(--color-danger-ink)',
-                          fontSize: 'var(--text-lg)',
-                          fontWeight: 700,
-                          letterSpacing: '-0.025em',
-                          lineHeight: 1.1,
+                          color: 'var(--color-text-1)',
+                          fontSize: 'var(--text-base)',
+                          fontWeight: 600,
                         }}
                       >
-                        {over > 0 ? fmt(over) : `−${fmt(l.remaining)}`}
+                        {fmt(over > 0 ? over : l.remaining)}원
                       </p>
                       {over > 0 && (
                         <p
@@ -200,7 +196,8 @@ export default function LoansPage() {
                           }}
                         >
                           {every === 1 ? '월' : `${every}개월`} 이자 약{' '}
-                          {fmt(Math.round(periodInterest))}원
+                          {fmtShort(Math.round(periodInterest))}
+                          {periodInterest < 10_000 ? '원' : ''}
                         </p>
                       )}
                     </div>

@@ -25,6 +25,7 @@ import {
   receivableLine,
   receivableSummary,
   repayProblem,
+  shortDay,
 } from '@/lib/receivables';
 import { presetSearch } from '@/lib/search-view';
 import { addTransactions, removeTransaction, useAllTransactions } from '@/lib/storage';
@@ -147,8 +148,9 @@ function Row({ r, last, onOpen }: { r: Receivable; last: boolean; onOpen: (id: s
           className="tnum block truncate"
           style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
         >
-          {receivableLine(r)}
-          {age ? ` · ${age}` : ''}
+          {[age, r.lastRepaid ? `${shortDay(r.lastRepaid)} 상환` : '상환 없음']
+            .filter(Boolean)
+            .join(' · ')}
         </span>
         {facts && (
           <span

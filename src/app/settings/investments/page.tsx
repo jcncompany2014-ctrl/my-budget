@@ -14,7 +14,7 @@ import EmptyState from '@/components/ui/EmptyState';
 import Sheet from '@/components/ui/Sheet';
 import WonInput from '@/components/ui/WonInput';
 import { updateAccount, useAccounts } from '@/lib/accounts';
-import { fmt } from '@/lib/format';
+import { fmt, fmtShort } from '@/lib/format';
 import {
   holdingAccounts,
   type Trade,
@@ -302,9 +302,12 @@ function Holdings({ list, onEdit }: { list: Investment[]; onEdit: (i: Investment
         {list.length === 0 ? (
           <EmptyState icon={LineChart} title="투자 자산이 없어요" />
         ) : (
-          <div className="space-y-2">
+          <div
+            className="overflow-hidden rounded-2xl py-1"
+            style={{ background: 'var(--color-card)' }}
+          >
             {rows.map(({ i, live, rate, valueKRW, costKRW, fxWaiting }) => {
-              const productCcy = (i.currency ?? 'KRW') as Currency;
+              const _productCcy = (i.currency ?? 'KRW') as Currency;
               const shares = i.shares ?? 0;
               const pnl = costKRW !== null && costKRW > 0 && !fxWaiting ? valueKRW - costKRW : null;
               const pct = pnl !== null && costKRW ? (pnl / costKRW) * 100 : 0;
@@ -314,20 +317,20 @@ function Holdings({ list, onEdit }: { list: Investment[]; onEdit: (i: Investment
                   key={i.id}
                   type="button"
                   onClick={() => onEdit(i)}
-                  className="tap w-full rounded-2xl px-4 py-4 text-left"
-                  style={{ background: 'var(--color-card)' }}
+                  className="tap w-full px-5 py-3 text-left"
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
                       <AssetIcon investment={i} size={40} />
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
                           <p
-                            className="truncate"
+                            className="line-clamp-2"
                             style={{
                               color: 'var(--color-text-1)',
                               fontSize: 'var(--text-base)',
-                              fontWeight: 600,
+                              lineHeight: 1.35,
+                              fontWeight: 500,
                             }}
                           >
                             {i.name}
@@ -362,9 +365,7 @@ function Holdings({ list, onEdit }: { list: Investment[]; onEdit: (i: Investment
                           className="truncate"
                           style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
                         >
-                          {KIND_LABEL[i.kind]}
-                          {i.ticker ? ` · ${i.ticker}` : ''}
-                          {productCcy !== 'KRW' ? ` · ${productCcy}` : ''}
+                          {i.ticker || KIND_LABEL[i.kind]}
                           {live && (
                             <span className="tnum">
                               {' '}
@@ -419,7 +420,7 @@ function Holdings({ list, onEdit }: { list: Investment[]; onEdit: (i: Investment
                           }}
                         >
                           {pnl >= 0 ? '+' : '−'}
-                          {fmt(pnl)} ({pnl >= 0 ? '+' : '−'}
+                          {fmtShort(Math.abs(pnl))} ({pnl >= 0 ? '+' : '−'}
                           {Math.abs(pct).toFixed(1)}%)
                         </p>
                       )}
@@ -457,7 +458,7 @@ function LiveBadge({ ids, onRefresh }: { ids: QuoteId[]; onRefresh: () => void }
     <button
       type="button"
       onClick={onRefresh}
-      className="tap inline-flex items-center gap-1 rounded-full px-2 py-1"
+      className="tap -my-1 inline-flex h-9 items-center gap-1 rounded-full px-3"
       style={{
         background: 'var(--color-gray-100)',
         color: 'var(--color-text-3)',
