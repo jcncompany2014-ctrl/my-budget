@@ -157,7 +157,7 @@ ol,ul{list-style:none}em{font-style:normal}
 
 /* ── 편한 화면 ── */
 .easy{--dim:#eadcc0;--faint:#d8c8a8;--gold:#ffd9a0}
-.easy .lamp,.easy .doc li p,.easy .stamp{font-weight:700;color:#0d0a07}.easy .two .dim{color:#fff0d2}.easy .opt{font-size:48px}.easy .opt.neutral{font-size:40px}.easy .q{font-weight:500;font-size:68px}.easy .ghost{font-size:38px;color:var(--hanji)}.easy .foot button{font-size:30px;color:var(--hanji)}.easy .doc li p{font-size:31px}.easy .rv-sub{font-size:40px}.easy .rv-note{font-size:33px;color:var(--dim)}
+.easy .lamp,.easy .doc li p,.easy .stamp{font-weight:700;color:#0d0a07}.easy .two .dim{color:#fff0d2}.easy .opt{font-size:48px}.easy .opt.neutral{font-size:40px}.easy .q{font-weight:500;font-size:68px}.q.longer{font-size:54px}.easy .q.long,.easy .q.longer{font-size:58px}.easy .ghost{font-size:38px;color:var(--hanji)}.easy .foot button{font-size:30px;color:var(--hanji)}.easy .doc li p{font-size:31px}.easy .rv-sub{font-size:40px}.easy .rv-note{font-size:33px;color:var(--dim)}
 @media (prefers-reduced-motion:reduce){.rise i,.touch i{animation-duration:.01s}.at-cta,.at-meta{animation-duration:.01s}}
 
 /* ── WebGL이 없거나 끊겼을 때: 한지를 CSS로 대신한다 ── */

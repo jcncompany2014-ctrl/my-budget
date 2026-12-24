@@ -96,7 +96,7 @@ export function Survey({ answers, setAnswers, hasFace, onDone, onBack }: {
       <div className="sv-count" aria-hidden="true"><b>{String(idx + 1).padStart(2, '0')}</b><i /><span>{list.length}</span></div>
       <div className={`sv-cat ${hasFace ? '' : 'solo'}`} key={`${q.id}c`}><b lang="zh-Hant">{q.categoryHanja}</b><span>{q.category}</span></div>
       {gap && <Rise as="p" className="chap" key={gap} text={CHAPTER[gap].t} delay={0.42} step={0.05} />}
-      {!gap && <Rise as="h2" className="q" key={`${q.id}t`} text={q.text} delay={0.1} step={0.028} />}
+      {!gap && <Rise as="h2" className={`q ${q.text.length > 20 ? 'longer' : q.text.length > 17 ? 'long' : ''}`} key={`${q.id}t`} text={q.text} delay={0.1} step={0.028} />}
       {!gap && <div className="opts" role="radiogroup" aria-label={q.text} ref={opts} tabIndex={-1}>
         {q.options.map((o, i) => {
           const neutral = Object.keys(o.score).length === 0
