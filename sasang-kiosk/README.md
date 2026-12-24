@@ -33,6 +33,8 @@ npm run build:demo                   # 웹 시연판(dist-demo): 표준 얼굴�
 chrome --kiosk --app=http://localhost:4173 --use-fake-ui-for-media-stream \
   --autoplay-policy=no-user-gesture-required --disable-pinch --overscroll-history-navigation=0 --noerrdialogs
 ```
+하루가 지나면 아무도 없는 대기 화면에서 스스로 한 번 새로 연다(손님이 쓰는 중에는 하지 않는다).
+
 그래픽 가속(WebGL2)이 필요하다. 화면이 밀리면 내부 해상도를 42%까지 스스로 낮추고, 여유가 생기면 되돌린다. 글자는 항상 원래 해상도다.
 
 ## 운영자 설정

@@ -12,11 +12,12 @@ import { Report } from './screens/Report'
 import { Farewell } from './screens/Farewell'
 import { computeResult, type Profile, type Result } from './lib/scoring'
 import { getLandmarker } from './lib/face'
-import { config } from './config'
+import { SHOWCASE, config } from './config'
 import { setVoice, sound } from './audio/sound'
 
 type Step = 'attract' | 'consent' | 'profile' | 'scan' | 'survey' | 'reading' | 'reveal' | 'report' | 'farewell'
 const WARN = 15
+const DAY = 24 * 3600_000
 const START: Profile = { sex: 'F', age: 40, height: 165, weight: 60 }
 
 export default function App() {
@@ -71,6 +72,13 @@ export default function App() {
     }, 500)
     return () => { clearInterval(t); window.removeEventListener('pointerdown', touch); window.removeEventListener('keydown', touch) }
   }, [step, reset, admin, easy])
+
+  // 몇 달씩 켜 두는 기기라, 하루가 지나면 아무도 없는 대기 화면에서 한 번 새로 연다
+  useEffect(() => {
+    if (SHOWCASE || step !== 'attract' || admin) return
+    const t = setInterval(() => { if (performance.now() > DAY && Date.now() - last.current > 60_000) location.reload() }, 30_000)
+    return () => clearInterval(t)
+  }, [step, admin])
 
   const start = () => { document.documentElement.requestFullscreen?.().catch(() => {}); setStep('consent') }
   const read = () => {
