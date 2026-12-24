@@ -69,15 +69,15 @@ export default function CaptureHealth({ health }: { health: Health }) {
         <Icon
           size={17}
           strokeWidth={2.4}
-          color={danger ? 'var(--color-danger)' : 'var(--color-text-3)'}
+          color={danger ? 'var(--color-danger-ink)' : 'var(--color-text-3)'}
           className="shrink-0"
         />
         <span
           className="min-w-0 flex-1"
           style={{
-            color: danger ? 'var(--color-danger)' : 'var(--color-text-2)',
-            fontSize: 13.5,
-            fontWeight: 700,
+            color: danger ? 'var(--color-danger-ink)' : 'var(--color-text-2)',
+            fontSize: 'var(--text-sm)',
+            fontWeight: 600,
             lineHeight: 1.4,
           }}
         >
@@ -87,7 +87,7 @@ export default function CaptureHealth({ health }: { health: Health }) {
           <ChevronRight
             size={18}
             strokeWidth={2.4}
-            color={danger ? 'var(--color-danger)' : 'var(--color-text-3)'}
+            color={danger ? 'var(--color-danger-ink)' : 'var(--color-text-3)'}
             className="shrink-0"
           />
         )}
@@ -98,7 +98,7 @@ export default function CaptureHealth({ health }: { health: Health }) {
           onClick={() => dismissCaptureRow(occurrence)}
           aria-label="닫기"
           className="tap mr-1.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
-          style={{ color: danger ? 'var(--color-danger)' : 'var(--color-text-3)' }}
+          style={{ color: danger ? 'var(--color-danger-ink)' : 'var(--color-text-3)' }}
         >
           <X size={16} strokeWidth={2.6} />
         </button>

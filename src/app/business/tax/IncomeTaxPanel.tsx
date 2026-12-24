@@ -3,6 +3,8 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import Money from '@/components/Money';
+import Hero from '@/components/ui/Hero';
+import WonInput from '@/components/ui/WonInput';
 import { useAllAccounts } from '@/lib/accounts';
 import { DEPRECIATION_YEARS, incomeTaxFor, pnlByMonth, umbrellaPaidIn } from '@/lib/biz-pnl';
 import { fmt, fmtShort } from '@/lib/format';
@@ -17,10 +19,16 @@ export default function IncomeTaxPanel() {
   const { tx } = useAllTransactions();
   const { accounts } = useAllAccounts();
   const { value: taxpayer } = useTaxpayerType();
-  const thisYear = new Date().getFullYear();
-  const [year, setYear] = useState(thisYear);
+  const [today] = useState(() => new Date());
+  const thisYear = today.getFullYear();
+  // Until the end of May the return being filed is last year's.
+  const [year, setYear] = useState(() => (today.getMonth() < 5 ? thisYear - 1 : thisYear));
+  const running = year === thisYear;
 
-  const t = useMemo(() => incomeTaxFor(year, pnlByMonth(tx), taxpayer), [tx, year, taxpayer]);
+  const t = useMemo(
+    () => incomeTaxFor(year, pnlByMonth(tx), taxpayer, today),
+    [tx, year, taxpayer, today],
+  );
   const net = taxpayer !== 'simplified';
   const umbrella = useMemo(() => umbrellaPaidIn(tx, accounts, year), [tx, accounts, year]);
   const [gross, setGross] = useState('');
@@ -42,7 +50,7 @@ export default function IncomeTaxPanel() {
           </button>
           <p
             className="flex-1 text-center"
-            style={{ color: 'var(--color-text-1)', fontSize: 15, fontWeight: 800 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}
           >
             {year}년 귀속
           </p>
@@ -59,66 +67,31 @@ export default function IncomeTaxPanel() {
         </div>
       </section>
 
-      <section className="px-5 pb-3">
-        <div
-          className="relative overflow-hidden rounded-2xl px-5 py-5"
-          style={{
-            background:
-              t.loss > 0
-                ? 'linear-gradient(135deg, #3B4451 0%, #1F2630 100%)'
-                : 'linear-gradient(135deg, var(--color-primary-grad-from) 0%, var(--color-primary-grad-to) 100%)',
-            boxShadow: '0 4px 18px rgba(0,0,0,0.16)',
-          }}
-        >
-          <div className="flex items-center justify-between">
-            <p
-              style={{
-                color: 'rgba(255,255,255,0.9)',
-                fontSize: 11,
-                fontWeight: 800,
-                letterSpacing: '0.04em',
-              }}
-            >
-              {t.loss > 0 ? '결손금' : '납부 예상 (지방세 포함)'}
-            </p>
-            <span
-              style={{
-                padding: '3px 8px',
-                borderRadius: 999,
-                background: 'rgba(255,255,255,0.2)',
-                color: '#fff',
-                fontSize: 10,
-                fontWeight: 800,
-              }}
-            >
-              추정
-            </span>
-          </div>
-          <p
-            className="tnum mt-1.5 tracking-tight"
-            style={{ color: '#fff', fontSize: 28, fontWeight: 900, letterSpacing: '-0.025em' }}
-          >
-            {fmt(t.loss > 0 ? t.loss : t.total)}원
-          </p>
-          <p
-            className="tnum mt-1"
-            style={{ color: 'rgba(255,255,255,0.85)', fontSize: 11, fontWeight: 600 }}
-          >
-            {t.loss > 0 ? '이월공제 가능 · 납부 0원' : `과세표준 ${fmt(t.taxable)}원`}
-          </p>
-        </div>
-      </section>
+      <Hero
+        label={t.loss > 0 ? (running ? '지금까지 적자' : '결손금') : '납부 예상 (지방세 포함)'}
+        tag="추정"
+        value={fmt(t.loss > 0 ? t.loss : t.total)}
+        sub={
+          t.loss > 0
+            ? running
+              ? '이대로 끝나면 낼 세금이 없어요'
+              : '다음 해로 넘겨 공제돼요 · 납부 0원'
+            : `${running ? `${today.getMonth() + 1}월까지 기록 · ` : ''}과세표준 ${fmt(t.taxable)}원`
+        }
+      />
 
       <section className="px-5 pb-3">
         <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
           <Row label={net ? '총수입 (매출, 부가세 제외)' : '총수입 (매출)'} value={t.revenue} />
           <Row
-            label={net ? '(−) 필요경비 (부가세·설비 제외)' : '(−) 필요경비 (설비·보증금 제외)'}
+            label={
+              net ? '(−) 필요경비 (부가세·의제매입·설비 제외)' : '(−) 필요경비 (설비·보증금 제외)'
+            }
             value={t.costs}
             muted
           />
           <Row
-            label={`(−) 감가상각 (설비 ${DEPRECIATION_YEARS}년, 추정)`}
+            label={`(−) 감가상각 (설비 ${DEPRECIATION_YEARS}년${running ? `, ${today.getMonth() + 1}월까지` : ''})`}
             value={t.depreciation}
             muted
           />
@@ -132,7 +105,7 @@ export default function IncomeTaxPanel() {
         {umbrella !== null && (
           <p
             className="tnum mt-2 px-1"
-            style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+            style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
           >
             노란우산 납입 {fmtShort(umbrella)}
             <span style={{ color: 'var(--color-text-3)', fontWeight: 500 }}>
@@ -147,28 +120,26 @@ export default function IncomeTaxPanel() {
         <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
           <p
             className="mb-2"
-            style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
           >
             3.3% 원천징수
           </p>
-          <input
-            type="number"
-            inputMode="numeric"
+          <WonInput
             value={gross}
-            onChange={(e) => setGross(e.target.value)}
+            onValue={setGross}
             placeholder="지급액"
             className="tnum h-11 w-full rounded-xl px-4 outline-none"
             style={{
               background: 'var(--color-gray-100)',
               color: 'var(--color-text-1)',
               fontSize: 'var(--text-base)',
-              fontWeight: 600,
+              fontWeight: 500,
             }}
           />
           {grossNum > 0 && (
             <p
               className="tnum mt-2"
-              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
             >
               원천징수 {fmt(withheld)}원 · 실지급 {fmt(grossNum - withheld)}원
             </p>
@@ -207,7 +178,7 @@ function Row({
         style={{
           color: muted ? 'var(--color-text-3)' : 'var(--color-text-1)',
           fontSize: 'var(--text-sm)',
-          fontWeight: strong ? 700 : 500,
+          fontWeight: strong ? 600 : 500,
         }}
       >
         {label}
@@ -218,13 +189,11 @@ function Row({
         style={{
           color: muted
             ? 'var(--color-text-2)'
-            : strong
-              ? 'var(--color-primary)'
-              : value < 0
-                ? 'var(--color-danger)'
-                : 'var(--color-text-1)',
+            : value < 0
+              ? 'var(--color-danger-ink)'
+              : 'var(--color-text-1)',
           fontSize: 'var(--text-base)',
-          fontWeight: strong ? 800 : 700,
+          fontWeight: strong ? 700 : 600,
         }}
       />
     </div>

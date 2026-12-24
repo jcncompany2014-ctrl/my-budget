@@ -11,6 +11,7 @@ import {
 } from '@/lib/integrity';
 import { setStoredItem } from '@/lib/safe-storage';
 import { SEED_TRANSACTIONS } from '@/lib/seed';
+import { settlementsOf, withSettleGaps } from '@/lib/settle-gap';
 import { KEYS } from '@/lib/storage-keys';
 import { subscribeToKey, useHydrated } from '@/lib/store-factory';
 import { linkKey, movePrincipal, settle, shiftPrincipal, unsettle } from '@/lib/tx-effects';
@@ -88,7 +89,8 @@ export function allTransactions(): Transaction[] {
 export function addTransactions(list: Transaction[]) {
   if (list.length === 0) return;
   // Rows before balances — a failed save must not leave a balance moved by a row that is gone.
-  commitTx(settle([...list, ...getCachedTx()], list));
+  const next = settle([...list, ...getCachedTx()], list);
+  commitTx(withSettleGaps(next, settlementsOf(next, list)));
   list.forEach((t) => applyTxToAccounts(t));
   movePrincipal(list, -1);
 }
@@ -124,12 +126,11 @@ function withLinked(targets: readonly Transaction[], cur: readonly Transaction[]
 function removeRows(cur: Transaction[], drop: Set<string>): Transaction[] {
   const removed = cur.filter((t) => drop.has(t.id));
   if (removed.length === 0) return [];
-  commitTx(
-    unsettle(
-      cur.filter((t) => !drop.has(t.id)),
-      removed,
-    ),
+  const next = unsettle(
+    cur.filter((t) => !drop.has(t.id)),
+    removed,
   );
+  commitTx(withSettleGaps(next, settlementsOf(next, removed)));
   removed.forEach((t) => reverseTxFromAccounts(t));
   movePrincipal(removed, 1);
   return removed;
@@ -224,7 +225,8 @@ export function updateTransactions(edits: Array<[id: string, patch: Partial<Tran
     }
   }
   if (changes.length === 0) return;
-  commitTx(cur.map((t) => edited.get(t.id) ?? t));
+  const next = cur.map((t) => edited.get(t.id) ?? t);
+  commitTx(withSettleGaps(next, settlementsOf(next, changes.flat())));
   const repriced: [Transaction, 1 | -1][] = [];
   for (const [old, now] of changes) {
     if (now.amount !== old.amount || now.acc !== old.acc) {

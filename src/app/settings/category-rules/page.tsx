@@ -1,7 +1,6 @@
 'use client';
 
 import { X } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import CategoryIcon from '@/components/icons/CategoryIcon';
 import { useMode } from '@/components/ModeProvider';
@@ -23,7 +22,7 @@ const inputStyle = {
   background: 'var(--color-gray-100)',
   color: 'var(--color-text-1)',
   fontSize: 'var(--text-sm)',
-  fontWeight: 600,
+  fontWeight: 500,
 } as const;
 
 /**
@@ -32,7 +31,6 @@ const inputStyle = {
  * makes); the whole-name rule wins when both fit.
  */
 export default function CategoryRulesPage() {
-  const router = useRouter();
   const toast = useToast();
   const { mode } = useMode();
   const { items, ready, set, update } = useCategoryRules();
@@ -100,19 +98,7 @@ export default function CategoryRulesPage() {
 
   return (
     <>
-      <TopBar
-        title="자동 분류 규칙"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="자동 분류 규칙" back />
 
       <section className="px-5 pb-3 pt-1">
         <div className="space-y-2 rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
@@ -150,7 +136,7 @@ export default function CategoryRulesPage() {
               background: matchInput.trim() ? 'var(--color-primary)' : 'var(--color-gray-200)',
               color: matchInput.trim() ? '#fff' : 'var(--color-text-4)',
               fontSize: 'var(--text-sm)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             규칙 넣기
@@ -201,12 +187,13 @@ function MatchToggle({
     <button
       type="button"
       onClick={onToggle}
-      className={`tap shrink-0 rounded-xl px-3 ${tall ? 'h-11' : 'h-8'}`}
+      className={`tap shrink-0 rounded-xl px-3 ${tall ? 'h-11' : 'h-9'}`}
       style={{
-        background: exact ? 'var(--color-text-1)' : 'var(--color-gray-100)',
-        color: exact ? 'var(--color-card)' : 'var(--color-text-2)',
+        background: exact ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+        color: exact ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+        boxShadow: exact ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
         fontSize: 'var(--text-xs)',
-        fontWeight: 700,
+        fontWeight: 600,
       }}
       aria-pressed={exact}
     >
@@ -258,7 +245,7 @@ function RuleRow({
           onKeyDown={(e) => {
             if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
           }}
-          className="h-8 w-full rounded-lg px-2.5 outline-none"
+          className="h-9 w-full rounded-lg px-2.5 outline-none"
           style={inputStyle}
           aria-label="소비처"
         />
@@ -267,7 +254,7 @@ function RuleRow({
           <select
             value={rule.cat}
             onChange={(e) => onCat(e.target.value)}
-            className="h-8 min-w-0 flex-1 rounded-lg px-2 outline-none"
+            className="h-9 min-w-0 flex-1 rounded-lg px-2 outline-none"
             style={inputStyle}
             aria-label="카테고리"
           >
@@ -283,7 +270,7 @@ function RuleRow({
       <button
         type="button"
         onClick={onDelete}
-        className="tap flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
+        className="tap flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
         style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-3)' }}
         aria-label="규칙 지우기"
       >

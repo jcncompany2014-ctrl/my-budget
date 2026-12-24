@@ -4,6 +4,8 @@ import { ensureAutoRecurring } from '@/lib/auto-recurring';
 import { BACKUP_STALLED, parseServerQueues, type ServerQueues } from '@/lib/capture-health';
 import { issuerKind, type ParseResult, parseCardNotification } from '@/lib/card-notification';
 import { CATEGORY_RULES_KEY, type CategoryRule, withRule } from '@/lib/category-rules';
+import { refundedCategory } from '@/lib/flow';
+import { fmtShort } from '@/lib/format';
 import {
   accountedIds,
   cardLabel,
@@ -81,6 +83,8 @@ export type InboxStatus = {
 export type SyncSummary = {
   added: number;
   cancelled: number;
+  /** Of those, 대납 the business had already paid me for: owed back to it, in won. */
+  owedBack?: number;
   refunds: number;
   duplicates: number;
   /**
@@ -381,9 +385,16 @@ function applyRows(plan: ImportPlan): string[] {
     }
   }
   addTransactions(plan.add);
-  // A card row can be the charge a 정기결제 item waits for: its cursor moves now, not at the next launch.
-  if (plan.add.length > 0) ensureAutoRecurring();
   return linked;
+}
+
+/**
+ * A card row can be the charge a 정기결제 item waits for: its cursor moves now,
+ * not at the next launch. Run once the log is saved — a row the item takes is
+ * renamed, and its entry follows it there (adoptRecorded).
+ */
+function settleRecurring(plan: ImportPlan) {
+  if (plan.add.length > 0) ensureAutoRecurring();
 }
 
 /** Earlier entries the plan settled, changed in place: a 승인취소 whose approval came in after it. */
@@ -406,6 +417,7 @@ function applyPlan(plan: ImportPlan): string[] {
   const linked = applyRows(plan);
   prependLog([...plan.log].reverse()); // newest first
   relogEntries(plan.relog);
+  settleRecurring(plan);
   return linked;
 }
 
@@ -433,6 +445,7 @@ function summarize(plan: ImportPlan, linked: string[]): SyncSummary {
     // …and a 승인취소 from an earlier pull that its approval settled now.
     cancelled:
       count('cancelled') + (plan.relog ?? []).filter((r) => r.patch.status === 'cancelled').length,
+    owedBack: plan.log.reduce((sum, l) => sum + (l.owedBack ?? 0), 0),
     refunds: count('refund'),
     duplicates: count('duplicate'),
     matched,
@@ -455,6 +468,7 @@ export function describeSync(s: SyncSummary): string | null {
   const parts: string[] = [];
   if (s.added) parts.push(`${s.added}건 기록`);
   if (s.cancelled) parts.push(`${s.cancelled}건 취소 반영`);
+  if (s.owedBack) parts.push(`정산받은 ${fmtShort(s.owedBack)}원은 사업에 돌려줄 돈`);
   if (s.refunds) parts.push(`${s.refunds}건 환불`);
   if (s.unparsed) parts.push(`${s.unparsed}건 확인 필요`);
   if (s.asks) parts.push(`새 카드 ${s.asks}장`);
@@ -951,6 +965,13 @@ export function forceAddLogEntry(entry: InboxLogEntry): string | null {
   const plan = planImport([{ id: entry.id, text: entry.raw, at: entry.at }], buildContext(), {
     allowDuplicate: true,
   });
+  const [read] = plan.log;
+  if (read?.status === 'cancelled' && read.txId) {
+    applyRows(plan);
+    const { status, txId, removed, owedBack } = read;
+    updateLogEntry(entry.id, { status, txId, removed, owedBack });
+    return txId;
+  }
   const tx = plan.add[0];
   if (!tx) return null;
   addTransactions([tx]);
@@ -1065,6 +1086,7 @@ async function recordOnce(entry: InboxLogEntry, amount?: number): Promise<Record
   // Its raw text keeps the amount it was recorded with: 그래도 추가 reads it again.
   replaceLogEntry(next);
   relogEntries(plan.relog);
+  settleRecurring(plan);
   return { ok: true, entry: next };
 }
 
@@ -1150,21 +1172,28 @@ export function previewNotification(text: string): {
   const account = resolveAccount(result.notice, ctx.accounts, ctx.recurring);
   let cat: string | undefined;
   if (result.notice.kind === 'cancel') {
-    cat = cancelCategory(result.notice.merchant, account?.scope ?? 'personal', ctx);
+    cat = cancelCategory(result.notice.merchant, account?.scope ?? 'personal', ctx, {
+      amount: result.notice.currency === 'KRW' ? result.notice.amount : 0,
+      date: (result.notice.date ?? new Date()).toISOString(),
+    });
   } else if (account) cat = resolveCategory(result.notice.merchant, account.scope, ctx);
   return { result, account, cat };
 }
 
 /**
- * A 승인취소 written down by hand: my own 환불 — or, in the business, the
- * cost it came back from, which it lowers. Never 매출.
+ * A 승인취소 written down by hand goes under the spending it came back from,
+ * which it lowers: the business's cost (never 매출), or the category of my own
+ * charge at that shop — 환불 when there is none.
  */
 export function cancelCategory(
   merchant: string,
   scope: Scope,
   ctx: ImportContext = buildContext(),
+  back?: { amount: number; date: string },
 ): string {
-  return scope === 'business' ? resolveCategory(merchant, 'business', ctx) : 'refund';
+  if (scope === 'business') return resolveCategory(merchant, 'business', ctx);
+  const at = back ?? { amount: 0, date: new Date().toISOString() };
+  return refundedCategory({ merchant, ...at }, ctx.history) ?? 'refund';
 }
 
 /**

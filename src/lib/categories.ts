@@ -373,6 +373,15 @@ export const incomeCategoriesByScope = (scope: Scope) =>
     (c) => c.kind === 'income' && (!isTransferCategory(c.id) || c.id === 'biz_capital'),
   );
 
+/**
+ * What a recorded row can be filed under. Money in is income — or money back,
+ * which goes under the spending it came from and lowers it.
+ */
+export const categoriesForRow = (amount: number, scope: Scope) =>
+  amount > 0
+    ? [...incomeCategoriesByScope(scope), ...expenseCategoriesByScope(scope)]
+    : expenseCategoriesByScope(scope);
+
 /** Suggest a category by merchant name. Heuristic mapping. */
 const MERCHANT_HINTS: Array<[RegExp, string]> = [
   [

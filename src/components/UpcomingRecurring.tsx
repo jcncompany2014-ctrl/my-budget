@@ -1,8 +1,8 @@
 'use client';
 
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, ChevronRight } from 'lucide-react';
 import Link from 'next/link';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import { useMode } from '@/components/ModeProvider';
 import { useAllAccounts } from '@/lib/accounts';
@@ -17,6 +17,10 @@ import { useAllTransactions } from '@/lib/storage';
 
 /** Only what leaves within this many days. */
 const HORIZON_DAYS = 31;
+/** Shown before '더 보기'. */
+const FIRST_ROWS = 3;
+
+const dayWord = (days: number) => (days === 0 ? '오늘' : days === 1 ? '내일' : `${days}일 뒤`);
 
 const USD = fxIdOf('USD') as QuoteId;
 const USD_ONLY: QuoteId[] = [USD];
@@ -40,6 +44,8 @@ type Item = {
   daysUntil: number;
   /** Account the money leaves, when known. */
   from?: string;
+  /** What it is, when the name does not say ('카드값'). */
+  what?: string;
   href: string;
 };
 
@@ -99,7 +105,8 @@ export default function UpcomingRecurring() {
       if (!bill || bill.amount <= 0 || bill.daysUntil > HORIZON_DAYS) continue;
       list.push({
         id: `bill-${card.id}`,
-        name: `${card.name} 카드값`,
+        name: card.name,
+        what: '카드값',
         cat: 'transfer',
         amount: bill.amount,
         daysUntil: bill.daysUntil,
@@ -116,111 +123,114 @@ export default function UpcomingRecurring() {
     const warn = [...short.entries()]
       .map(([id, s]) => ({ account: accounts.find((a) => a.id === id), ...s }))
       .filter((w) => w.account && (w.account.type === 'bank' || w.account.type === 'cash'));
-    const names = new Map(accounts.map((a) => [a.id, a.name]));
+    // The 주거래 account goes without saying; another one is named.
+    const names = new Map(accounts.filter((a) => a.id !== mainId).map((a) => [a.id, a.name]));
     return {
-      upcoming: list.map((i) => ({ ...i, fromName: i.from && names.get(i.from) })),
+      upcoming: list.map((i) => ({ ...i, note: i.what ?? (i.from && names.get(i.from)) })),
       warnings: warn,
-      // What leaves within the horizon — the figure the strip's title carries.
+      // What leaves within the horizon — the figure the card's title carries.
       total: list.reduce((s, i) => s + i.amount, 0),
     };
   }, [items, loans, accounts, tx, mode, day, usdKrw]);
 
+  const [all, setAll] = useState(false);
   if (!ready || upcoming.length === 0) return null;
+  const rows = all ? upcoming : upcoming.slice(0, FIRST_ROWS);
+  const rest = upcoming.length - rows.length;
 
   return (
     <section className="px-5 pb-3">
-      <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
-        <Link href="/settings/recurring" className="mb-3 flex items-center justify-between">
-          <p className="text-sm font-bold" style={{ color: 'var(--color-text-1)' }}>
-            곧 빠져나갈 돈
-          </p>
+      <div className="rounded-2xl pb-2 pt-4" style={{ background: 'var(--color-card)' }}>
+        <Link
+          href="/settings/recurring"
+          className="tap flex h-9 items-center justify-between gap-3 px-5"
+        >
           <span
-            className="tnum ml-auto mr-1 text-sm font-bold"
-            style={{ color: 'var(--color-text-2)' }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
+          >
+            곧 빠져나갈 돈
+          </span>
+          <span
+            className="tnum flex shrink-0 items-center gap-1"
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
           >
             {fmt(total)}원
+            <ChevronRight size={16} strokeWidth={2.2} color="var(--color-text-3)" aria-hidden />
           </span>
-          <svg viewBox="0 0 24 24" width={18} height={18} fill="none" aria-hidden="true">
-            <path
-              d="M9 6l6 6-6 6"
-              stroke="var(--color-text-3)"
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
         </Link>
 
         {warnings.map((w) => (
           <div
             key={w.account?.id}
-            className="mb-3 flex items-center gap-2.5 rounded-xl px-3.5 py-3"
+            className="mx-5 mt-2 flex items-center gap-2.5 rounded-xl px-3.5 py-3"
             style={{ background: 'var(--color-danger-soft)' }}
           >
             <AlertTriangle
-              size={16}
-              strokeWidth={2.4}
-              color="var(--color-danger)"
+              size={18}
+              strokeWidth={2.2}
+              color="var(--color-danger-ink)"
               className="shrink-0"
             />
             <p
               className="min-w-0"
-              style={{ color: 'var(--color-danger)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+              style={{
+                color: 'var(--color-danger-ink)',
+                fontSize: 'var(--text-sm)',
+                fontWeight: 600,
+              }}
             >
               {w.account?.name} <span className="tnum">{fmt(w.short)}원</span> 부족 ·{' '}
-              {w.daysUntil === 0 ? '오늘' : `${w.daysUntil}일 뒤`}
+              {dayWord(w.daysUntil)}
             </p>
           </div>
         ))}
 
-        <div className="flex gap-2 overflow-x-auto pb-1" style={{ scrollbarWidth: 'none' }}>
-          {upcoming.map((r) => {
-            const urgent = r.daysUntil <= 3;
-            return (
-              <Link
-                key={r.id}
-                href={r.href}
-                className="tap flex w-[150px] shrink-0 flex-col gap-2 rounded-2xl p-3.5"
+        <div className="mt-1">
+          {rows.map((r) => (
+            <Link key={r.id} href={r.href} className="tap flex items-center gap-3 px-5 py-2.5">
+              <MerchantAvatar merchant={r.name} catId={r.cat} size={40} />
+              <span className="min-w-0 flex-1">
+                <span
+                  className="block truncate"
+                  style={{
+                    color: 'var(--color-text-1)',
+                    fontSize: 'var(--text-base)',
+                    fontWeight: 500,
+                  }}
+                >
+                  {r.name}
+                </span>
+                <span
+                  className="tnum block truncate"
+                  style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+                >
+                  {dayWord(r.daysUntil)}
+                  {r.note ? ` · ${r.note}` : ''}
+                </span>
+              </span>
+              <span
+                className="tnum shrink-0"
                 style={{
-                  background: 'var(--color-gray-50)',
-                  boxShadow: urgent ? 'inset 0 0 0 1.5px var(--color-danger)' : 'none',
+                  color: 'var(--color-text-1)',
+                  fontSize: 'var(--text-base)',
+                  fontWeight: 600,
                 }}
               >
-                <div className="flex items-center justify-between">
-                  <MerchantAvatar merchant={r.name} catId={r.cat} size={32} />
-                  <span
-                    className="tnum rounded-full px-2 py-0.5"
-                    style={{
-                      background: urgent ? 'var(--color-danger)' : 'var(--color-gray-100)',
-                      color: urgent ? '#fff' : 'var(--color-text-2)',
-                      fontSize: 10,
-                      fontWeight: 800,
-                      letterSpacing: '-0.01em',
-                    }}
-                  >
-                    {r.daysUntil === 0 ? '오늘' : `D-${r.daysUntil}`}
-                  </span>
-                </div>
-                <p className="truncate text-sm font-bold" style={{ color: 'var(--color-text-1)' }}>
-                  {r.name}
-                </p>
-                <div>
-                  <p
-                    className="tnum text-sm font-semibold"
-                    style={{ color: 'var(--color-text-2)' }}
-                  >
-                    {fmt(r.amount)}원
-                  </p>
-                  {r.fromName && (
-                    <p className="truncate" style={{ color: 'var(--color-text-3)', fontSize: 11 }}>
-                      {r.fromName}
-                    </p>
-                  )}
-                </div>
-              </Link>
-            );
-          })}
+                {fmt(r.amount)}원
+              </span>
+            </Link>
+          ))}
         </div>
+        {rest > 0 && (
+          <button
+            type="button"
+            onClick={() => setAll(true)}
+            className="tap h-11 w-full"
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
+          >
+            {rest}건 더 보기
+          </button>
+        )}
       </div>
     </section>
   );

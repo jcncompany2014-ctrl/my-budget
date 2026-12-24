@@ -78,10 +78,10 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
       onClick={() => pick('new', scope)}
       className="tap flex h-10 shrink-0 items-center gap-1 rounded-full pl-2.5 pr-3.5"
       style={{
-        background: 'var(--color-text-1)',
-        color: 'var(--color-card)',
-        fontSize: 13,
-        fontWeight: 800,
+        background: 'var(--color-gray-100)',
+        color: 'var(--color-text-1)',
+        fontSize: 'var(--text-sm)',
+        fontWeight: 700,
       }}
     >
       <Plus size={15} strokeWidth={2.8} />
@@ -98,19 +98,25 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
           <CardIcon name={card.issuer ?? '카드'} size={32} />
         )}
         <div className="min-w-0 flex-1">
-          <p style={{ color: 'var(--color-primary)', fontSize: 11, fontWeight: 800 }}>
+          <p
+            style={{
+              color: 'var(--color-primary-ink)',
+              fontSize: 'var(--text-xxs)',
+              fontWeight: 700,
+            }}
+          >
             {isBank ? '처음 보는 계좌' : '처음 보는 카드'}
           </p>
           <p
             className="tnum truncate"
-            style={{ color: 'var(--color-text-1)', fontSize: 15, fontWeight: 800 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}
           >
             {cardLabel(card)}
           </p>
         </div>
         <span
           className="tnum shrink-0"
-          style={{ color: 'var(--color-text-3)', fontSize: 12, fontWeight: 700 }}
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
         >
           {entries.length}건
         </span>
@@ -118,7 +124,7 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
           type="button"
           onClick={ignore}
           className="tap -mr-1.5 shrink-0 rounded-full px-2.5 py-1.5"
-          style={{ color: 'var(--color-text-3)', fontSize: 12, fontWeight: 800 }}
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
         >
           무시
         </button>
@@ -134,9 +140,9 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
               className="tap flex h-10 shrink-0 items-center gap-1.5 rounded-full pl-2 pr-3.5"
               style={{
                 background: here ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
-                color: here ? 'var(--color-primary)' : 'var(--color-text-1)',
-                fontSize: 13,
-                fontWeight: 700,
+                color: here ? 'var(--color-primary-ink)' : 'var(--color-text-1)',
+                fontSize: 'var(--text-sm)',
+                fontWeight: 600,
               }}
             >
               {a.type === 'card' ? (
@@ -149,10 +155,10 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
                 <span
                   className="rounded-full px-1.5 py-px"
                   style={{
-                    background: 'var(--color-text-1)',
-                    color: 'var(--color-card)',
-                    fontSize: 10,
-                    fontWeight: 800,
+                    background: 'var(--color-gray-200)',
+                    color: 'var(--color-text-1)',
+                    fontSize: 'var(--text-xxs)',
+                    fontWeight: 700,
                   }}
                 >
                   사업

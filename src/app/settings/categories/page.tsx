@@ -1,10 +1,10 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import CategoryIcon from '@/components/icons/CategoryIcon';
 import { useMode } from '@/components/ModeProvider';
 import TopBar from '@/components/TopBar';
+import Segmented from '@/components/ui/Segmented';
 import { expenseCategoriesByScope, incomeCategoriesByScope } from '@/lib/categories';
 
 /**
@@ -13,7 +13,6 @@ import { expenseCategoriesByScope, incomeCategoriesByScope } from '@/lib/categor
  * are not made here (old custom ones stay on the rows that use them).
  */
 export default function CategoriesPage() {
-  const router = useRouter();
   const { mode } = useMode();
   const [tab, setTab] = useState<'expense' | 'income'>('expense');
 
@@ -24,49 +23,17 @@ export default function CategoriesPage() {
 
   return (
     <>
-      <TopBar
-        title="카테고리"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="카테고리" back />
 
       <section className="px-5 pb-3 pt-1">
-        <div className="flex rounded-full p-[3px]" style={{ background: 'var(--color-gray-100)' }}>
-          {(['expense', 'income'] as const).map((k) => {
-            const sel = tab === k;
-            return (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setTab(k)}
-                className="tap flex-1 rounded-full py-2"
-                style={{
-                  background: sel ? 'var(--color-card)' : 'transparent',
-                  color: sel ? 'var(--color-text-1)' : 'var(--color-text-3)',
-                  boxShadow: sel ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
-                  fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
-                }}
-              >
-                {mode === 'business'
-                  ? k === 'expense'
-                    ? '비용'
-                    : '매출'
-                  : k === 'expense'
-                    ? '지출'
-                    : '수입'}
-              </button>
-            );
-          })}
-        </div>
+        <Segmented<'expense' | 'income'>
+          options={[
+            ['expense', mode === 'business' ? '비용' : '지출'],
+            ['income', mode === 'business' ? '매출' : '수입'],
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
       </section>
 
       <section className="px-5 pb-10 pt-1">
@@ -83,7 +50,7 @@ export default function CategoriesPage() {
                 style={{
                   color: 'var(--color-text-2)',
                   fontSize: 'var(--text-xxs)',
-                  fontWeight: 600,
+                  fontWeight: 500,
                 }}
               >
                 {c.name}

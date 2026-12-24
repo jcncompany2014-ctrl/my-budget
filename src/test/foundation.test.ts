@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isLocked, isSpendable } from '@/lib/account-kinds';
 import { notificationTwin } from '@/lib/dup-guard';
-import { isExpense, isPersonalInflow, spendByCategory } from '@/lib/format';
+import { spendByCategory } from '@/lib/flow';
+import { isExpense, isPersonalInflow } from '@/lib/format';
 import { averageMonthlySpend, ledgerIndex, monthAgg } from '@/lib/ledger-index';
 import { isOwnerLoanDebt, isOwnerLoanReceivable, ownerOwed } from '@/lib/owner-ledger';
 import { MIRRORED, PERSISTED, REMOTE_LISTS, SERVER_WATCHED } from '@/lib/persisted-keys';
@@ -171,7 +172,7 @@ describe('ledger index', () => {
     expect(m.saving).toBe(700_000);
     // 대표 보수 counts as money in for the personal ledger; a 대납 settlement does not.
     expect(m.inflow).toBe(500_000);
-    expect(monthAgg(ledgerIndex(tx), 'business', '2026-11').income).toBe(120_000);
+    expect(monthAgg(ledgerIndex(tx), 'business', '2026-11').inflow).toBe(120_000);
   });
 
   it('is computed once per ledger array', () => {

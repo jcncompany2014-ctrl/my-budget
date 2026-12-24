@@ -38,6 +38,44 @@ if (typeof document !== 'undefined') {
 /** Today's local day key. */
 export const todayKey = () => localDayKey(new Date());
 
+/**
+ * '12월 24일 (목)' for a day key or a timestamp. Written by hand: asking the
+ * browser's locale formatter builds a new one per call, once per day in a list.
+ */
+export function dayTitle(input: string): string {
+  const [y, m, d] = (input.length === 10 ? input : localDayKey(input)).split('-').map(Number);
+  return `${m}월 ${d}일 (${'일월화수목금토'[new Date(y, m - 1, d).getDay()]})`;
+}
+
+/** A row's date, short enough for the account after it to fit: '어제', '12/22', '25/12/22'. */
+export function rowDate(iso: string): string {
+  const key = localDayKey(iso);
+  if (key === dayKeyOffset(-1)) return '어제';
+  return slashDay(key);
+}
+
+/** Around New Year the month alone says which year is meant. */
+const YEAR_UNSAID_DAYS = 100;
+
+/** A day in a line of facts: '12/22' this year or a few months away, '25/12/22' otherwise. */
+export function slashDay(day: string, today: Date = new Date()): string {
+  const [y, m, d] = day.split('-').map(Number);
+  if (!(y && m && d)) return day;
+  const near =
+    y === today.getFullYear() ||
+    Math.abs(new Date(y, m - 1, d).getTime() - today.getTime()) < YEAR_UNSAID_DAYS * 86_400_000;
+  return near ? `${m}/${d}` : `${String(y).slice(2)}/${m}/${d}`;
+}
+
+/** '2031년 4월' for a Date or a 'YYYY-MM…' key. */
+export function monthWord(input: Date | string): string {
+  const [y, m] =
+    typeof input === 'string'
+      ? input.split('-').map(Number)
+      : [input.getFullYear(), input.getMonth() + 1];
+  return `${y}년 ${m}월`;
+}
+
 /** Local 'HH:MM' for an ISO timestamp or Date. */
 export function localTimeHHMM(input: Date | string): string {
   const d = typeof input === 'string' ? new Date(input) : input;

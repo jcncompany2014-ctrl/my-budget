@@ -1,9 +1,6 @@
 'use client';
 
 import {
-  ArrowLeft,
-  CalendarDays,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -11,20 +8,20 @@ import {
   Download,
   Heart,
   NotebookPen,
-  PiggyBank,
   Printer,
-  TrendingDown,
-  TrendingUp,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { Suspense, useMemo, useState } from 'react';
 import CategoryIcon from '@/components/icons/CategoryIcon';
 import { useMode } from '@/components/ModeProvider';
 import { SkeletonHome } from '@/components/Skeleton';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
+import CardTitle from '@/components/ui/CardTitle';
 import EmptyState from '@/components/ui/EmptyState';
+import FactRows from '@/components/ui/FactRows';
+import Hero from '@/components/ui/Hero';
 import { findAccount, useAllAccounts } from '@/lib/accounts';
 import { isThinMonth, useLedgerBudgets } from '@/lib/budgets';
 import { CATEGORIES } from '@/lib/categories';
@@ -59,13 +56,12 @@ export default function ClosingPageWrap() {
 const navPill = {
   background: 'var(--color-card)',
   color: 'var(--color-text-2)',
-  fontSize: 13,
-  fontWeight: 700,
+  fontSize: 'var(--text-sm)',
+  fontWeight: 600,
 } as const;
 
 function ClosingPage() {
   const param = useSearchParams().get('ym') ?? '';
-  const router = useRouter();
   const toast = useToast();
   const { tx: allTx, ready } = useAllTransactions();
   const { mode } = useMode();
@@ -73,7 +69,6 @@ function ClosingPage() {
   // No month asked for (the old 이번 달 리포트 link): this month.
   const ym = param || monthKeyOf(now.getFullYear(), now.getMonth());
   const parsed = parseMonthKey(ym);
-  const [more, setMore] = useState(false);
 
   const tx = useMemo(() => allTx.filter((t) => (t.scope ?? 'personal') === mode), [allTx, mode]);
   const data = useMemo(
@@ -83,23 +78,12 @@ function ClosingPage() {
 
   if (!ready) return <SkeletonHome />;
 
-  const back = (
-    <button
-      type="button"
-      onClick={() => router.back()}
-      className="tap flex h-10 w-10 items-center justify-center rounded-full print:hidden"
-      aria-label="뒤로"
-    >
-      <ArrowLeft size={20} strokeWidth={2.4} color="var(--color-text-1)" />
-    </button>
-  );
-
   if (!parsed || !data) {
     return (
       <>
-        <TopBar title="월말 결산" left={back} />
+        <TopBar title="월말 결산" back />
         <div className="px-5 pt-4">
-          <EmptyState icon={NotebookPen} iconColor="#94A3B8" title="잘못된 월이에요" />
+          <EmptyState icon={NotebookPen} title="잘못된 월이에요" />
         </div>
       </>
     );
@@ -155,6 +139,7 @@ function ClosingPage() {
     <div className="flex items-center justify-between px-5 pb-10 pt-2 print:hidden">
       <Link
         href={`/reports/closing?ym=${monthKeyOf(year, month - 1)}`}
+        replace
         className="tap flex items-center gap-1 rounded-full px-3 py-2"
         style={navPill}
       >
@@ -164,6 +149,7 @@ function ClosingPage() {
       {!isFutureNext && (
         <Link
           href={`/reports/closing?ym=${monthKeyOf(year, month + 1)}`}
+          replace
           className="tap flex items-center gap-1 rounded-full px-3 py-2"
           style={navPill}
         >
@@ -176,176 +162,139 @@ function ClosingPage() {
 
   return (
     <>
-      <TopBar title={`${year}년 ${label} 결산`} left={back} right={right} />
-
-      {mode === 'personal' && <MoneyFrame ym={ym} now={now} />}
+      <TopBar title={`${year}년 ${label} 결산`} back right={right} />
 
       {data.txCount === 0 ? (
         <div className="px-5 pt-2">
           <EmptyState
             icon={NotebookPen}
-            iconColor="#94A3B8"
             title={asOf ? `${label} ${asOf}일까지 기록이 없어요` : `${label}엔 기록이 없어요`}
           />
         </div>
       ) : (
         <>
-          {/* Hero — printed too, colours kept */}
+          <Hero
+            label={
+              <>
+                {label}
+                {asOf ? ` ${asOf}일까지` : ''} {mode === 'business' ? '영업이익' : '순수익'}
+                {thin ? ` · ${logged}` : ''}
+              </>
+            }
+            tag={
+              data.savingsRate !== null && !thin
+                ? `${mode === 'business' ? '이익률' : '저축률'} ${Math.round(Math.max(-999, data.savingsRate * 100))}%`
+                : undefined
+            }
+            value={`${positive ? '' : '−'}${fmt(data.net)}`}
+            tone={positive ? 'ink' : 'danger'}
+            stats={[
+              {
+                label: mode === 'business' ? '매출' : '들어온 돈',
+                // 매출 less sales given back can fall below zero.
+                value: `${data.income < 0 ? '−' : ''}${fmt(data.income)}원`,
+              },
+              {
+                label: mode === 'business' ? '비용' : '지출',
+                value: `${fmt(data.expense)}원`,
+              },
+            ]}
+          />
+
+          {/* The month in four figures */}
           <section className="px-5 pb-3">
             <div
-              className="print-exact relative overflow-hidden rounded-3xl px-5 py-6 text-white"
-              style={{
-                background: positive
-                  ? 'linear-gradient(135deg, var(--color-primary-grad-from) 0%, var(--color-primary-grad-to) 100%)'
-                  : 'linear-gradient(135deg, #F04452 0%, #C71F2D 100%)',
-                boxShadow: '0 6px 24px rgba(0,0,0,0.16)',
-              }}
+              className="grid grid-cols-2 gap-x-3 gap-y-5 rounded-2xl p-5"
+              style={{ background: 'var(--color-card)' }}
             >
-              <div className="relative">
-                <div className="flex items-center justify-between">
-                  <p
-                    style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.04em', opacity: 0.9 }}
-                  >
-                    {label}
-                    {asOf ? ` ${asOf}일까지` : ''} {mode === 'business' ? '영업이익' : '순수익'}
-                    {thin ? ` · ${logged}` : ''}
-                  </p>
-                  {data.savingsRate !== null && !thin && (
-                    <span
-                      className="tnum inline-flex items-center gap-1 rounded-full px-2.5 py-1"
-                      style={{
-                        background: 'rgba(255,255,255,0.22)',
-                        fontSize: 11,
-                        fontWeight: 800,
-                      }}
-                    >
-                      <PiggyBank size={12} strokeWidth={2.6} />
-                      {mode === 'business' ? '이익률' : '저축률'}{' '}
-                      {Math.round(Math.max(-999, data.savingsRate * 100))}%
-                    </span>
-                  )}
-                </div>
-                <p
-                  className="tnum mt-2"
-                  style={{
-                    fontSize: 30,
-                    fontWeight: 900,
-                    letterSpacing: '-0.03em',
-                    lineHeight: 1.15,
-                  }}
-                >
-                  {positive ? '+' : '−'}
-                  {fmt(data.net)}원
-                </p>
-                <div className="mt-5 grid grid-cols-2 gap-3">
-                  <div>
-                    <p style={{ fontSize: 11, fontWeight: 700, opacity: 0.8 }}>
-                      {mode === 'business' ? '매출' : '들어온 돈'}
-                    </p>
-                    <p className="tnum" style={{ fontSize: 15, fontWeight: 800 }}>
-                      {/* 매출 less sales given back can fall below zero. */}
-                      {data.income < 0 ? '−' : '+'}
-                      {fmt(data.income)}원
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p style={{ fontSize: 11, fontWeight: 700, opacity: 0.8 }}>
-                      {mode === 'business' ? '비용' : '지출'}
-                    </p>
-                    <p className="tnum" style={{ fontSize: 15, fontWeight: 800 }}>
-                      −{fmt(data.expense)}원
-                    </p>
-                  </div>
-                </div>
-              </div>
+              <Tile
+                label="하루 평균"
+                value={`${fmtShort(data.avgDailySpend)}원`}
+                sub={`${data.loggedDays}일 기록 · ${elapsed}일 중`}
+              />
+              <Tile
+                label={`${prevWord}보다`}
+                value={
+                  data.expenseDeltaPct === null
+                    ? '—'
+                    : data.expenseDeltaPct === 0
+                      ? '같음'
+                      : `${Math.abs(data.expenseDeltaPct)}% ${data.expenseDeltaPct > 0 ? '더 씀' : '덜 씀'}`
+                }
+                sub={
+                  data.prevExpense > 0
+                    ? `지난달 ${fmtShort(data.prevExpense)}원`
+                    : '비교할 기록 없음'
+                }
+              />
+              <Tile
+                label="돈 안 쓴 날"
+                value={thin ? '—' : `${data.noSpendDays}일`}
+                sub={thin ? logged : '지출 0원'}
+              />
+              {data.peakWeekday && (
+                <Tile
+                  label="많이 쓴 요일"
+                  value={`${data.peakWeekday.label}요일`}
+                  sub={`하루 평균 ${fmtShort(data.peakWeekday.avg)}원`}
+                />
+              )}
             </div>
-          </section>
-
-          {/* Stat tiles */}
-          <section className="grid grid-cols-2 gap-2.5 px-5 pb-3">
-            <Tile label="기록한 날" value={`${data.loggedDays}일`} sub={`${elapsed}일 중`} />
-            <Tile
-              label="무지출 데이"
-              value={thin ? '—' : `${data.noSpendDays}일`}
-              sub={thin ? logged : '지출 0원인 날'}
-            />
-            <Tile label="하루 평균" value={`${fmtShort(data.avgDailySpend)}원`} sub="지출 기준" />
-            <Tile
-              label={`${prevWord} 대비`}
-              value={
-                data.expenseDeltaPct === null
-                  ? '—'
-                  : `${data.expenseDeltaPct > 0 ? '+' : ''}${data.expenseDeltaPct}%`
-              }
-              sub={
-                data.prevExpense > 0
-                  ? `지난 달${asOf ? ` ${asOf}일까지` : ''} ${fmtShort(data.prevExpense)}원`
-                  : '비교할 기록 없음'
-              }
-            />
           </section>
 
           {/* Top categories */}
           {data.topCategories.length > 0 && (
             <section className="px-5 pb-3">
-              <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
-                <SectionLabel>가장 많이 쓴 카테고리</SectionLabel>
-                <div className="mt-3 space-y-3">
-                  {data.topCategories.map((c, i) => (
+              <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
+                <CardTitle className="mb-4" right={`${prevWord} 비교`}>
+                  많이 쓴 카테고리
+                </CardTitle>
+                <div className="space-y-4">
+                  {data.topCategories.map((c) => (
                     <div key={c.cat} className="flex items-center gap-3">
-                      <span
-                        className="tnum flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
-                        style={{
-                          background: i === 0 ? 'var(--color-text-1)' : 'var(--color-gray-150)',
-                          color: i === 0 ? 'var(--color-card)' : 'var(--color-text-2)',
-                          fontSize: 10,
-                          fontWeight: 800,
-                        }}
-                      >
-                        {i + 1}
-                      </span>
-                      <CategoryIcon catId={c.cat} size={36} />
+                      <CategoryIcon catId={c.cat} size={40} />
                       <div className="min-w-0 flex-1">
-                        <p style={{ color: 'var(--color-text-1)', fontSize: 14, fontWeight: 700 }}>
+                        <p
+                          className="truncate"
+                          style={{
+                            color: 'var(--color-text-1)',
+                            fontSize: 'var(--text-base)',
+                            fontWeight: 500,
+                          }}
+                        >
                           {CATEGORIES[c.cat]?.name ?? c.cat}
                         </p>
                         <p
                           className="tnum"
-                          style={{ color: 'var(--color-text-3)', fontSize: 11, fontWeight: 600 }}
+                          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
                         >
-                          {data.expense > 0 ? Math.round((c.amount / data.expense) * 100) : 0}% ·{' '}
-                          {c.deltaPct === null
-                            ? `${prevWord} 없음`
-                            : `${prevWord} ${fmtShort(c.prevAmount)}원`}
+                          지출의{' '}
+                          {data.expense > 0 ? Math.round((c.amount / data.expense) * 100) : 0}%
                         </p>
                       </div>
-                      <div className="text-right">
+                      <div className="shrink-0 text-right">
                         <p
                           className="tnum"
-                          style={{ color: 'var(--color-text-1)', fontSize: 14, fontWeight: 800 }}
+                          style={{
+                            color: 'var(--color-text-1)',
+                            fontSize: 'var(--text-base)',
+                            fontWeight: 600,
+                          }}
                         >
                           {fmt(c.amount)}원
                         </p>
-                        {c.deltaPct === 0 && (
-                          <p
-                            style={{ color: 'var(--color-text-3)', fontSize: 11, fontWeight: 700 }}
-                          >
-                            {asOf ? '지난 달 이맘때와 같음' : '지난 달과 같음'}
-                          </p>
-                        )}
-                        {c.deltaPct !== null && c.deltaPct !== 0 && (
-                          <p
-                            className="tnum inline-flex items-center gap-0.5"
-                            style={{ color: 'var(--color-text-2)', fontSize: 11, fontWeight: 800 }}
-                          >
-                            {c.deltaPct > 0 ? (
-                              <TrendingUp size={11} strokeWidth={2.6} />
-                            ) : (
-                              <TrendingDown size={11} strokeWidth={2.6} />
-                            )}
-                            {Math.abs(c.deltaPct)}%
-                          </p>
-                        )}
+                        <p
+                          className="tnum"
+                          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+                        >
+                          {c.deltaPct === null
+                            ? '처음'
+                            : c.amount === c.prevAmount
+                              ? '같음'
+                              : `${fmtShort(Math.abs(c.amount - c.prevAmount))} ${
+                                  c.amount > c.prevAmount ? '더 씀' : '덜 씀'
+                                }`}
+                        </p>
                       </div>
                     </div>
                   ))}
@@ -354,60 +303,34 @@ function ClosingPage() {
             </section>
           )}
 
-          {/* Trivia — folded */}
-          {(data.biggest || data.favoriteMerchant || data.peakWeekday) && (
+          {/* The largest payment and the usual shop */}
+          {(data.biggest || (data.favoriteMerchant && data.favoriteMerchant.visits >= 2)) && (
             <section className="px-5 pb-3 print:hidden">
-              <div className="rounded-2xl" style={{ background: 'var(--color-card)' }}>
-                <button
-                  type="button"
-                  onClick={() => setMore((m) => !m)}
-                  className="tap flex w-full items-center justify-between px-4 py-3.5"
-                  aria-expanded={more}
-                >
-                  <SectionLabel>더 보기</SectionLabel>
-                  <ChevronDown
-                    size={16}
-                    strokeWidth={2.4}
-                    color="var(--color-text-3)"
-                    style={{ transform: more ? 'rotate(180deg)' : 'none' }}
-                  />
-                </button>
-                {more && (
-                  <div className="space-y-3 px-4 pb-4">
-                    {data.biggest && (
-                      <Highlight
-                        icon={<Crown size={16} strokeWidth={2.4} />}
-                        color="#F59E0B"
-                        title="가장 큰 지출"
-                        href={`/merchant?name=${encodeURIComponent(data.biggest.merchant.trim())}`}
-                      >
-                        <b>{data.biggest.merchant}</b> {fmt(data.biggest.amount)}원 ·{' '}
-                        {new Date(data.biggest.date).getMonth() + 1}월{' '}
-                        {new Date(data.biggest.date).getDate()}일
-                      </Highlight>
-                    )}
-                    {data.favoriteMerchant && data.favoriteMerchant.visits >= 2 && (
-                      <Highlight
-                        icon={<Heart size={16} strokeWidth={2.4} />}
-                        color="#EC4899"
-                        title="자주 간 곳"
-                        href={`/merchant?name=${encodeURIComponent(data.favoriteMerchant.merchant)}`}
-                      >
-                        <b>{data.favoriteMerchant.merchant}</b> {data.favoriteMerchant.visits}번 ·{' '}
-                        {fmt(data.favoriteMerchant.total)}원
-                      </Highlight>
-                    )}
-                    {data.peakWeekday && (
-                      <Highlight
-                        icon={<CalendarDays size={16} strokeWidth={2.4} />}
-                        color="#3182F6"
-                        title="많이 쓴 요일"
-                      >
-                        <b>{data.peakWeekday.label}요일</b> · 하루 평균 {fmt(data.peakWeekday.avg)}
-                        원
-                      </Highlight>
-                    )}
-                  </div>
+              <div
+                className="space-y-4 rounded-2xl p-5"
+                style={{ background: 'var(--color-card)' }}
+              >
+                {data.biggest && (
+                  <Highlight
+                    icon={<Crown size={20} strokeWidth={2} />}
+                    title={`가장 큰 지출 · ${new Date(data.biggest.date).getMonth() + 1}월 ${new Date(
+                      data.biggest.date,
+                    ).getDate()}일`}
+                    value={`${fmt(data.biggest.amount)}원`}
+                    href={`/merchant?name=${encodeURIComponent(data.biggest.merchant.trim())}`}
+                  >
+                    {data.biggest.merchant}
+                  </Highlight>
+                )}
+                {data.favoriteMerchant && data.favoriteMerchant.visits >= 2 && (
+                  <Highlight
+                    icon={<Heart size={20} strokeWidth={2} />}
+                    title={`자주 간 곳 · ${data.favoriteMerchant.visits}번`}
+                    value={`${fmt(data.favoriteMerchant.total)}원`}
+                    href={`/merchant?name=${encodeURIComponent(data.favoriteMerchant.merchant)}`}
+                  >
+                    {data.favoriteMerchant.merchant}
+                  </Highlight>
                 )}
               </div>
             </section>
@@ -415,16 +338,9 @@ function ClosingPage() {
         </>
       )}
 
-      {nav}
+      {mode === 'personal' && <MoneyFrame ym={ym} now={now} />}
 
-      <style jsx global>{`
-        @media print {
-          html, body { background: #fff !important; }
-          nav { display: none !important; }
-          [class*="print:hidden"] { display: none !important; }
-          .print-exact { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-        }
-      `}</style>
+      {nav}
     </>
   );
 }
@@ -478,13 +394,13 @@ function MoneyFrame({ ym, now }: { ym: string; now: Date }) {
 
   return (
     <section className="px-5 pb-3 pt-1">
-      <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
-        <div className="mb-3 flex items-center gap-2">
+      <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
+        <div className="mb-4 flex items-center gap-2">
           <div className="min-w-0 flex-1">
-            <SectionLabel>골격 점검</SectionLabel>
+            <CardTitle className="">골격 점검</CardTitle>
             <p
-              className="tnum"
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 2 }}
+              className="tnum mt-0.5"
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
             >
               {frozen ? (done ? '점검 때 숫자' : '자동 기록 숫자') : '지금 숫자'}
             </p>
@@ -497,7 +413,7 @@ function MoneyFrame({ ym, now }: { ym: string; now: Date }) {
               background: 'var(--color-gray-100)',
               color: 'var(--color-text-1)',
               fontSize: 'var(--text-xs)',
-              fontWeight: 800,
+              fontWeight: 700,
             }}
           >
             <Copy size={12} strokeWidth={2.6} />
@@ -513,82 +429,35 @@ function MoneyFrame({ ym, now }: { ym: string; now: Date }) {
                 background: 'var(--color-primary)',
                 color: '#fff',
                 fontSize: 'var(--text-xs)',
-                fontWeight: 800,
+                fontWeight: 700,
               }}
             >
               점검
             </Link>
           )}
         </div>
-        <div className="grid grid-cols-2 gap-x-3 gap-y-3">
-          {rows.map((r) => (
-            <div key={r.key} className="min-w-0">
-              <p
-                style={{
-                  color: 'var(--color-text-3)',
-                  fontSize: 'var(--text-xxs)',
-                  fontWeight: 700,
-                }}
-              >
-                {r.label}
-              </p>
-              <p
-                className="tnum truncate"
-                style={{
-                  color: 'var(--color-text-1)',
-                  fontSize: 'var(--text-sm)',
-                  fontWeight: 800,
-                }}
-              >
-                {r.value}
-              </p>
-              {r.sub && (
-                <p
-                  className="tnum truncate"
-                  style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
-                >
-                  {r.sub}
-                </p>
-              )}
-            </div>
-          ))}
-        </div>
+        <FactRows rows={rows} />
       </div>
     </section>
   );
 }
 
-function SectionLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <p
-      style={{
-        color: 'var(--color-text-3)',
-        fontSize: 11,
-        fontWeight: 800,
-        letterSpacing: '0.04em',
-      }}
-    >
-      {children}
-    </p>
-  );
-}
-
 function Tile({ label, value, sub }: { label: string; value: string; sub: string }) {
   return (
-    <div className="rounded-2xl px-4 py-3.5" style={{ background: 'var(--color-card)' }}>
-      <p style={{ color: 'var(--color-text-3)', fontSize: 11, fontWeight: 700 }}>{label}</p>
+    <div className="min-w-0">
+      <p style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}>
+        {label}
+      </p>
       <p
-        className="tnum mt-1"
-        style={{
-          color: 'var(--color-text-1)',
-          fontSize: 20,
-          fontWeight: 900,
-          letterSpacing: '-0.02em',
-        }}
+        className="tnum mt-0.5 truncate"
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
       >
         {value}
       </p>
-      <p className="tnum" style={{ color: 'var(--color-text-3)', fontSize: 10, fontWeight: 600 }}>
+      <p
+        className="tnum truncate"
+        style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+      >
         {sub}
       </p>
     </div>
@@ -597,42 +466,45 @@ function Tile({ label, value, sub }: { label: string; value: string; sub: string
 
 function Highlight({
   icon,
-  color,
   title,
+  value,
   href,
   children,
 }: {
   icon: React.ReactNode;
-  color: string;
   title: string;
-  href?: string;
+  value: string;
+  href: string;
   children: React.ReactNode;
 }) {
-  const body = (
-    <>
+  return (
+    <Link href={href} className="tap flex items-center gap-3">
       <span
-        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
-        style={{ background: `${color}1f`, color }}
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
+        style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-2)' }}
       >
         {icon}
       </span>
-      <div className="min-w-0 flex-1">
-        <p style={{ color: 'var(--color-text-3)', fontSize: 11, fontWeight: 700 }}>{title}</p>
-        <p
-          className="tnum truncate"
-          style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 600 }}
+      <span className="min-w-0 flex-1">
+        <span
+          className="tnum block truncate"
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+        >
+          {title}
+        </span>
+        <span
+          className="block truncate"
+          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 500 }}
         >
           {children}
-        </p>
-      </div>
-      {href && <ChevronRight size={16} strokeWidth={2.4} color="var(--color-text-4)" />}
-    </>
-  );
-  return href ? (
-    <Link href={href} className="tap flex items-center gap-3">
-      {body}
+        </span>
+      </span>
+      <span
+        className="tnum shrink-0"
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 600 }}
+      >
+        {value}
+      </span>
     </Link>
-  ) : (
-    <div className="flex items-center gap-3">{body}</div>
   );
 }

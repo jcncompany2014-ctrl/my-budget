@@ -17,11 +17,11 @@ export default function Field({ label, hint, required, error, children, classNam
         style={{
           color: 'var(--color-text-2)',
           fontSize: 'var(--text-sm)',
-          fontWeight: 600,
+          fontWeight: 500,
         }}
       >
         {label}
-        {required && <span style={{ color: 'var(--color-danger)', marginLeft: 2 }}>*</span>}
+        {required && <span style={{ color: 'var(--color-danger-ink)', marginLeft: 2 }}>*</span>}
       </label>
       {children}
       {hint && (
@@ -32,7 +32,7 @@ export default function Field({ label, hint, required, error, children, classNam
       {error && (
         <p
           className="mt-1"
-          style={{ color: 'var(--color-danger)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}
+          style={{ color: 'var(--color-danger-ink)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}
         >
           {error}
         </p>

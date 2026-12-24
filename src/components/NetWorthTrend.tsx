@@ -39,15 +39,22 @@ export default memo(function NetWorthTrend({ scope, current }: { scope: Scope; c
   const days = -daysUntilKey(past[0].day);
 
   return (
-    <div className="mt-2">
-      <p className="tnum" style={{ color, fontSize: 'var(--text-xs)', fontWeight: 700 }}>
+    <div className="mt-1">
+      <p
+        className="tnum"
+        style={{
+          color: up ? 'var(--color-primary-ink)' : 'var(--color-danger-ink)',
+          fontSize: 'var(--text-sm)',
+          fontWeight: 600,
+        }}
+      >
         {days}일 전보다 {up ? '+' : '−'}
         {fmt(delta)}원
       </p>
       <svg
         viewBox={`0 0 ${W} ${H}`}
         preserveAspectRatio="none"
-        className="mt-1 block w-full"
+        className="mt-3 block w-full"
         style={{ height: H }}
         aria-hidden="true"
       >

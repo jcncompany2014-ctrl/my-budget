@@ -1,7 +1,6 @@
 'use client';
 
 import { Copy } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
@@ -23,7 +22,6 @@ const manwon = (won: number) =>
   won > 0 ? (won / 10_000).toLocaleString('ko-KR', { maximumFractionDigits: 2 }) : '';
 
 export default function PrinciplesPage() {
-  const router = useRouter();
   const toast = useToast();
   const { value: p, set } = usePrinciples();
   const [dayOpen, setDayOpen] = useState(false);
@@ -66,19 +64,7 @@ export default function PrinciplesPage() {
 
   return (
     <>
-      <TopBar
-        title="내 돈 원칙"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2 text-sm font-semibold"
-            style={{ color: 'var(--color-text-3)' }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="내 돈 원칙" back />
 
       <Group title="돈">
         <Line label="비상금">
@@ -159,7 +145,7 @@ export default function PrinciplesPage() {
 
       <Group title="점검">
         <div className="px-4 py-3" style={{ borderBottom: '1px solid var(--color-divider)' }}>
-          <p className="mb-2.5 text-[15px] font-semibold" style={{ color: 'var(--color-text-1)' }}>
+          <p className="mb-2.5 text-base font-medium" style={{ color: 'var(--color-text-1)' }}>
             보험·세금·고정비
           </p>
           <div className="grid grid-cols-6 gap-1.5">
@@ -173,10 +159,11 @@ export default function PrinciplesPage() {
                   onClick={() => toggleMonth(m)}
                   className="tap tnum h-9 rounded-lg"
                   style={{
-                    background: on ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                    color: on ? '#fff' : 'var(--color-text-2)',
+                    background: on ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                    color: on ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                    boxShadow: on ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   {m}월
@@ -190,12 +177,16 @@ export default function PrinciplesPage() {
           onClick={() => setDayOpen(true)}
           className="tap flex w-full items-center justify-between px-4 py-3.5 text-left"
         >
-          <span className="text-[15px] font-semibold" style={{ color: 'var(--color-text-1)' }}>
+          <span className="text-base font-medium" style={{ color: 'var(--color-text-1)' }}>
             돈 점검
           </span>
           <span
             className="tnum"
-            style={{ color: 'var(--color-primary)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            style={{
+              color: 'var(--color-primary-ink)',
+              fontSize: 'var(--text-sm)',
+              fontWeight: 600,
+            }}
           >
             매달 {p.checkDay}일
           </span>
@@ -211,7 +202,7 @@ export default function PrinciplesPage() {
             background: 'var(--color-card)',
             color: 'var(--color-text-1)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           <Copy size={16} strokeWidth={2.4} aria-hidden />
@@ -235,10 +226,11 @@ export default function PrinciplesPage() {
                 }}
                 className="tap tnum h-11 rounded-xl"
                 style={{
-                  background: on ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                  color: on ? '#fff' : 'var(--color-text-1)',
+                  background: on ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                  color: on ? 'var(--color-primary-ink)' : 'var(--color-text-1)',
+                  boxShadow: on ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                   fontSize: 'var(--text-base)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 {d}
@@ -254,10 +246,7 @@ export default function PrinciplesPage() {
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="px-5 pb-2 pt-4">
-      <h2
-        className="mb-2 text-xs font-bold uppercase tracking-wider"
-        style={{ color: 'var(--color-text-3)' }}
-      >
+      <h2 className="mb-2 text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
         {title}
       </h2>
       <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
@@ -282,7 +271,7 @@ function Line({
       style={{ borderBottom: last ? 'none' : '1px solid var(--color-divider)' }}
     >
       <span
-        className="min-w-0 flex-1 truncate text-[15px] font-semibold"
+        className="min-w-0 flex-1 truncate text-base font-medium"
         style={{ color: 'var(--color-text-1)' }}
       >
         {label}
@@ -296,7 +285,7 @@ function Unit({ children }: { children: React.ReactNode }) {
   return (
     <span
       className="shrink-0"
-      style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+      style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
     >
       {children}
     </span>
@@ -307,7 +296,7 @@ const inputStyle = {
   background: 'var(--color-gray-100)',
   color: 'var(--color-text-1)',
   fontSize: 'var(--text-base)',
-  fontWeight: 600,
+  fontWeight: 500,
 } as const;
 
 /** Text kept while typing; saved when the field is left, only if it was changed. */

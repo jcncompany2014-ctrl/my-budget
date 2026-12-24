@@ -76,8 +76,8 @@ export default function ForecastChart({
             x={W - PAD_X}
             y={y(buffer) - 3}
             textAnchor="end"
-            fontSize={9}
-            fontWeight={700}
+            fontSize={11}
+            fontWeight={600}
             fill="var(--color-text-3)"
           >
             여유비 {fmtShort(buffer)}
@@ -107,8 +107,8 @@ export default function ForecastChart({
           x={x(i)}
           y={H - 4}
           textAnchor={i === 0 ? 'start' : i === n ? 'end' : 'middle'}
-          fontSize={9}
-          fontWeight={600}
+          fontSize={11}
+          fontWeight={500}
           fill="var(--color-text-3)"
         >
           {mmdd(points[i].date)}

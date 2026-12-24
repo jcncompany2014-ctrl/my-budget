@@ -265,6 +265,13 @@ describe('syncServerBackup', () => {
 
     expect(await syncServerBackup()).toBe('saved');
     expect(serverBackupActive()).toBe(true);
+    // Under a week old it stays: it may be the copy from before an update.
+    ensureAutoBackup();
+    expect(window.localStorage.getItem('asset/auto-backup/v1')).not.toBeNull();
+    window.localStorage.setItem(
+      'asset/auto-backup-meta/v1',
+      new Date(Date.now() - 8 * 86_400_000).toISOString(),
+    );
     ensureAutoBackup();
     expect(window.localStorage.getItem('asset/auto-backup/v1')).toBeNull();
     expect(lastAutoBackupAt()).toBeNull();

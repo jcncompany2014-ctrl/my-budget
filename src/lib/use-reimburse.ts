@@ -25,6 +25,7 @@ import {
 import {
   addTransactions,
   allTransactions,
+  patchTransactions,
   removeTransaction,
   removeTransactions,
   splitTransaction,
@@ -128,7 +129,13 @@ export function settleRows(args: {
   seq?: string;
 }): Recorded | null {
   const legs = buildSettlement({ ...args, seq: args.seq ?? Date.now().toString(36) });
-  if (legs.length === 0) return null;
+  if (legs.length === 0) {
+    // What each side owes the other cancels out: settled without a transfer.
+    const ids = args.rows.filter(isDue).map((t) => t.id);
+    if (ids.length === 0) return null;
+    patchTransactions(ids, { reimburse: 'done' });
+    return { rows: [], amount: 0, undo: () => patchTransactions(ids, { reimburse: 'due' }) };
+  }
   addTransactions(legs);
   return {
     rows: legs,
@@ -281,7 +288,7 @@ export function reopenSettled(id: string): Reopened | null {
   const cur = allTransactions();
   const row = cur.find((t) => t.id === id);
   if (!row || row.reimburse !== 'done') return null;
-  const out = cur.find((t) => t.amount < 0 && t.settles?.includes(id));
+  const out = cur.find((t) => t.settles?.includes(id));
   if (!out?.settles) {
     updateTransaction(id, { reimburse: 'due' });
     return {
@@ -292,9 +299,9 @@ export function reopenSettled(id: string): Reopened | null {
       undo: () => updateTransaction(id, { reimburse: 'done' }),
     };
   }
-  const from = -out.amount;
+  const from = Math.abs(out.amount);
   const shrunk = out.amount - row.amount;
-  if (shrunk >= 0) {
+  if (shrunk === 0 || shrunk > 0 !== out.amount > 0) {
     // Nothing would be left of the payment: it goes, and what else it settled is owed again.
     const listed = new Set(out.settles);
     const others = cur.filter(
@@ -318,7 +325,7 @@ export function reopenSettled(id: string): Reopened | null {
   return {
     transfer: 'shrunk',
     from,
-    to: -shrunk,
+    to: Math.abs(shrunk),
     others: 0,
     undo: () =>
       updateTransactions([

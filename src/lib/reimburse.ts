@@ -16,8 +16,11 @@ import type { Account, RecurringItem, Scope, Transaction } from '@/lib/types';
  * business side. Settling posts one business → personal transfer.
  */
 
-/** Rows the business still owes me for. */
-export const isDue = (t: Transaction) => t.reimburse === 'due' && t.amount < 0;
+/**
+ * Rows still open between me and the business: what it owes me for (minus), and
+ * money I owe it back (plus — a 정산 차액, see lib/settle-gap.ts).
+ */
+export const isDue = (t: Transaction) => t.reimburse === 'due' && t.amount !== 0;
 
 export const dueTotal = (txs: Transaction[]) =>
   txs.reduce((s, t) => (isDue(t) ? s - t.amount : s), 0);
@@ -86,8 +89,13 @@ export function costPatch(
   history: readonly Transaction[],
   rules: readonly CategoryRule[] = [],
 ): Partial<Transaction> {
-  return { cat: costed ? categoryFor(t.merchant, 'business', history, rules) : DEBT_ONLY_CAT };
+  return costed
+    ? { cat: categoryFor(t.merchant, 'business', history, rules) }
+    : { cat: DEBT_ONLY_CAT, splits: undefined };
 }
+
+/** A split row changing ledgers: the parts belong to the old one, so the row goes over whole. */
+const wholeRow = (t: Transaction) => (t.splits ? { splits: undefined } : {});
 
 /** The fields to change so a personal expense becomes a business one I am owed for. */
 export function toBusinessPatch(
@@ -99,6 +107,7 @@ export function toBusinessPatch(
     scope: 'business',
     cat: categoryFor(t.merchant, 'business', history, rules),
     reimburse: 'due',
+    ...wholeRow(t),
   };
 }
 
@@ -112,6 +121,7 @@ export function toPersonalPatch(
     scope: 'personal',
     cat: categoryFor(t.merchant, 'personal', history, rules),
     reimburse: undefined,
+    ...wholeRow(t),
   };
 }
 
@@ -129,8 +139,9 @@ export function payoutAccounts(
 }
 
 /**
- * The transfer that settles `rows`: one leg out of the business account, one
- * into the personal account, both outside income and expense.
+ * The transfer that settles `rows`: one leg on the business account, one on the
+ * personal account, both outside income and expense. The business pays me —
+ * or, when what I owe it back is more than it owes me, I pay the business.
  */
 export function buildSettlement(args: {
   rows: Transaction[];
@@ -144,24 +155,25 @@ export function buildSettlement(args: {
 }): Transaction[] {
   const { rows, from, to, date, seq } = args;
   const amount = dueTotal(rows);
-  if (amount <= 0) return [];
+  if (amount === 0) return [];
+  const back = amount < 0;
   const pairId = `settle-${seq}`;
   const memo = args.memo ?? `대납 ${rows.filter(isDue).length}건 정산`;
-  const leg = (out: boolean): Transaction => ({
-    id: `${pairId}-${out ? 'a' : 'b'}`,
+  const leg = (biz: boolean): Transaction => ({
+    id: `${pairId}-${biz ? 'a' : 'b'}`,
     date,
-    amount: out ? -amount : amount,
+    amount: biz ? -amount : amount,
     // 사장 인출 / 사장 보수 are the cross-ledger transfer categories — neither is income nor expense.
-    cat: out ? 'biz_owner_draw' : 'owner_pay',
-    merchant: out ? `대납 정산 → ${to.name}` : `대납 정산 ← ${from.name}`,
+    cat: biz ? 'biz_owner_draw' : 'owner_pay',
+    merchant: `대납 정산 ${biz === back ? '←' : '→'} ${biz ? to.name : from.name}`,
     memo,
-    acc: out ? from.id : to.id,
-    scope: out ? from.scope : to.scope,
+    acc: biz ? from.id : to.id,
+    scope: biz ? from.scope : to.scope,
     transferPairId: pairId,
-    transferTo: out ? to.id : from.id,
+    transferTo: biz ? to.id : from.id,
     transferCrossMode: from.scope !== to.scope,
     // Adding this leg marks the rows paid back; deleting it makes them owed again.
-    ...(out ? { settles: rows.filter(isDue).map((t) => t.id) } : {}),
+    ...(biz ? { settles: rows.filter(isDue).map((t) => t.id) } : {}),
   });
   return [leg(true), leg(false)];
 }
@@ -177,6 +189,8 @@ export function oldestFirst(rows: readonly Transaction[]): Transaction[] {
 
 /** storage.splitTransaction can cut this row in two (not a transfer leg, no category splits). */
 export const canSplit = (t: Transaction) => !t.transferPairId && !(t.splits && t.splits.length > 0);
+
+const dueTotalBack = (back: readonly Transaction[]) => back.reduce((s, t) => s + t.amount, 0);
 
 export type PartialSettlement = {
   /** Rows paid back whole, oldest first. */
@@ -196,10 +210,12 @@ export function planPartialSettlement(
   rows: readonly Transaction[],
   amount: number,
 ): PartialSettlement {
-  const whole: Transaction[] = [];
+  // What I owe the business back is taken off first: it pays for that much more.
+  const back = rows.filter((t) => isDue(t) && t.amount > 0);
+  const whole: Transaction[] = [...back];
   let split: PartialSettlement['split'] = null;
-  let left = Math.round(amount);
-  for (const t of oldestFirst(rows.filter(isDue))) {
+  let left = Math.round(amount) + dueTotalBack(back);
+  for (const t of oldestFirst(rows.filter((r) => isDue(r) && r.amount < 0))) {
     if (left <= 0) break;
     const owed = -t.amount;
     if (owed <= left) {

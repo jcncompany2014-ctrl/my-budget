@@ -1,19 +1,22 @@
 'use client';
 
-import { Search, SlidersHorizontal } from 'lucide-react';
+import { History, Search, SlidersHorizontal } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import Highlight from '@/components/Highlight';
 import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import { useMode } from '@/components/ModeProvider';
 import TopBar from '@/components/TopBar';
+import CardSection from '@/components/ui/CardSection';
 import EmptyState from '@/components/ui/EmptyState';
 import Pill from '@/components/ui/Pill';
 import Section from '@/components/ui/Section';
+import WonInput from '@/components/ui/WonInput';
 import { useAccounts, useAllAccounts } from '@/lib/accounts';
 import { CATEGORIES, expenseCategoriesByScope } from '@/lib/categories';
-import { fmt, fmtSigned, isExpense } from '@/lib/format';
+import { rowDate } from '@/lib/dates';
+import { flowOf } from '@/lib/flow';
+import { fmt, fmtSigned } from '@/lib/format';
 import {
   holdSearchView,
   matchesSearch,
@@ -30,7 +33,6 @@ import { useTransactions } from '@/lib/storage';
 const RESULT_LIMIT = 300;
 
 export default function SearchPage() {
-  const router = useRouter();
   const { tx, allTx, ready } = useTransactions();
   const { accounts } = useAccounts();
   const { accounts: everyAccount } = useAllAccounts();
@@ -159,25 +161,13 @@ export default function SearchPage() {
 
   const totalFound = useMemo(() => {
     let sum = 0;
-    for (const t of results) if (isExpense(t)) sum += Math.abs(t.amount);
+    for (const t of results) sum += flowOf(t).spend;
     return sum;
   }, [results]);
 
   return (
     <>
-      <TopBar
-        title="검색"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="검색" back />
 
       <Section topGap={4} bottomGap={8}>
         <div
@@ -224,7 +214,7 @@ export default function SearchPage() {
         <button
           type="button"
           onClick={() => setShowFilters(!showFilters)}
-          className="tap inline-flex items-center gap-1.5 rounded-full px-3 py-1.5"
+          className="tap inline-flex h-9 items-center gap-1.5 rounded-full px-3.5"
           style={{
             background:
               showFilters ||
@@ -242,10 +232,10 @@ export default function SearchPage() {
               catFilter ||
               accFilter ||
               datePreset !== 'all'
-                ? 'var(--color-primary)'
+                ? 'var(--color-primary-ink)'
                 : 'var(--color-text-2)',
             fontSize: 'var(--text-xs)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           <SlidersHorizontal size={13} strokeWidth={2.6} />
@@ -256,8 +246,8 @@ export default function SearchPage() {
               style={{
                 background: 'var(--color-primary)',
                 color: '#fff',
-                fontSize: 10,
-                fontWeight: 800,
+                fontSize: 'var(--text-xxs)',
+                fontWeight: 700,
               }}
             >
               {
@@ -279,7 +269,7 @@ export default function SearchPage() {
           <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
             <p
               className="mb-2"
-              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
             >
               기간
             </p>
@@ -313,7 +303,7 @@ export default function SearchPage() {
                   style={{
                     background: 'var(--color-gray-100)',
                     color: 'var(--color-text-1)',
-                    fontSize: 13,
+                    fontSize: 'var(--text-sm)',
                   }}
                 />
                 <input
@@ -324,7 +314,7 @@ export default function SearchPage() {
                   style={{
                     background: 'var(--color-gray-100)',
                     color: 'var(--color-text-1)',
-                    fontSize: 13,
+                    fontSize: 'var(--text-sm)',
                   }}
                 />
               </div>
@@ -332,16 +322,14 @@ export default function SearchPage() {
 
             <p
               className="mb-2 mt-3"
-              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
             >
               금액 범위
             </p>
             <div className="grid grid-cols-2 gap-2">
-              <input
-                type="number"
-                inputMode="numeric"
+              <WonInput
                 value={minAmount}
-                onChange={(e) => setMinAmount(e.target.value)}
+                onValue={setMinAmount}
                 placeholder="최소"
                 className="tnum h-11 w-full rounded-xl px-3 outline-none"
                 style={{
@@ -350,11 +338,9 @@ export default function SearchPage() {
                   fontSize: 'var(--text-sm)',
                 }}
               />
-              <input
-                type="number"
-                inputMode="numeric"
+              <WonInput
                 value={maxAmount}
-                onChange={(e) => setMaxAmount(e.target.value)}
+                onValue={setMaxAmount}
                 placeholder="최대"
                 className="tnum h-11 w-full rounded-xl px-3 outline-none"
                 style={{
@@ -367,7 +353,7 @@ export default function SearchPage() {
 
             <p
               className="mb-2 mt-3"
-              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
             >
               카테고리
             </p>
@@ -389,7 +375,7 @@ export default function SearchPage() {
 
             <p
               className="mb-2 mt-3"
-              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
             >
               계좌
             </p>
@@ -413,15 +399,24 @@ export default function SearchPage() {
       )}
 
       {!query && !minAmount && !maxAmount && !catFilter && !accFilter && datePreset === 'all' && (
-        <Section title="최근 소비처">
-          <div className="flex flex-wrap gap-2">
-            {recentMerchants.map((m) => (
-              <Pill key={m} tone="neutral" onClick={() => setQuery(m)}>
-                {m}
-              </Pill>
-            ))}
-          </div>
-        </Section>
+        <CardSection title="최근 소비처" rows last>
+          {recentMerchants.map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setQuery(m)}
+              className="tap flex min-h-12 w-full items-center gap-3 px-5 text-left"
+              style={{
+                color: 'var(--color-text-1)',
+                fontSize: 'var(--text-base)',
+                fontWeight: 500,
+              }}
+            >
+              <History size={18} strokeWidth={2} color="var(--color-text-4)" aria-hidden />
+              <span className="min-w-0 truncate">{m}</span>
+            </button>
+          ))}
+        </CardSection>
       )}
 
       {(query || minAmount || maxAmount || catFilter || accFilter || datePreset !== 'all') && (
@@ -438,7 +433,7 @@ export default function SearchPage() {
                 style={{
                   color: 'var(--color-text-1)',
                   fontSize: 'var(--text-xs)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 총 {fmt(totalFound)}원
@@ -446,7 +441,7 @@ export default function SearchPage() {
             )}
           </div>
           {results.length === 0 ? (
-            <EmptyState icon={Search} iconColor="#94A3B8" title="검색 결과가 없어요" />
+            <EmptyState icon={Search} title="검색 결과가 없어요" />
           ) : (
             <div
               className="overflow-hidden rounded-2xl"
@@ -480,10 +475,7 @@ export default function SearchPage() {
                         className="truncate"
                         style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
                       >
-                        {new Date(t.date).toLocaleDateString('ko-KR', {
-                          month: 'long',
-                          day: 'numeric',
-                        })}
+                        {rowDate(t.date)}
                         {acc ? ` · ${acc.bank || acc.name}` : ''}
                         {t.memo ? ' · ' : ''}
                         {t.memo ? (
@@ -494,9 +486,9 @@ export default function SearchPage() {
                     <span
                       className="tnum"
                       style={{
-                        color: t.amount > 0 ? 'var(--color-primary)' : 'var(--color-text-1)',
+                        color: t.amount > 0 ? 'var(--color-primary-ink)' : 'var(--color-text-1)',
                         fontSize: 'var(--text-base)',
-                        fontWeight: 600,
+                        fontWeight: 500,
                         whiteSpace: 'nowrap',
                       }}
                     >

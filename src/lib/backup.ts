@@ -332,6 +332,7 @@ export function importBackup(file: File): Promise<ImportResult> {
   });
 }
 
+/** Wipe the ledger. The on-device copy made just before (performAutoBackup) stays, to undo it. */
 export function clearAll() {
   if (typeof window === 'undefined') return;
   const keys = new Set<string>([
@@ -341,8 +342,6 @@ export function clearAll() {
   for (const k of keys) window.localStorage.removeItem(k);
   // Device-local state outside the registry
   for (const k of [
-    'asset/auto-backup/v1',
-    'asset/auto-backup-meta/v1',
     'asset/auto-payroll-last/v1',
     'asset/auto-recurring-last/v1',
     'asset/auto-loan-last/v1',

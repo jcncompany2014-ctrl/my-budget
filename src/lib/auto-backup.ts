@@ -19,13 +19,14 @@ export function shouldAutoBackup(): boolean {
 }
 
 /** A second copy of everything, inside the same ~5 MB — spliced from the stored strings, not re-serialised. */
-export function performAutoBackup() {
-  if (typeof window === 'undefined') return;
+export function performAutoBackup(): boolean {
+  if (typeof window === 'undefined') return false;
   try {
     window.localStorage.setItem(KEY, backupDocument({ withInboxKey: true }).text);
     window.localStorage.setItem(META_KEY, new Date().toISOString());
+    return true;
   } catch {
-    // ignore
+    return false; // no room for a second copy
   }
 }
 
@@ -69,12 +70,15 @@ export function restoreLastAutoBackup(): ImportResult | 'none' | 'unreadable' | 
 /**
  * Run on app start. Saves a local snapshot if none in the last week — unless a
  * server backup was saved within the last three days: that copy is newer and
- * kept elsewhere, and the local one only halves the storage quota, so it is
- * removed instead (and comes back once the server backup lapses).
+ * kept elsewhere, and the local one only halves the storage quota, so once it
+ * is a week old it is removed instead (and comes back once the server backup
+ * lapses). Until then it stays: it may be the copy made just before a version
+ * changed the data (lib/data-fixes.ts).
  */
 export function ensureAutoBackup() {
   if (typeof window === 'undefined') return;
   if (serverBackupActive()) {
+    if (!shouldAutoBackup()) return;
     window.localStorage.removeItem(KEY);
     window.localStorage.removeItem(META_KEY);
     return;

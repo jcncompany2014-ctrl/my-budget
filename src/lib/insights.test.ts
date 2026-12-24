@@ -355,6 +355,8 @@ describe('detectPatterns', () => {
       tx({ date: daysAgo(65), amount: -5_000, cat: 'cafe' }),
       tx({ date: daysAgo(70), amount: -5_000, cat: 'cafe' }),
       tx({ date: daysAgo(75), amount: -5_000, cat: 'cafe' }),
+      // the ledger reaches back to the start of the window
+      tx({ date: daysAgo(88), amount: -8_000, cat: 'food' }),
       // last 30 days: cafe 45k total → +200%
       tx({ date: daysAgo(5), amount: -15_000, cat: 'cafe' }),
       tx({ date: daysAgo(10), amount: -15_000, cat: 'cafe' }),
@@ -382,9 +384,52 @@ describe('detectPatterns', () => {
       ...[5, 10, 15].map((d) =>
         tx({ date: daysAgo(d), amount: -16_000, cat: 'living', splits: split(15_000) }),
       ),
-      ...[20, 25, 35, 40, 45, 50].map((d) => tx({ date: daysAgo(d), amount: -8_000, cat: 'food' })),
+      ...[20, 25, 35, 40, 45, 50, 88].map((d) =>
+        tx({ date: daysAgo(d), amount: -8_000, cat: 'food' }),
+      ),
     ];
     const found = detectPatterns(txs).find((p) => p.kind === 'category-trend');
     expect(found?.kind === 'category-trend' && found.cat).toBe('cafe');
+  });
+
+  it('says nothing of a trend while the first month was only partly recorded, or on one big purchase', () => {
+    const cafe = [
+      ...[65, 70, 75].map((d) => tx({ date: daysAgo(d), amount: -5_000, cat: 'cafe' })),
+      ...[5, 10, 15].map((d) => tx({ date: daysAgo(d), amount: -15_000, cat: 'cafe' })),
+      ...[20, 25, 35, 40, 45, 50].map((d) => tx({ date: daysAgo(d), amount: -8_000, cat: 'food' })),
+    ];
+    expect(detectPatterns(cafe).some((p) => p.kind === 'category-trend')).toBe(false);
+    const sofa = [
+      ...[62, 70, 78, 88].map((d) => tx({ date: daysAgo(d), amount: -9_000, cat: 'living' })),
+      ...[5, 9].map((d) => tx({ date: daysAgo(d), amount: -9_000, cat: 'living' })),
+      tx({ date: daysAgo(12), amount: -400_000, cat: 'living' }),
+      ...[20, 25, 35, 40, 45, 50].map((d) => tx({ date: daysAgo(d), amount: -8_000, cat: 'food' })),
+    ];
+    expect(detectPatterns(sofa).some((p) => p.kind === 'category-trend')).toBe(false);
+  });
+
+  it('needs four different weeks before it calls a weekday a habit', () => {
+    // Three things bought on one day, and nothing like it before or after.
+    const one = [
+      ...[0, 1, 2].map((i) =>
+        tx({ id: `o-${i}`, date: daysAgo(10), amount: -30_000, cat: 'shopping' }),
+      ),
+      ...Array.from({ length: 28 }, (_, i) =>
+        tx({ id: `s-${i}`, date: daysAgo(i), amount: -1_500, cat: 'shopping' }),
+      ),
+    ];
+    const found = detectPatterns(one).find((p) => p.kind === 'weekday-category');
+    if (found?.kind === 'weekday-category') expect(found.share).toBeLessThan(1);
+    const thrice = [3, 10, 17].map((d) =>
+      tx({ id: `t-${d}`, date: daysAgo(d), amount: -50_000, cat: 'hobby' }),
+    );
+    const rest = Array.from({ length: 12 }, (_, i) =>
+      tx({ id: `r-${i}`, date: daysAgo(i * 2), amount: -1_500, cat: 'hobby' }),
+    );
+    expect(
+      detectPatterns([...thrice, ...rest]).some(
+        (p) => p.kind === 'weekday-category' && p.sample <= 3,
+      ),
+    ).toBe(false);
   });
 });

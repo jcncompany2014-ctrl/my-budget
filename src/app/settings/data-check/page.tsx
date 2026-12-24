@@ -1,12 +1,10 @@
 'use client';
 
-import { CheckCircle2, ShieldCheck, Wrench } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import { ShieldCheck, Wrench } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
-import EmptyState from '@/components/ui/EmptyState';
 import {
   applyRepair,
   applyRepairs,
@@ -48,7 +46,6 @@ function describeRepairs(issues: readonly IntegrityIssue[]): string {
 }
 
 export default function DataCheckPage() {
-  const router = useRouter();
   const toast = useToast();
   const [report, setReport] = useState<IntegrityReport | null>(null);
   // The confirm's text while '전부 자동 수정' waits for a yes.
@@ -89,30 +86,20 @@ export default function DataCheckPage() {
 
   return (
     <>
-      <TopBar
-        title="데이터 점검"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="데이터 점검" back />
 
       {report && (
         <section className="px-5 pb-3 pt-1">
           <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
             <div className="flex items-center gap-3">
               {report.issues.length === 0 ? (
-                <ShieldCheck size={28} color="var(--color-primary)" strokeWidth={2.4} />
+                <ShieldCheck size={28} color="var(--color-primary-ink)" strokeWidth={2.4} />
               ) : (
                 <Wrench
                   size={28}
-                  color={report.summary.errors > 0 ? 'var(--color-danger)' : '#B45309'}
+                  color={
+                    report.summary.errors > 0 ? 'var(--color-danger-ink)' : 'var(--color-warn-ink)'
+                  }
                   strokeWidth={2.4}
                 />
               )}
@@ -121,12 +108,12 @@ export default function DataCheckPage() {
                   style={{
                     color: 'var(--color-text-1)',
                     fontSize: 'var(--text-base)',
-                    fontWeight: 800,
+                    fontWeight: 700,
                   }}
                 >
                   {report.issues.length === 0 ? '문제 없음' : `${report.issues.length}건 발견`}
                 </p>
-                <p style={{ color: 'var(--color-text-3)', fontSize: 11 }}>
+                <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}>
                   거래 {report.summary.transactions}건 · 계좌 {report.summary.accounts}개 · 오류{' '}
                   {report.summary.errors} / 경고 {report.summary.warnings}
                 </p>
@@ -136,7 +123,7 @@ export default function DataCheckPage() {
               <button
                 type="button"
                 onClick={run}
-                className="tap h-10 flex-1 rounded-xl text-sm font-bold"
+                className="tap h-10 flex-1 rounded-xl text-sm font-semibold"
                 style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
               >
                 다시 검사
@@ -145,7 +132,7 @@ export default function DataCheckPage() {
                 <button
                   type="button"
                   onClick={() => setConfirmAll(describeRepairs(report.issues))}
-                  className="tap h-10 flex-1 rounded-xl text-sm font-bold"
+                  className="tap h-10 flex-1 rounded-xl text-sm font-semibold"
                   style={{ background: 'var(--color-primary)', color: '#fff' }}
                 >
                   전부 자동 수정
@@ -153,17 +140,6 @@ export default function DataCheckPage() {
               )}
             </div>
           </div>
-        </section>
-      )}
-
-      {report && report.issues.length === 0 && (
-        <section className="px-5 pb-10 pt-2">
-          <EmptyState
-            icon={CheckCircle2}
-            iconColor="var(--color-primary)"
-            title="모든 데이터가 정상이에요"
-            hint="계좌·카테고리 참조와 이체 짝 모두 정상"
-          />
         </section>
       )}
 
@@ -194,9 +170,7 @@ export default function DataCheckPage() {
                       height: 8,
                       borderRadius: 4,
                       background:
-                        issue.severity === 'error'
-                          ? 'var(--color-danger)'
-                          : 'var(--color-orange-500, #B45309)',
+                        issue.severity === 'error' ? 'var(--color-danger)' : 'var(--color-warn)',
                       flexShrink: 0,
                     }}
                     aria-hidden
@@ -206,7 +180,7 @@ export default function DataCheckPage() {
                       style={{
                         color: 'var(--color-text-1)',
                         fontSize: 'var(--text-sm)',
-                        fontWeight: 700,
+                        fontWeight: 600,
                       }}
                     >
                       {issue.title}
@@ -228,9 +202,9 @@ export default function DataCheckPage() {
                       className="tap shrink-0 rounded-full px-3 py-1.5"
                       style={{
                         background: 'var(--color-primary-soft)',
-                        color: 'var(--color-primary)',
+                        color: 'var(--color-primary-ink)',
                         fontSize: 'var(--text-xxs)',
-                        fontWeight: 800,
+                        fontWeight: 700,
                       }}
                     >
                       수정

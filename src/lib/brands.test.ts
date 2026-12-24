@@ -30,6 +30,7 @@ describe('findBrand', () => {
     expect(id('GOOGLE PLAY')).toBe('google');
     expect(id('카카오페이')).toBe('kakaopay');
     expect(id('카카오T 블루')).toBe('kakaot');
+    expect(id('카카오뱅크 이자')).toBe('kakaobank');
     expect(id('KAKAOTALK 이모티콘')).toBe('kakao');
     expect(id('롯데리아 역삼점')).toBe('lotteria');
     expect(id('롯데시네마 월드타워')).toBe('lottecinema');

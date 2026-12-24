@@ -1,4 +1,5 @@
 import { isSpendable } from '@/lib/account-kinds';
+import { incomeTaxFor, pnlByMonth } from '@/lib/biz-pnl';
 import type { BusinessProfile } from '@/lib/business-profile';
 import { billAmount, hasBilling, nextBill, payDateOf, payDayOf } from '@/lib/card-billing';
 import { CATEGORIES } from '@/lib/categories';
@@ -15,8 +16,11 @@ import { isOwnerMoveRow } from '@/lib/tx-effects';
 import type { Account, Employee, Loan, RecurringItem, Transaction } from '@/lib/types';
 import {
   estimateVat,
+  nextBusinessDay,
   shiftVatPeriod,
+  taxPaidKind,
   upcomingVatPeriod,
+  VAT_NOTICE_MIN,
   vatByMonth,
   vatNoticeFor,
   vatNoticeMonths,
@@ -27,8 +31,8 @@ import {
 /**
  * Business cash, day by day, for the next weeks — from what is already
  * scheduled: 정기결제 (고정비), 자동 인건비, loan payments with known terms,
- * business card bills, the 부가세 (예정고지 and the return) still to pay and
- * rows recorded with a later date. Nothing that has not been promised is
+ * business card bills, the 부가세 (예정고지 and the return) and 종합소득세
+ * (5/31 and the 11/30 중간예납) still to pay, and rows recorded with a later date. Nothing that has not been promised is
  * assumed to come in (no sales forecast) unless the caller asks for assumed
  * inflows — and 투자·출자금 never is: an investment counts once it has
  * arrived. What the business owes its owner (대납 · 대표 차입금) is reported
@@ -196,7 +200,7 @@ export type ForecastEvent = {
   amount: number;
   name: string;
   /** 'booked': a row already recorded with a later date. */
-  kind: 'recurring' | 'loan' | 'card' | 'vat' | 'income' | 'booked';
+  kind: 'recurring' | 'loan' | 'card' | 'tax' | 'income' | 'booked';
   cat?: string;
 };
 
@@ -237,9 +241,10 @@ export type BusinessForecast = {
 };
 
 /**
- * `reimburse` (대납 not settled yet) plus the money lent: the 사업자 대여금
- * still outstanding, as ownerOwed counts it — or, with no such account, the
- * business's own 대표 차입금 loan. The two mirror each other; never both counted.
+ * `reimburse` (대납 not settled yet) plus the money lent, from the business's
+ * own books: its 대표 차입금 — or, with none registered, the personal 사업자
+ * 대여금 that mirrors it. Never both counted. 자산 counts it the same way
+ * (net-worth's businessOwed).
  */
 function ownerDebt(
   reimburse: number,
@@ -247,14 +252,9 @@ function ownerDebt(
   loans: readonly Loan[],
 ): OwnerDebt {
   let loan = 0;
-  let receivable = false;
-  for (const a of accounts) {
-    if (!isOwnerLoanReceivable(a)) continue;
-    receivable = true;
-    if (a.balance > 0) loan += a.balance;
-  }
-  if (!receivable) {
-    for (const l of loans) if (isOwnerLoanDebt(l) && l.remaining > 0) loan += l.remaining;
+  for (const l of loans) if (isOwnerLoanDebt(l) && l.remaining > 0) loan += l.remaining;
+  if (loan === 0) {
+    for (const a of accounts) if (isOwnerLoanReceivable(a) && a.balance > 0) loan += a.balance;
   }
   const r = Math.round(reimburse);
   const l = Math.round(loan);
@@ -274,6 +274,8 @@ export function forecastBusiness(args: {
   taxpayer?: TaxpayerType;
   /** 예정고지 already paid, per 과세기간 key. */
   vatPrepaid?: Record<string, number>;
+  /** 카드매출 세액공제 applies. */
+  vatCardCredit?: boolean;
   usdKrw?: number | null;
   /** 자동 인건비: the business profile and the employees, as the generator reads them. */
   payroll?: PayrollInput;
@@ -289,6 +291,7 @@ export function forecastBusiness(args: {
     includeAssumed = false,
     taxpayer = 'general',
     vatPrepaid = {},
+    vatCardCredit = false,
     usdKrw = null,
     payroll,
   } = args;
@@ -383,6 +386,7 @@ export function forecastBusiness(args: {
   const owed = ownerDebt(reimburse, accounts, loans);
 
   // ─── 정기결제 (an investment is never assumed, even when inflows are) ───
+  const taken = new Set<string>();
   for (const r of recurring) {
     if (r.scope !== 'business' || (r.mode ?? 'post') === 'none' || r.cat === CAPITAL) continue;
     const amount = chargeKRW(r, usdKrw);
@@ -401,11 +405,26 @@ export function forecastBusiness(args: {
     }
     if (sign === 0) continue;
     const posted = r.postedThrough ? Date.parse(r.postedThrough) : 0;
+    // Recorded ahead already (an 예약이체): that row goes out on its own day.
+    const booked = (d: Date) => {
+      const row = later.find(
+        (t) =>
+          !taken.has(t.id) &&
+          Math.sign(t.amount) === sign &&
+          Math.abs(Date.parse(t.date) - d.getTime()) <= SAME_PAYMENT_MS &&
+          (r.toAcc && sign < 0 ? t.transferTo === r.toAcc : t.cat === r.cat) &&
+          (sameMerchant(t.merchant ?? '', r.name) ||
+            (t.acc === src && Math.abs(Math.abs(t.amount) - amount) <= paymentSlack(amount))),
+      );
+      if (row) taken.add(row.id);
+      return !!row;
+    };
     for (let k = 0; k < 14; k++) {
       const d = occurrenceIn(r.day, day0.getFullYear(), day0.getMonth() + k);
       if (d.getTime() > end.getTime()) break;
       if (!runsInMonth(r, d.getMonth())) continue;
       if (d.getTime() < day0.getTime() || d.getTime() <= posted || !isActiveAt(r, d)) continue;
+      if (booked(d)) continue;
       const date = localDayKey(d);
       events.push({
         id: `r-${r.id}-${date}`,
@@ -595,20 +614,24 @@ export function forecastBusiness(args: {
     const v = Number(vatPrepaid[key] ?? 0);
     return Number.isFinite(v) && v > 0 ? v : 0;
   };
-  // 예정고지 (일반: 4/25 · 10/25): half the last period's tax, when one is sent
-  // and it is not typed in or paid yet.
+  // 예정고지 (일반: 4/25 · 10/25): the amount typed in from the notice, else half
+  // the last period's tax when one is sent — less what is recorded as paid.
   const noticed = new Map<string, number>();
   for (
     let p = vatPeriodOf(today, taxpayer), n = 0;
     p.notice.getTime() <= end.getTime() && n < 4;
     p = shiftVatPeriod(p, 1), n++
   ) {
-    if (!inWindow(p.notice) || prepaidOf(p.key) > 0) continue;
-    const left = vatNoticeFor(vatMonths, p, taxpayer) - vatPaidIn(vatMonths, vatNoticeMonths(p));
+    if (!inWindow(p.notice)) continue;
+    const typed = prepaidOf(p.key);
+    const left =
+      (typed || vatNoticeFor(vatMonths, p, taxpayer, vatCardCredit)) -
+      vatPaidIn(vatMonths, vatNoticeMonths(p));
     if (left <= 0) continue;
-    noticed.set(p.key, left);
+    // A typed amount is off the return already (estimateVat's prepaid).
+    if (!typed) noticed.set(p.key, left);
     const date = localDayKey(p.notice);
-    events.push({ id: `vn-${p.key}`, date, amount: -left, name: '부가세 예정고지', kind: 'vat' });
+    events.push({ id: `vn-${p.key}`, date, amount: -left, name: '부가세 예정고지', kind: 'tax' });
   }
   // The return, less what was already paid on it (and a 예정고지 booked above).
   for (
@@ -617,7 +640,11 @@ export function forecastBusiness(args: {
     p = shiftVatPeriod(p, 1), n++
   ) {
     if (!inWindow(p.due)) continue;
-    const est = estimateVat(vatMonths, p, { taxpayer, prepaid: vatPrepaid[p.key] });
+    const est = estimateVat(vatMonths, p, {
+      taxpayer,
+      prepaid: vatPrepaid[p.key],
+      cardCredit: vatCardCredit,
+    });
     const left = est.payable - est.paid - (noticed.get(p.key) ?? 0);
     if (left <= 0) continue;
     const date = localDayKey(p.due);
@@ -626,8 +653,39 @@ export function forecastBusiness(args: {
       date,
       amount: -left,
       name: `부가세 ${p.short}`,
-      kind: 'vat',
+      kind: 'tax',
     });
+  }
+
+  // ─── 종합소득세 on last year's business income (추정): the rest of it on 5/31,
+  // and on 11/30 half of it when that is 50만 or more ───
+  for (let y = day0.getFullYear(); y <= end.getFullYear(); y++) {
+    for (const [month, day, name] of [
+      [4, 31, '종합소득세'],
+      [10, 30, '종소세 중간예납'],
+    ] as const) {
+      const due = nextBusinessDay(new Date(y, month, day, 9));
+      if (!inWindow(due)) continue;
+      const est = incomeTaxFor(y - 1, pnlByMonth(tx), taxpayer);
+      const half = Math.floor(est.tax / 2);
+      const whole = month === 4 ? est.total : half >= VAT_NOTICE_MIN ? half : 0;
+      if (whole <= 0) continue;
+      // Paid from either ledger; what went out last November was a part of 5/31.
+      const from = new Date(y, month, 1).getTime();
+      const midFrom = new Date(y - 1, 10, 1).getTime();
+      const midTo = new Date(y, 0, 1).getTime();
+      let paid = 0;
+      for (const t of tx) {
+        if (t.amount >= 0 || t.transferPairId) continue;
+        const at = Date.parse(t.date);
+        const counts = at >= from || (month === 4 && at >= midFrom && at < midTo);
+        if (counts && taxPaidKind(t) === 'income') paid -= t.amount;
+      }
+      const left = whole - Math.round(paid);
+      if (left <= 0) continue;
+      const date = localDayKey(due);
+      events.push({ id: `i-${date}`, date, amount: -left, name, kind: 'tax' });
+    }
   }
 
   events.sort((a, b) => (a.date === b.date ? a.amount - b.amount : a.date < b.date ? -1 : 1));
@@ -681,19 +739,17 @@ export function dipLine(f: BusinessForecast, buffer: number): { text: string; da
   const below = f.start < buffer;
   const dip = below ? f.firstBelowZero : f.firstBelowBuffer;
   if (dip) {
-    const what = dip.cause ? `${dip.cause} 뒤` : '';
-    const sign = dip.balance < 0 ? '−' : '';
+    const what = dip.cause ? `${dip.cause} 나가면` : '잔액';
+    const left =
+      dip.balance < 0 ? `${fmtShort(-dip.balance)} 모자라요` : `${fmtShort(dip.balance)} 남아요`;
     return {
-      text: `${mmdd(dip.date)} ${what} ${sign}${fmtShort(Math.abs(dip.balance))}`.replace(
-        /\s+/g,
-        ' ',
-      ),
+      text: `${mmdd(dip.date)} ${what} ${left}`,
       danger: true,
     };
   }
   const days = f.points.length - 1;
   return {
-    text: `${days}일 최저 ${f.min.balance < 0 ? '−' : ''}${fmtShort(Math.abs(f.min.balance))} · ${mmdd(f.min.date)}`,
+    text: `앞으로 ${days}일 가장 적을 때 ${f.min.balance < 0 ? '−' : ''}${fmtShort(Math.abs(f.min.balance))} (${mmdd(f.min.date)})`,
     danger: false,
   };
 }

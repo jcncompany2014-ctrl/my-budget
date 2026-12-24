@@ -1,16 +1,20 @@
 'use client';
 
-import { ArrowLeft, CalendarPlus, Check, ChevronRight, Copy } from 'lucide-react';
+import { CalendarPlus, Check, ChevronRight, Copy, Pencil } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useMemo, useRef, useState } from 'react';
 import BankIcon from '@/components/icons/BankIcon';
 import CardIcon from '@/components/icons/CardIcon';
 import CategoryIcon from '@/components/icons/CategoryIcon';
+import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import Money from '@/components/Money';
 import { SkeletonHome } from '@/components/Skeleton';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
+import Dotted from '@/components/ui/Dotted';
+import FactRows from '@/components/ui/FactRows';
+import WonInput from '@/components/ui/WonInput';
 import { useAllAccounts } from '@/lib/accounts';
 import {
   checkableAccounts,
@@ -18,11 +22,11 @@ import {
   confirmTap,
   correctionAmount,
   correctionRow,
-  shownBalance,
+  shownFigure,
   storedBalance,
 } from '@/lib/balance-check';
 import { REST_KEY, useLedgerBudgets } from '@/lib/budgets';
-import { daysUntilKey, localDayKey } from '@/lib/dates';
+import { daysUntilKey, localDayKey, monthWord, slashDay } from '@/lib/dates';
 import { selfName } from '@/lib/five-selves';
 import { fmt, fmtShort } from '@/lib/format';
 import { holdsReady, useHolds } from '@/lib/holds';
@@ -90,10 +94,6 @@ const REVIEW_ITEMS = [
 type ReviewKey = (typeof REVIEW_ITEMS)[number]['key'];
 
 const shortDay = (d: Date) => `${d.getMonth() + 1}월 ${d.getDate()}일`;
-const shortKey = (key: string) => {
-  const [y, m, d] = key.split('-').map(Number);
-  return y && m && d ? `${y}.${m}.${d}` : key;
-};
 
 function CheckPage() {
   const params = useSearchParams();
@@ -347,21 +347,12 @@ function CheckPage() {
     <>
       <TopBar
         title={`${label} 돈 점검`}
-        left={
-          <button
-            type="button"
-            onClick={back}
-            className="tap flex h-10 w-10 items-center justify-center rounded-full"
-            aria-label="뒤로"
-          >
-            <ArrowLeft size={20} strokeWidth={2.4} color="var(--color-text-1)" />
-          </button>
-        }
+        back={back}
         right={
           <Link
             href={`/reports/closing?ym=${ym}`}
             className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
           >
             결산
           </Link>
@@ -383,7 +374,7 @@ function CheckPage() {
                 style={{
                   color: 'var(--color-text-1)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 {status}
@@ -396,7 +387,7 @@ function CheckPage() {
                   style={{
                     color: 'var(--color-text-3)',
                     fontSize: 'var(--text-xs)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   다시 저장
@@ -460,14 +451,14 @@ function CheckPage() {
                 <div className="space-y-3">
                   {subChoices.map(({ r, monthly }) => (
                     <div key={r.id} className="flex items-center gap-3">
-                      <CategoryIcon catId={r.cat} size={32} />
+                      <MerchantAvatar merchant={r.name} catId={r.cat} size={36} />
                       <div className="min-w-0 flex-1">
                         <p
                           className="truncate"
                           style={{
                             color: 'var(--color-text-1)',
                             fontSize: 'var(--text-sm)',
-                            fontWeight: 700,
+                            fontWeight: 600,
                           }}
                         >
                           {r.name}
@@ -482,7 +473,7 @@ function CheckPage() {
                       </div>
                       <Pill onClick={() => keep(r)}>유지</Pill>
                       <Pill tone="danger" onClick={() => cancelSub(r)}>
-                        해지할래요
+                        해지
                       </Pill>
                     </div>
                   ))}
@@ -499,11 +490,11 @@ function CheckPage() {
                       style={{
                         color: 'var(--color-text-1)',
                         fontSize: 'var(--text-sm)',
-                        fontWeight: 700,
+                        fontWeight: 600,
                       }}
                     >
                       {lentNext.account.name}{' '}
-                      <span className="tnum" style={{ fontWeight: 800 }}>
+                      <span className="tnum" style={{ fontWeight: 700 }}>
                         {fmt(lentNext.account.balance)}원
                       </span>
                     </p>
@@ -512,12 +503,14 @@ function CheckPage() {
                       style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
                     >
                       {[
-                        lentNext.since ? `${shortKey(lentNext.since)} 빌려줌` : null,
+                        lentNext.since && !lentNext.account.promisedAt
+                          ? `${slashDay(lentNext.since)} 빌려줌`
+                          : null,
                         lentNext.account.promisedAt
-                          ? `약속 ${shortKey(lentNext.account.promisedAt)}`
+                          ? `약속 ${slashDay(lentNext.account.promisedAt)}`
                           : null,
                         lentNext.account.checkedAt
-                          ? `확인 ${shortKey(localDayKey(lentNext.account.checkedAt))}`
+                          ? `확인 ${slashDay(localDayKey(lentNext.account.checkedAt))}`
                           : null,
                       ]
                         .filter(Boolean)
@@ -529,10 +522,10 @@ function CheckPage() {
                     href="/receivables"
                     className="tap shrink-0 rounded-full px-3 py-2"
                     style={{
-                      background: 'var(--color-primary)',
-                      color: '#fff',
+                      background: 'var(--color-primary-soft)',
+                      color: 'var(--color-primary-ink)',
                       fontSize: 'var(--text-xs)',
-                      fontWeight: 800,
+                      fontWeight: 700,
                     }}
                   >
                     받았어요
@@ -552,21 +545,21 @@ function CheckPage() {
                     style={{
                       color: 'var(--color-text-3)',
                       fontSize: 'var(--text-xxs)',
-                      fontWeight: 800,
+                      fontWeight: 700,
                     }}
                   >
                     보류
                   </p>
                   <p
-                    className="tnum truncate"
+                    className="tnum"
                     style={{
                       color: 'var(--color-text-1)',
                       fontSize: 'var(--text-sm)',
-                      fontWeight: 700,
+                      fontWeight: 600,
                     }}
                   >
                     {readyHolds[0].name} {fmt(readyHolds[0].amount)}원
-                    {readyHolds.length > 1 ? ` 외 ${readyHolds.length - 1}개` : ''} · 정할 때예요
+                    {readyHolds.length > 1 ? ` 외 ${readyHolds.length - 1}개` : ''}
                   </p>
                 </div>
                 <ChevronRight size={18} strokeWidth={2.4} color="var(--color-text-4)" />
@@ -607,7 +600,7 @@ function CheckPage() {
               background: 'var(--color-primary)',
               color: '#fff',
               fontSize: 'var(--text-base)',
-              fontWeight: 800,
+              fontWeight: 700,
             }}
           >
             점검 끝
@@ -629,9 +622,9 @@ function CheckPage() {
             className="tap flex h-12 w-full items-center justify-center rounded-xl"
             style={{
               background: 'var(--color-primary-soft)',
-              color: 'var(--color-primary)',
+              color: 'var(--color-primary-ink)',
               fontSize: 'var(--text-base)',
-              fontWeight: 800,
+              fontWeight: 700,
             }}
           >
             {monthLabel(lastYm, now)} 돈 점검
@@ -650,24 +643,24 @@ function StepHead({ n, title, right }: { n: number; title: string; right?: strin
       <span
         className="tnum flex h-5 w-5 items-center justify-center rounded-full"
         style={{
-          background: 'var(--color-text-1)',
-          color: 'var(--color-card)',
-          fontSize: 10,
-          fontWeight: 800,
+          background: 'var(--color-card)',
+          color: 'var(--color-text-2)',
+          fontSize: 'var(--text-xxs)',
+          fontWeight: 700,
         }}
       >
         {n}
       </span>
       <h2
         className="flex-1"
-        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
       >
         {title}
       </h2>
       {right && (
         <span
           className="tnum"
-          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
         >
           {right}
         </span>
@@ -684,7 +677,7 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
         style={{
           color: 'var(--color-text-3)',
           fontSize: 'var(--text-xxs)',
-          fontWeight: 800,
+          fontWeight: 700,
           letterSpacing: '0.04em',
         }}
       >
@@ -703,7 +696,9 @@ function Pill({
 }: {
   children: React.ReactNode;
   onClick: () => void;
-  tone?: 'danger';
+  /** 'main': the one button that finishes something. */
+  tone?: 'danger' | 'main';
+  /** Ticked. */
   active?: boolean;
 }) {
   return (
@@ -713,13 +708,19 @@ function Pill({
       className="tap flex shrink-0 items-center gap-1 rounded-full px-3 py-2"
       style={{
         background: active
-          ? 'var(--color-primary)'
-          : tone === 'danger'
-            ? 'var(--color-danger-soft)'
+          ? 'var(--color-primary-soft)'
+          : tone === 'main'
+            ? 'var(--color-primary)'
             : 'var(--color-gray-100)',
-        color: active ? '#fff' : tone === 'danger' ? 'var(--color-danger)' : 'var(--color-text-1)',
+        color: active
+          ? 'var(--color-primary-ink)'
+          : tone === 'main'
+            ? '#fff'
+            : tone === 'danger'
+              ? 'var(--color-danger-ink)'
+              : 'var(--color-text-1)',
         fontSize: 'var(--text-xs)',
-        fontWeight: 800,
+        fontWeight: 700,
       }}
     >
       {children}
@@ -743,9 +744,9 @@ function ActionButton({
       className="tap flex h-11 items-center justify-center gap-1.5 rounded-xl"
       style={{
         background: 'var(--color-primary-soft)',
-        color: 'var(--color-primary)',
+        color: 'var(--color-primary-ink)',
         fontSize: 'var(--text-sm)',
-        fontWeight: 800,
+        fontWeight: 700,
       }}
     >
       {icon}
@@ -769,19 +770,18 @@ function BalanceRow({
 }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
-  const input = useRef<HTMLInputElement>(null);
   const isCard = account.type === 'card';
-  const typed = Number(text.replace(/[,\s원]/g, ''));
-  const valid = text.trim() !== '' && Number.isFinite(typed);
+  // The number pad has no minus key: ± keeps the sign, as on 자산.
+  const [neg, setNeg] = useState(false);
+  const typed = (neg ? -1 : 1) * Number(text);
+  const valid = text !== '';
   // The 보정 저장 would post: none when the two read the same to the won.
   const diff = valid ? correctionAmount(account, storedBalance(account, typed)) : 0;
 
-  useEffect(() => {
-    if (editing) input.current?.select();
-  }, [editing]);
-
   const open = () => {
-    setText(String(Math.round(shownBalance(account))));
+    const shown = shownFigure(account);
+    setText(String(shown.won));
+    setNeg(shown.neg);
     setEditing(true);
   };
 
@@ -796,45 +796,64 @@ function BalanceRow({
         ) : (
           <BankIcon name={account.bank || account.name} size={34} />
         )}
-        <div className="min-w-0 flex-1">
-          <p
-            className="truncate"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+        <button
+          type="button"
+          onClick={editing ? () => setEditing(false) : open}
+          aria-label={`${account.name} 잔액 고치기`}
+          className="tap min-w-0 flex-1 text-left"
+        >
+          <span
+            className="block truncate"
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
           >
             {account.name}
-            {account.scope === 'business' && (
-              <span style={{ color: 'var(--color-text-3)', fontWeight: 600 }}> · 사업</span>
-            )}
-          </p>
+          </span>
           <Money
             value={account.balance}
             sign={isCard ? 'negative' : 'auto'}
             style={{
-              color: isCard ? 'var(--color-danger)' : 'var(--color-text-2)',
+              color: 'var(--color-text-2)',
               fontSize: 'var(--text-xs)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           />
-        </div>
+          <Pencil
+            size={12}
+            strokeWidth={2.4}
+            color="var(--color-text-3)"
+            className="ml-1.5 inline-block align-[-1px]"
+            aria-hidden
+          />
+        </button>
         {!editing && (
-          <>
-            <Pill onClick={open}>고치기</Pill>
-            <Pill onClick={onConfirm} active={checked}>
-              {checked && <Check size={12} strokeWidth={3} />}
-              맞아요
-            </Pill>
-          </>
+          <Pill onClick={onConfirm} active={checked}>
+            {checked && <Check size={12} strokeWidth={3} />}
+            맞아요
+          </Pill>
         )}
       </div>
       {editing && (
         <div className="mt-2.5">
           <div className="flex items-center gap-2">
-            <input
-              ref={input}
-              type="text"
-              inputMode="numeric"
+            <button
+              type="button"
+              onClick={() => setNeg(!neg)}
+              aria-label={neg ? '마이너스' : '플러스'}
+              className="tap h-10 w-10 shrink-0 rounded-xl"
+              style={{
+                background: neg ? 'var(--color-danger-soft)' : 'var(--color-gray-100)',
+                color: neg ? 'var(--color-danger-ink)' : 'var(--color-text-2)',
+                fontSize: 'var(--text-base)',
+                fontWeight: 700,
+              }}
+            >
+              {neg ? '−' : '+'}
+            </button>
+            <WonInput
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onValue={setText}
+              autoFocus
+              onFocus={(e) => e.currentTarget.select()}
               placeholder={isCard ? '실제 사용액' : '실제 잔액'}
               aria-label={isCard ? '실제 사용액' : '실제 잔액'}
               className="tnum h-10 min-w-0 flex-1 rounded-xl px-3 outline-none"
@@ -842,12 +861,12 @@ function BalanceRow({
                 background: 'var(--color-gray-100)',
                 color: 'var(--color-text-1)',
                 fontSize: 'var(--text-base)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             />
             <Pill onClick={() => setEditing(false)}>취소</Pill>
             <Pill
-              active
+              tone="main"
               onClick={() => {
                 if (!valid) return;
                 onFix(typed);
@@ -860,7 +879,7 @@ function BalanceRow({
           {valid && (
             <p
               className="tnum mt-1.5 px-1"
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}
             >
               {diff === 0 ? '차이 없음' : `${diff > 0 ? '+' : '−'}${fmt(diff)}원 보정`}
             </p>
@@ -875,36 +894,7 @@ function Summary({ snap }: { snap: MoneySnapshot }) {
   const rows = summaryRows(snap);
   return (
     <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
-      <div className="grid grid-cols-2 gap-x-3 gap-y-3.5">
-        {rows.map((r) => (
-          <div key={r.key} className="min-w-0">
-            <p
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 700 }}
-            >
-              {r.label}
-            </p>
-            <p
-              className="tnum truncate"
-              style={{
-                color: 'var(--color-text-1)',
-                fontSize: 'var(--text-base)',
-                fontWeight: 800,
-                letterSpacing: '-0.01em',
-              }}
-            >
-              {r.value}
-            </p>
-            {r.sub && (
-              <p
-                className="tnum truncate"
-                style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
-              >
-                {r.sub}
-              </p>
-            )}
-          </div>
-        ))}
-      </div>
+      <FactRows rows={rows} />
 
       {snap.budgets.length > 0 && (
         <div
@@ -923,8 +913,8 @@ function Summary({ snap }: { snap: MoneySnapshot }) {
                       style={{
                         background: 'var(--color-gray-100)',
                         color: 'var(--color-text-3)',
-                        fontSize: 10,
-                        fontWeight: 800,
+                        fontSize: 'var(--text-xxs)',
+                        fontWeight: 700,
                       }}
                     >
                       …
@@ -937,7 +927,7 @@ function Summary({ snap }: { snap: MoneySnapshot }) {
                     style={{
                       color: 'var(--color-text-1)',
                       fontSize: 'var(--text-sm)',
-                      fontWeight: 600,
+                      fontWeight: 500,
                     }}
                   >
                     {budgetLabel(b.cat)}
@@ -945,9 +935,9 @@ function Summary({ snap }: { snap: MoneySnapshot }) {
                   <span
                     className="tnum"
                     style={{
-                      color: over ? 'var(--color-danger)' : 'var(--color-text-2)',
+                      color: over ? 'var(--color-danger-ink)' : 'var(--color-text-2)',
                       fontSize: 'var(--text-xs)',
-                      fontWeight: 700,
+                      fontWeight: 600,
                     }}
                   >
                     {fmtShort(b.used)} / {fmtShort(b.limit)}
@@ -984,7 +974,7 @@ function Summary({ snap }: { snap: MoneySnapshot }) {
                 background: 'var(--color-gray-100)',
                 color: 'var(--color-text-2)',
                 fontSize: 'var(--text-xxs)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             >
               {selfName(s.id)} {fmtShort(s.amount)}원
@@ -1054,7 +1044,7 @@ function Review({
       facts.owing.length > 0
         ? facts.owing.map(
             (l) =>
-              `${l.name} ${l.rate}% · 남은 ${fmtShort(l.remaining)}원${l.dueDate ? ` · 만기 ${l.dueDate.slice(0, 7)}` : ''}`,
+              `${l.name} ${fmtShort(l.remaining)}${l.rate > 0 ? ` · ${l.rate}%` : ''}${l.dueDate ? ` · ${monthWord(l.dueDate)}까지` : ''}`,
           )
         : ['대출 없음'],
     cards:
@@ -1067,7 +1057,7 @@ function Review({
       facts.lent.length > 0
         ? facts.lent.map(
             (a) =>
-              `${a.name} ${fmtShort(a.balance)}원${a.promisedAt ? ` · 약속 ${shortKey(a.promisedAt)}` : ''}`,
+              `${a.name} ${fmtShort(a.balance)}원${a.promisedAt ? ` · 약속 ${slashDay(a.promisedAt)}` : ''}`,
           )
         : ['빌려준 돈 없음'],
   };
@@ -1077,13 +1067,13 @@ function Review({
       <div className="mb-2 flex items-center gap-2 px-1">
         <h2
           className="flex-1"
-          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}
+          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
         >
           반기 점검
         </h2>
         <span
           className="tnum"
-          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
         >
           {REVIEW_ITEMS.filter((i) => ticked(i.key)).length}/{REVIEW_ITEMS.length}
         </span>
@@ -1105,7 +1095,7 @@ function Review({
                   style={{
                     color: 'var(--color-text-1)',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   {item.label}
@@ -1113,10 +1103,10 @@ function Review({
                 {lines[item.key].map((line, j) => (
                   <p
                     key={j}
-                    className="tnum truncate"
+                    className="tnum break-keep"
                     style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
                   >
-                    {line}
+                    <Dotted text={line} />
                   </p>
                 ))}
               </div>
@@ -1135,9 +1125,9 @@ function Review({
           className="tap mt-2.5 h-11 w-full rounded-xl"
           style={{
             background: 'var(--color-primary-soft)',
-            color: 'var(--color-primary)',
+            color: 'var(--color-primary-ink)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 800,
+            fontWeight: 700,
           }}
         >
           반기 점검 저장

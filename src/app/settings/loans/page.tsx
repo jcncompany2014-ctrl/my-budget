@@ -1,17 +1,18 @@
 'use client';
 
 import { Banknote } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { useMode } from '@/components/ModeProvider';
-import Money from '@/components/Money';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import DecimalInput from '@/components/ui/DecimalInput';
 import EmptyState from '@/components/ui/EmptyState';
+import Field from '@/components/ui/Field';
+import Hero from '@/components/ui/Hero';
 import { IconDisplay, IconPicker } from '@/components/ui/IconPicker';
 import Sheet from '@/components/ui/Sheet';
+import WonInput from '@/components/ui/WonInput';
 import { linkMissing, useAccounts } from '@/lib/accounts';
 import { parseLocalDay, todayKey } from '@/lib/dates';
 import { fmt, fmtShort } from '@/lib/format';
@@ -26,13 +27,13 @@ import {
 } from '@/lib/loans';
 import { isOwnerLoanDebt } from '@/lib/owner-ledger';
 import { loansBesideOwner } from '@/lib/receivables';
+import { tint } from '@/lib/tint';
 import type { Loan } from '@/lib/types';
 import { useOwnerOwed } from '@/lib/use-reimburse';
 
 const COLORS = ['#3182F6', '#00B956', '#F472B6', '#FF8A1F', '#8B5CF6', '#14B8A6'];
 
 export default function LoansPage() {
-  const router = useRouter();
   const toast = useToast();
   const { mode } = useMode();
   const { items, ready, add, update, remove } = useLoans();
@@ -77,41 +78,24 @@ export default function LoansPage() {
 
   return (
     <>
-      <TopBar
-        title={mode === 'business' ? '사업 대출' : '개인 대출'}
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title={mode === 'business' ? '사업 대출' : '개인 대출'} back />
 
-      <section className="px-5 pb-3 pt-1">
-        <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}>
-            총 대출 잔액
-          </p>
-          <Money
-            value={-totalDebt}
-            sign="negative"
-            className="mt-1 block tracking-tight"
-            style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--color-danger)' }}
-          />
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 4 }}>
-            {list.length}건
-            {inOwner > 0 && ` · 대표 차입금 ${fmtShort(inOwner)}원은 대표에게 갚을 돈에 있어요`}
-          </p>
-        </div>
-      </section>
+      {list.length > 0 && (
+        <Hero
+          label="남은 대출"
+          tag={list.length > 1 ? `${list.length}건` : undefined}
+          value={fmt(totalDebt)}
+          sub={
+            inOwner > 0
+              ? `대표 차입금 ${fmtShort(inOwner)}원은 대표에게 갚을 돈에 있어요`
+              : undefined
+          }
+        />
+      )}
 
       <section className="px-5 pb-3 pt-2">
         {list.length === 0 ? (
-          <EmptyState icon={Banknote} iconColor="#EF4444" title="대출이 없어요" />
+          <EmptyState icon={Banknote} title="대출이 없어요" />
         ) : (
           <div className="space-y-2">
             {list.map((l) => {
@@ -141,7 +125,7 @@ export default function LoansPage() {
                   <div className="flex items-center gap-3">
                     <div
                       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
-                      style={{ background: `${l.color}1f`, color: l.color }}
+                      style={{ background: tint(l.color), color: l.color }}
                     >
                       <IconDisplay value={l.emoji} size={22} color={l.color} />
                     </div>
@@ -151,7 +135,7 @@ export default function LoansPage() {
                         style={{
                           color: 'var(--color-text-1)',
                           fontSize: 'var(--text-base)',
-                          fontWeight: 700,
+                          fontWeight: 600,
                         }}
                       >
                         <span className="truncate">{l.name}</span>
@@ -162,39 +146,43 @@ export default function LoansPage() {
                         className="truncate"
                         style={{
                           color: 'var(--color-text-3)',
-                          fontSize: 11,
+                          fontSize: 'var(--text-xxs)',
                         }}
                       >
-                        {owner
-                          ? `${l.lender || '대표'} · 정산`
-                          : `${l.lender} · 연 ${l.rate}% · ${l.termMonths}개월`}
+                        {owner ? `${l.lender || '대표'} · 정산` : `${l.lender} · 연 ${l.rate}%`}
                       </p>
                       {waiting && (
                         <p
                           className="truncate"
-                          style={{ color: 'var(--color-danger)', fontSize: 11, fontWeight: 700 }}
+                          style={{
+                            color: 'var(--color-danger-ink)',
+                            fontSize: 'var(--text-xxs)',
+                            fontWeight: 600,
+                          }}
                         >
                           연결 계좌를 다시 골라 주세요
                         </p>
                       )}
                     </div>
-                    <div className="text-right">
+                    <div className="shrink-0 text-right">
                       <p
-                        className="tnum tracking-tight"
+                        className="tnum"
                         style={{
-                          color: over > 0 ? 'var(--color-text-1)' : 'var(--color-danger)',
-                          fontSize: 18,
-                          fontWeight: 900,
-                          letterSpacing: '-0.025em',
-                          lineHeight: 1.1,
+                          color: 'var(--color-text-1)',
+                          fontSize: 'var(--text-base)',
+                          fontWeight: 600,
                         }}
                       >
-                        {over > 0 ? fmt(over) : `−${fmt(l.remaining)}`}
+                        {fmt(over > 0 ? over : l.remaining)}원
                       </p>
                       {over > 0 && (
                         <p
                           className="mt-0.5"
-                          style={{ color: 'var(--color-text-3)', fontSize: 10, fontWeight: 600 }}
+                          style={{
+                            color: 'var(--color-text-3)',
+                            fontSize: 'var(--text-xxs)',
+                            fontWeight: 500,
+                          }}
                         >
                           초과 상환
                         </p>
@@ -204,12 +192,13 @@ export default function LoansPage() {
                           className="tnum mt-0.5"
                           style={{
                             color: 'var(--color-text-3)',
-                            fontSize: 10,
-                            fontWeight: 600,
+                            fontSize: 'var(--text-xxs)',
+                            fontWeight: 500,
                           }}
                         >
                           {every === 1 ? '월' : `${every}개월`} 이자 약{' '}
-                          {fmt(Math.round(periodInterest))}원
+                          {fmtShort(Math.round(periodInterest))}
+                          {periodInterest < 10_000 ? '원' : ''}
                         </p>
                       )}
                     </div>
@@ -222,21 +211,25 @@ export default function LoansPage() {
                       className="h-full rounded-full"
                       style={{
                         width: `${pct}%`,
-                        background: l.color,
+                        background: 'var(--color-primary)',
                         transition: 'width 700ms cubic-bezier(0.16, 1, 0.3, 1)',
                       }}
                     />
                   </div>
                   <div
                     className="mt-1.5 flex items-baseline justify-between tnum"
-                    style={{ fontSize: 11, color: 'var(--color-text-3)' }}
+                    style={{ fontSize: 'var(--text-xxs)', color: 'var(--color-text-3)' }}
                   >
                     <span>
-                      <span style={{ color: l.color, fontWeight: 800 }}>{fmt(paid)}</span>
+                      <span style={{ color: 'var(--color-text-1)', fontWeight: 600 }}>
+                        {fmt(paid)}
+                      </span>
                       {' / '}
                       {fmt(l.principal)}원
                     </span>
-                    <span style={{ color: l.color, fontWeight: 800 }}>{pct}% 상환</span>
+                    <span style={{ color: 'var(--color-text-1)', fontWeight: 600 }}>
+                      {pct}% 상환
+                    </span>
                   </div>
                 </button>
               );
@@ -254,7 +247,7 @@ export default function LoansPage() {
             borderColor: 'var(--color-gray-300)',
             color: 'var(--color-text-2)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           + 대출 추가
@@ -320,7 +313,6 @@ function LoanEditor({
   // 대표 차입금: no rate, no term, no auto payment — it is repaid on 정산.
   const owner = isOwnerLoanDebt(draft);
   const computed = computeMonthlyPayment(draft.principal, draft.rate, draft.termMonths);
-  const monthly = draft.monthlyPayment ?? computed;
   const every = paymentEvery(draft);
   // A fixed monthly figure only describes a plain monthly loan; with a grace
   // period or a quarterly schedule the payment is worked out per due date.
@@ -356,7 +348,7 @@ function LoanEditor({
     <Sheet open onClose={onCancel} keep={draft !== loan}>
       <h2
         className="mb-4 flex items-center gap-2"
-        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 700 }}
       >
         {isNew ? '대출 추가' : '대출 편집'}
         {!isNew && !owner && termsMissing(draft) && <MissingChip />}
@@ -371,7 +363,7 @@ function LoanEditor({
         />
       </Field>
 
-      <Field label="이름 *">
+      <Field label="이름" required>
         <input
           value={draft.name}
           onChange={(e) => setDraft({ ...draft, name: e.target.value })}
@@ -409,7 +401,9 @@ function LoanEditor({
           className="tap mb-3 flex w-full items-center justify-between rounded-xl px-4 py-3"
           style={{ background: 'var(--color-gray-100)' }}
         >
-          <span style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}>
+          <span
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+          >
             대표 차입금 (대표에게 빌린 돈)
           </span>
           <SmallSwitch on={owner} />
@@ -417,7 +411,7 @@ function LoanEditor({
       )}
 
       <div className="grid grid-cols-2 gap-2">
-        <Field label="원금 *">
+        <Field label="원금" required>
           <NumInput
             value={draft.principal}
             // 잔액 follows 원금 until it is given its own value.
@@ -475,7 +469,7 @@ function LoanEditor({
           setDraft={setDraft}
           every={every}
           plain={plain}
-          monthly={monthly}
+          computed={computed}
           due={due}
           accounts={accounts}
           askLink={!!loan.linkedAccountId && !accounts.some((a) => a.id === loan.linkedAccountId)}
@@ -492,9 +486,9 @@ function LoanEditor({
             className="tap h-12 rounded-xl px-4"
             style={{
               background: 'var(--color-danger-soft)',
-              color: 'var(--color-danger)',
+              color: 'var(--color-danger-ink)',
               fontSize: 'var(--text-sm)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             삭제
@@ -508,7 +502,7 @@ function LoanEditor({
             background: 'var(--color-gray-100)',
             color: 'var(--color-text-1)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           취소
@@ -522,7 +516,7 @@ function LoanEditor({
             background: valid ? 'var(--color-primary)' : 'var(--color-gray-200)',
             color: valid ? '#fff' : 'var(--color-text-4)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           저장
@@ -538,7 +532,7 @@ function BankTerms({
   setDraft,
   every,
   plain,
-  monthly,
+  computed,
   due,
   accounts,
   askLink,
@@ -547,7 +541,8 @@ function BankTerms({
   setDraft: (l: Loan) => void;
   every: number;
   plain: boolean;
-  monthly: number;
+  /** 원리금균등: what it pays when nothing is typed. */
+  computed: number;
   due: ReturnType<typeof nextLoanDue>;
   accounts: ReturnType<typeof useAccounts>['accounts'];
   /** The loan came with an 출금 계좌 to choose again: the field stays while it is edited. */
@@ -583,10 +578,11 @@ function BankTerms({
                 }
                 className="tap rounded-xl py-3"
                 style={{
-                  background: sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                  color: sel ? '#fff' : 'var(--color-text-2)',
-                  fontSize: 13,
-                  fontWeight: 700,
+                  background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                  color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                  boxShadow: sel ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
+                  fontSize: 'var(--text-sm)',
+                  fontWeight: 600,
                 }}
               >
                 {label}
@@ -643,9 +639,10 @@ function BankTerms({
 
       {plain ? (
         // Editable: 원리금균등 by default, but an interest-only loan pays just the interest.
-        <Field label={draft.monthlyPayment === undefined ? '월 상환액 (원리금균등)' : '월 상환액'}>
+        <Field label="월 상환액">
           <NumInput
-            value={monthly}
+            value={draft.monthlyPayment ?? 0}
+            placeholder={computed > 0 ? `${fmt(computed)} (원리금균등)` : '0'}
             onChange={(n) => setDraft({ ...draft, monthlyPayment: n > 0 ? n : undefined })}
           />
         </Field>
@@ -655,16 +652,28 @@ function BankTerms({
             className="mb-3 flex items-baseline justify-between rounded-xl px-4 py-3"
             style={{ background: 'var(--color-gray-100)' }}
           >
-            <span style={{ color: 'var(--color-text-2)', fontSize: 13, fontWeight: 600 }}>
+            <span
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
+            >
               {due.date.getMonth() + 1}월 {due.date.getDate()}일 납부
             </span>
             <span className="tnum text-right">
-              <span style={{ color: 'var(--color-text-1)', fontSize: 15, fontWeight: 800 }}>
+              <span
+                style={{
+                  color: 'var(--color-text-1)',
+                  fontSize: 'var(--text-base)',
+                  fontWeight: 700,
+                }}
+              >
                 {fmt(due.interest + due.principal)}원
               </span>
               <span
                 className="block"
-                style={{ color: 'var(--color-text-3)', fontSize: 11, fontWeight: 600 }}
+                style={{
+                  color: 'var(--color-text-3)',
+                  fontSize: 'var(--text-xxs)',
+                  fontWeight: 500,
+                }}
               >
                 이자 {fmt(due.interest)}
                 {due.principal > 0 ? ` · 원금 ${fmt(due.principal)}` : ''}
@@ -699,7 +708,9 @@ function BankTerms({
           style={{ background: 'var(--color-gray-100)' }}
         >
           <div className="text-left">
-            <p style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}>
+            <p
+              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+            >
               납부일에 자동 기록
             </p>
           </div>
@@ -712,7 +723,9 @@ function BankTerms({
           <Field label="출금 계좌">
             <div className="flex gap-2 overflow-x-auto pb-1">
               {accounts.length === 0 ? (
-                <p style={{ color: 'var(--color-text-3)', fontSize: 12 }}>계좌 없음</p>
+                <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}>
+                  계좌 없음
+                </p>
               ) : (
                 accounts.map((a) => {
                   const sel = draft.linkedAccountId === a.id;
@@ -721,11 +734,11 @@ function BankTerms({
                       key={a.id}
                       type="button"
                       onClick={() => setDraft({ ...draft, linkedAccountId: a.id })}
-                      className="tap shrink-0 rounded-2xl px-4 py-2 text-[13px] font-semibold"
+                      className="tap shrink-0 rounded-2xl px-4 py-2 text-sm font-medium"
                       style={{
-                        background: sel ? `${a.color}22` : 'var(--color-gray-100)',
-                        color: sel ? a.color : 'var(--color-text-2)',
-                        border: `1.5px solid ${sel ? a.color : 'transparent'}`,
+                        background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                        color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                        border: `1.5px solid ${sel ? 'var(--color-primary)' : 'transparent'}`,
                       }}
                     >
                       {a.name}
@@ -735,7 +748,10 @@ function BankTerms({
               )}
             </div>
             {relink && (
-              <p className="mt-1.5 text-xs font-bold" style={{ color: 'var(--color-danger)' }}>
+              <p
+                className="mt-1.5 text-xs font-semibold"
+                style={{ color: 'var(--color-danger-ink)' }}
+              >
                 연결 계좌를 다시 골라 주세요
               </p>
             )}
@@ -757,8 +773,8 @@ function MissingChip({ label = '조건 미입력' }: { label?: string }) {
       style={{
         background: 'var(--color-gray-100)',
         color: 'var(--color-text-2)',
-        fontSize: 10,
-        fontWeight: 800,
+        fontSize: 'var(--text-xxs)',
+        fontWeight: 700,
       }}
     >
       {label}
@@ -768,7 +784,7 @@ function MissingChip({ label = '조건 미입력' }: { label?: string }) {
 
 const SHOWN = 12;
 const shortDate = (d: Date) =>
-  `${String(d.getFullYear()).slice(2)}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
+  `${String(d.getFullYear()).slice(2)}/${d.getMonth() + 1}/${d.getDate()}`;
 
 /** 상환 일정 from the terms as edited: 날짜 · 이자 · 원금 · 잔액, the first 12 and then all. */
 function ScheduleTable({ loan }: { loan: Loan }) {
@@ -783,12 +799,12 @@ function ScheduleTable({ loan }: { loan: Loan }) {
   return (
     <div className="mb-3">
       <div className="mb-1.5 flex items-baseline justify-between">
-        <span style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}>
+        <span style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}>
           상환 일정
         </span>
         <span
           className="tnum"
-          style={{ color: 'var(--color-text-3)', fontSize: 11, fontWeight: 600 }}
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}
         >
           {ends ? `${rows.length}회 · 이자 ${fmt(interest)}원` : '완납 —'}
         </span>
@@ -796,7 +812,7 @@ function ScheduleTable({ loan }: { loan: Loan }) {
       <div className="rounded-xl px-3 py-2" style={{ background: 'var(--color-gray-100)' }}>
         <div
           className="grid grid-cols-[auto_1fr_1fr_1fr] gap-x-3 pb-1.5"
-          style={{ color: 'var(--color-text-3)', fontSize: 11, fontWeight: 700 }}
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}
         >
           <span>날짜</span>
           <span className="text-right">이자</span>
@@ -810,8 +826,8 @@ function ScheduleTable({ loan }: { loan: Loan }) {
             style={{
               borderTop: '1px solid var(--color-divider)',
               color: 'var(--color-text-1)',
-              fontSize: 12,
-              fontWeight: 600,
+              fontSize: 'var(--text-xs)',
+              fontWeight: 500,
             }}
           >
             <span className="tnum" style={{ color: 'var(--color-text-2)' }}>
@@ -828,29 +844,11 @@ function ScheduleTable({ loan }: { loan: Loan }) {
           type="button"
           onClick={() => setAll(!all)}
           className="tap mt-1.5 w-full rounded-xl py-2.5"
-          style={{ color: 'var(--color-primary)', fontSize: 13, fontWeight: 700 }}
+          style={{ color: 'var(--color-primary-ink)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
         >
           {all ? '접기' : `전체 ${rows.length}회`}
         </button>
       )}
-    </div>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="mb-3">
-      <label
-        className="mb-1.5 block"
-        style={{
-          color: 'var(--color-text-2)',
-          fontSize: 'var(--text-sm)',
-          fontWeight: 600,
-        }}
-      >
-        {label}
-      </label>
-      {children}
     </div>
   );
 }
@@ -890,8 +888,10 @@ function NumInput({
   value,
   onChange,
   step,
+  placeholder = '0',
 }: {
   value: number;
+  placeholder?: string;
   onChange: (n: number) => void;
   step?: string;
 }) {
@@ -913,16 +913,10 @@ function NumInput({
     );
   }
   return (
-    <input
-      type="text"
-      inputMode="numeric"
-      pattern="[0-9]*"
+    <WonInput
       value={value || ''}
-      onChange={(e) => {
-        const raw = e.target.value.replace(/[^0-9]/g, '');
-        onChange(Number(raw) || 0);
-      }}
-      placeholder="0"
+      onValue={(v) => onChange(Number(v))}
+      placeholder={placeholder}
       className="tnum h-12 w-full rounded-xl px-4 outline-none"
       style={{
         background: 'var(--color-gray-100)',

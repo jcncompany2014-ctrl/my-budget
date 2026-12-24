@@ -3,7 +3,9 @@ import { DEPRECIATION_YEARS, type PnlMonth } from '@/lib/biz-pnl';
 import { fmtShort } from '@/lib/format';
 import { isOwnerLoanReceivable, type OwnerOwed } from '@/lib/owner-ledger';
 import { type Currency, fxRateToKRW, type Quote, type QuoteId } from '@/lib/quotes';
+import type { TaxpayerType } from '@/lib/taxpayer';
 import type { Account, Investment, LineOfCredit, Loan, RecurringItem } from '@/lib/types';
+import { vatOf } from '@/lib/vat';
 
 type Quotes = Partial<Record<QuoteId, Quote>>;
 
@@ -122,14 +124,15 @@ export const depositStartsBlank = (
  * Book value of the business's 설비 (biz_capex) on `today`: each month's
  * purchases less straight-line depreciation over `years` — the estimate the
  * 종소세 tab charges (depreciationIn): cost ÷ (years × 12) for every month
- * owned, from the month of purchase, this month included.
+ * owned, from the month of purchase, this month included. A 일반과세자's 설비
+ * counts without its 부가세, which the return gives back.
  */
 export function equipmentValue(
   months: ReadonlyMap<string, Pick<PnlMonth, 'capex'>>,
   today: Date,
-  years = DEPRECIATION_YEARS,
+  taxpayer: TaxpayerType,
 ): number {
-  const life = years * 12;
+  const life = DEPRECIATION_YEARS * 12;
   const now = today.getFullYear() * 12 + today.getMonth();
   let total = 0;
   for (const [key, m] of months) {
@@ -138,7 +141,8 @@ export function equipmentValue(
     const start = y * 12 + (mo - 1);
     if (start > now) continue;
     const used = Math.min(life, now - start + 1);
-    total += m.capex * (1 - used / life);
+    const cost = taxpayer === 'simplified' ? m.capex : m.capex - vatOf(m.capex);
+    total += cost * (1 - used / life);
   }
   return Math.round(total);
 }

@@ -82,11 +82,14 @@ describe('business cash forecast', () => {
     const f = run();
     // 4,000,000 after 12/30; 1/10 임대료 takes it to 3,000,000 < 3,700,000.
     expect(f.firstBelowBuffer).toEqual({ date: '2027-01-10', balance: 3_000_000, cause: '임대료' });
-    expect(dipLine(f, 3_700_000)).toEqual({ text: '1/10 임대료 뒤 300만', danger: true });
+    expect(dipLine(f, 3_700_000)).toEqual({
+      text: '1/10 임대료 나가면 300만 남아요',
+      danger: true,
+    });
     // Already under the buffer: the line is about going under zero.
     const low = run({ accounts: [acc({ id: 'ibk', balance: 1_200_000, main: true })] });
     expect(low.firstBelowZero).toMatchObject({ date: '2026-12-15', cause: '관리비' });
-    expect(dipLine(low, 3_700_000).text).toBe('12/15 관리비 뒤 −10만');
+    expect(dipLine(low, 3_700_000).text).toBe('12/15 관리비 나가면 10만 모자라요');
   });
 
   it('skips what has been posted, cancelled or bundled, and assumes no money in', () => {
@@ -223,7 +226,7 @@ describe('business cash forecast', () => {
     };
     const f = run({ recurring: [], tx: [sales] });
     expect(f.events).toEqual([
-      expect.objectContaining({ date: '2027-01-25', amount: -1_000_000, kind: 'vat' }),
+      expect.objectContaining({ date: '2027-01-25', amount: -1_000_000, kind: 'tax' }),
     ]);
     const prepaid = run({ recurring: [], tx: [sales], vatPrepaid: { '2026-2': 400_000 } });
     expect(prepaid.events[0].amount).toBe(-600_000);

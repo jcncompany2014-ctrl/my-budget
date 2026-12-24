@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { slashDay } from '@/lib/dates';
 import {
   ageLabel,
   byAge,
@@ -10,7 +11,6 @@ import {
   receivableLine,
   receivableSummary,
   repayProblem,
-  shortDay,
 } from '@/lib/receivables';
 import type { Account, Transaction } from '@/lib/types';
 
@@ -147,28 +147,26 @@ describe('receivable lines', () => {
   it('says when it started and when it was last repaid', () => {
     const base = { account: friend('a', 1), months: 18 };
     expect(receivableLine({ ...base, since: '2025-06-20', lastRepaid: null }, today)).toBe(
-      '2025.06부터 · 상환 없음',
+      '2025년 6월부터 · 상환 없음',
     );
     expect(receivableLine({ ...base, since: '2025-06-20', lastRepaid: '2026-12-20' }, today)).toBe(
-      '2025.06부터 · 마지막 상환 12.20',
+      '2025년 6월부터 · 마지막 상환 12/20',
     );
     expect(receivableLine({ ...base, since: null, lastRepaid: '2025-03-02' }, today)).toBe(
-      '날짜 없음 · 마지막 상환 2025.3.2',
+      '날짜 없음 · 마지막 상환 25/3/2',
     );
   });
 
   it('shows the last check and the promised day', () => {
-    expect(shortDay('2026-11-14', today)).toBe('11.14');
-    expect(checkedLine(new Date(2026, 10, 14, 15).toISOString(), today)).toBe('확인 11.14');
+    expect(slashDay('2026-11-14', today)).toBe('11/14');
+    expect(checkedLine(new Date(2026, 10, 14, 15).toISOString(), today)).toBe('확인 11/14');
     expect(checkedLine(undefined, today)).toBeNull();
-    expect(promiseLine(friend('a', 100, { promisedAt: '2027-01-31' }), today)).toBe(
-      '약속 2027.1.31',
-    );
+    expect(promiseLine(friend('a', 100, { promisedAt: '2027-01-31' }), today)).toBe('약속 1/31');
     expect(promiseLine(friend('a', 100, { promisedAt: '2026-11-30' }), today)).toBe(
-      '약속 11.30 지남',
+      '약속 11/30 지남',
     );
     // Paid back: no longer late.
-    expect(promiseLine(friend('a', 0, { promisedAt: '2026-11-30' }), today)).toBe('약속 11.30');
+    expect(promiseLine(friend('a', 0, { promisedAt: '2026-11-30' }), today)).toBe('약속 11/30');
     expect(promiseLine(friend('a', 100), today)).toBeNull();
   });
 });

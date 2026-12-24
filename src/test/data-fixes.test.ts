@@ -67,6 +67,8 @@ describe('runDataFixes', () => {
     expect(read()).toEqual([]);
     expect(JSON.parse(window.localStorage.getItem('asset/data-fixes/v1') ?? '[]')).toEqual([
       '2026-11-14-opening-reimburse-as-debt',
+      '2026-12-24-refund-to-its-spending',
+      '2026-12-24-business-cancel-is-not-sales',
     ]);
   });
 });

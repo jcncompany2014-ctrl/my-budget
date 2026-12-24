@@ -1,13 +1,16 @@
 'use client';
 
+import { ChevronLeft } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import CategoryIcon from '@/components/icons/CategoryIcon';
 import { SkeletonHome } from '@/components/Skeleton';
 import { useToast } from '@/components/Toast';
+import Segmented from '@/components/ui/Segmented';
 import Sheet from '@/components/ui/Sheet';
+import WonInput from '@/components/ui/WonInput';
 import { useAccounts } from '@/lib/accounts';
-import { CATEGORIES, expenseCategoriesByScope, incomeCategoriesByScope } from '@/lib/categories';
+import { CATEGORIES, categoriesForRow, expenseCategoriesByScope } from '@/lib/categories';
 import { localDayKey, localTimeHHMM } from '@/lib/dates';
 import { fmt } from '@/lib/format';
 import { useAllTransactions } from '@/lib/storage';
@@ -59,7 +62,7 @@ function EditTxPage() {
 
   const scope: Scope = item?.scope ?? 'personal';
   const expenseList = useMemo(() => expenseCategoriesByScope(scope), [scope]);
-  const incomeList = useMemo(() => incomeCategoriesByScope(scope), [scope]);
+  const incomeList = useMemo(() => categoriesForRow(1, scope), [scope]);
   const cats = type === 'expense' ? expenseList : incomeList;
 
   if (!ready) {
@@ -69,13 +72,13 @@ function EditTxPage() {
   if (!item) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center px-6 text-center">
-        <p className="mb-2 text-lg font-bold" style={{ color: 'var(--color-text-1)' }}>
+        <p className="mb-2 text-lg font-semibold" style={{ color: 'var(--color-text-1)' }}>
           거래를 찾을 수 없어요
         </p>
         <button
           type="button"
           onClick={() => router.replace('/')}
-          className="tap rounded-2xl px-5 py-3 text-sm font-bold"
+          className="tap rounded-2xl px-5 py-3 text-sm font-semibold"
           style={{ background: 'var(--color-primary)', color: '#fff' }}
         >
           홈으로
@@ -93,6 +96,8 @@ function EditTxPage() {
   const totalSplit = splits.reduce((s, x) => s + Math.abs(x.amount), 0);
   const numericAbs = Math.abs(Number(amount) || 0);
   const splitsRemainder = numericAbs - totalSplit;
+  // What the last part would have to be for the parts to add up again.
+  const lastSplit = Math.abs(splits.at(-1)?.amount ?? 0) + splitsRemainder;
   const valid =
     Number(amount) > 0 &&
     cat !== '' &&
@@ -122,64 +127,35 @@ function EditTxPage() {
 
   return (
     <div className="flex min-h-dvh flex-col" style={{ background: 'var(--color-card)' }}>
-      <header className="flex items-center justify-between px-3 pt-3">
+      <header className="flex items-center gap-1 px-2 pt-3">
         <button
           type="button"
           onClick={() => router.back()}
-          className="tap rounded-full px-3 py-2 text-sm font-semibold"
-          style={{ color: 'var(--color-text-3)' }}
+          aria-label="뒤로"
+          className="tap flex h-10 w-10 items-center justify-center rounded-full"
+          style={{ color: 'var(--color-text-1)' }}
         >
-          취소
+          <ChevronLeft size={24} strokeWidth={2.2} />
         </button>
-        <h1 className="text-base font-bold" style={{ color: 'var(--color-text-1)' }}>
+        <h1 style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}>
           거래 편집
         </h1>
-        <button
-          type="button"
-          disabled={!valid}
-          onClick={submit}
-          className="tap rounded-full px-3 py-2 text-sm font-bold disabled:opacity-40"
-          style={{ color: 'var(--color-primary)' }}
-        >
-          저장
-        </button>
       </header>
 
       {!isLeg && (
         <section className="px-4 pb-3 pt-4">
-          <div
-            className="flex rounded-full p-[3px]"
-            style={{ background: 'var(--color-gray-100)' }}
-          >
-            {(['expense', 'income'] as const).map((k) => {
-              const sel = type === k;
-              return (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => {
-                    setType(k);
-                    const list = k === 'expense' ? expenseList : incomeList;
-                    if (!list.find((c) => c.id === cat)) setCat(list[0]?.id ?? '');
-                  }}
-                  className="tap flex-1 rounded-full py-2 text-[13px] font-bold"
-                  style={{
-                    background: sel ? 'var(--color-card)' : 'transparent',
-                    color: sel ? 'var(--color-text-1)' : 'var(--color-text-3)',
-                    boxShadow: sel ? '0 1px 2px rgba(0,0,0,0.08)' : 'none',
-                  }}
-                >
-                  {scope === 'business'
-                    ? k === 'expense'
-                      ? '비용'
-                      : '매출'
-                    : k === 'expense'
-                      ? '지출'
-                      : '수입'}
-                </button>
-              );
-            })}
-          </div>
+          <Segmented<'expense' | 'income'>
+            options={[
+              ['expense', scope === 'business' ? '비용' : '지출'],
+              ['income', scope === 'business' ? '매출' : '수입'],
+            ]}
+            value={type}
+            onChange={(k) => {
+              setType(k);
+              const list = k === 'expense' ? expenseList : incomeList;
+              if (!list.find((c) => c.id === cat)) setCat(list[0]?.id ?? '');
+            }}
+          />
         </section>
       )}
 
@@ -188,24 +164,17 @@ function EditTxPage() {
           className="flex items-baseline gap-2 rounded-xl px-4 py-3"
           style={{ background: 'var(--color-gray-100)' }}
         >
-          <input
-            type="number"
-            inputMode="numeric"
+          <WonInput
             value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+            onValue={setAmount}
             placeholder="0"
-            className="tnum w-full bg-transparent text-2xl font-extrabold tracking-tight outline-none"
+            className="tnum w-full bg-transparent text-2xl font-bold tracking-tight outline-none"
             style={{ color: 'var(--color-text-1)' }}
           />
-          <span className="text-base font-semibold" style={{ color: 'var(--color-text-3)' }}>
+          <span className="text-base font-medium" style={{ color: 'var(--color-text-3)' }}>
             원
           </span>
         </div>
-        {Number(amount) > 0 && (
-          <p className="mt-1 text-[11px]" style={{ color: 'var(--color-text-3)' }}>
-            {fmt(Number(amount))}원
-          </p>
-        )}
       </Field>
 
       {!isLeg && (
@@ -220,14 +189,14 @@ function EditTxPage() {
                   onClick={() => setCat(c.id)}
                   className="tap flex flex-col items-center gap-1.5 rounded-2xl px-1 py-3"
                   style={{
-                    background: sel ? `${c.color}1f` : 'var(--color-gray-100)',
-                    border: `2px solid ${sel ? c.color : 'transparent'}`,
+                    background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                    border: `2px solid ${sel ? 'var(--color-primary)' : 'transparent'}`,
                   }}
                 >
                   <CategoryIcon catId={c.id} size={28} />
                   <span
-                    className="text-[11px] font-semibold"
-                    style={{ color: sel ? c.color : 'var(--color-text-2)' }}
+                    className="text-xxs font-medium"
+                    style={{ color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)' }}
                   >
                     {c.name}
                   </span>
@@ -245,7 +214,7 @@ function EditTxPage() {
           onKeyDown={submitOnEnter}
           enterKeyHint="done"
           placeholder="이름"
-          className="h-12 w-full rounded-xl px-4 text-[15px] font-medium outline-none"
+          className="h-12 w-full rounded-xl px-4 text-base font-medium outline-none"
           style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
         />
       </Field>
@@ -257,7 +226,7 @@ function EditTxPage() {
           onKeyDown={submitOnEnter}
           enterKeyHint="done"
           placeholder="메모"
-          className="h-12 w-full rounded-xl px-4 text-[15px] font-medium outline-none"
+          className="h-12 w-full rounded-xl px-4 text-base font-medium outline-none"
           style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
         />
       </Field>
@@ -271,11 +240,11 @@ function EditTxPage() {
                 key={a.id}
                 type="button"
                 onClick={() => setAccId(a.id)}
-                className="tap shrink-0 rounded-2xl px-4 py-2 text-[13px] font-semibold"
+                className="tap shrink-0 rounded-2xl px-4 py-2 text-sm font-medium"
                 style={{
-                  background: sel ? `${a.color}22` : 'var(--color-gray-100)',
-                  color: sel ? a.color : 'var(--color-text-2)',
-                  border: `1.5px solid ${sel ? a.color : 'transparent'}`,
+                  background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                  color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                  border: `1.5px solid ${sel ? 'var(--color-primary)' : 'transparent'}`,
                 }}
               >
                 {a.name}
@@ -294,7 +263,7 @@ function EditTxPage() {
             style={{ background: 'var(--color-gray-100)' }}
           >
             <span
-              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
             >
               {splits.length === 0 ? '단일 카테고리' : `${splits.length}개로 분할`}
             </span>
@@ -307,6 +276,41 @@ function EditTxPage() {
               </span>
             )}
           </button>
+          {splits.length > 0 && numericAbs > 0 && splitsRemainder !== 0 && (
+            <div className="mt-1.5 flex items-center justify-between gap-2 px-1">
+              <p
+                className="tnum"
+                style={{
+                  color: 'var(--color-danger-ink)',
+                  fontSize: 'var(--text-xs)',
+                  fontWeight: 600,
+                }}
+              >
+                분할 합계가 {fmt(splitsRemainder)}원 {splitsRemainder > 0 ? '모자라요' : '넘어요'}
+              </p>
+              {lastSplit > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSplits(
+                      splits.map((s, i) =>
+                        i === splits.length - 1 ? { ...s, amount: lastSplit } : s,
+                      ),
+                    )
+                  }
+                  className="tap shrink-0 rounded-full px-3 py-1.5"
+                  style={{
+                    background: 'var(--color-primary-soft)',
+                    color: 'var(--color-primary-ink)',
+                    fontSize: 'var(--text-xs)',
+                    fontWeight: 600,
+                  }}
+                >
+                  마지막 항목에 맞추기
+                </button>
+              )}
+            </div>
+          )}
         </Field>
       )}
 
@@ -316,14 +320,14 @@ function EditTxPage() {
             type="date"
             value={date}
             onChange={(e) => setDate(e.target.value)}
-            className="h-12 w-full rounded-xl px-4 text-[15px] font-medium outline-none"
+            className="h-12 w-full rounded-xl px-4 text-base font-medium outline-none"
             style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
           />
           <input
             type="time"
             value={time}
             onChange={(e) => setTime(e.target.value)}
-            className="h-12 w-full rounded-xl px-4 text-[15px] font-medium outline-none"
+            className="h-12 w-full rounded-xl px-4 text-base font-medium outline-none"
             style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
           />
         </div>
@@ -341,17 +345,9 @@ function EditTxPage() {
       >
         <button
           type="button"
-          onClick={() => router.back()}
-          className="tap h-14 w-20 rounded-2xl text-base font-bold"
-          style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
-        >
-          취소
-        </button>
-        <button
-          type="button"
           disabled={!valid}
           onClick={submit}
-          className="tap h-14 flex-1 rounded-2xl text-base font-bold"
+          className="tap h-14 flex-1 rounded-2xl text-base font-semibold"
           style={{
             background: valid ? 'var(--color-primary)' : 'var(--color-gray-200)',
             color: valid ? '#fff' : 'var(--color-text-4)',
@@ -377,7 +373,7 @@ function EditTxPage() {
             background: 'var(--color-primary)',
             color: '#fff',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           완료
@@ -420,20 +416,20 @@ function SplitsEditor({
       <div className="mb-3 rounded-xl p-3" style={{ background: 'var(--color-gray-50)' }}>
         <div className="flex items-baseline justify-between">
           <span
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}
           >
             거래 총액
           </span>
           <span
             className="tnum"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 600 }}
           >
             {fmt(totalAmount)}원
           </span>
         </div>
         <div className="mt-1 flex items-baseline justify-between">
           <span
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}
           >
             잔여
           </span>
@@ -442,12 +438,12 @@ function SplitsEditor({
             style={{
               color:
                 remainder === 0
-                  ? 'var(--color-primary)'
+                  ? 'var(--color-primary-ink)'
                   : remainder < 0
-                    ? 'var(--color-danger)'
+                    ? 'var(--color-danger-ink)'
                     : 'var(--color-text-2)',
               fontSize: 'var(--text-sm)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             {remainder >= 0 ? '' : '−'}
@@ -470,7 +466,7 @@ function SplitsEditor({
                     background: 'var(--color-card)',
                     color: 'var(--color-text-1)',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 600,
+                    fontWeight: 500,
                   }}
                 >
                   {cats.map((cc) => (
@@ -479,25 +475,26 @@ function SplitsEditor({
                     </option>
                   ))}
                 </select>
-                <input
-                  type="number"
-                  inputMode="numeric"
+                <WonInput
                   value={s.amount || ''}
-                  onChange={(e) => update(i, { amount: Number(e.target.value) || 0 })}
+                  onValue={(v) => update(i, { amount: Number(v) })}
                   placeholder="0"
                   className="tnum w-24 rounded-lg px-2 py-2 text-right outline-none"
                   style={{
                     background: 'var(--color-card)',
                     color: 'var(--color-text-1)',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 600,
+                    fontWeight: 500,
                   }}
                 />
                 <button
                   type="button"
                   onClick={() => remove(i)}
                   className="tap flex h-8 w-8 items-center justify-center rounded-full"
-                  style={{ background: 'var(--color-danger-soft)', color: 'var(--color-danger)' }}
+                  style={{
+                    background: 'var(--color-danger-soft)',
+                    color: 'var(--color-danger-ink)',
+                  }}
                   aria-label="삭제"
                 >
                   ×
@@ -530,7 +527,7 @@ function SplitsEditor({
           borderColor: 'var(--color-gray-300)',
           color: 'var(--color-text-2)',
           fontSize: 'var(--text-xs)',
-          fontWeight: 700,
+          fontWeight: 600,
         }}
       >
         + 분할 항목 추가
@@ -539,9 +536,9 @@ function SplitsEditor({
       {splits.length > 0 && !valid && (
         <p
           className="mt-2"
-          style={{ color: 'var(--color-danger)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}
+          style={{ color: 'var(--color-danger-ink)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}
         >
-          분할 합계가 거래 총액과 정확히 일치해야 저장돼요
+          분할 합계가 거래 금액과 같아야 저장돼요
         </p>
       )}
     </>
@@ -551,10 +548,7 @@ function SplitsEditor({
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <section className="px-4 pb-3">
-      <label
-        className="mb-2 block text-[13px] font-semibold"
-        style={{ color: 'var(--color-text-2)' }}
-      >
+      <label className="mb-2 block text-sm font-medium" style={{ color: 'var(--color-text-2)' }}>
         {label}
       </label>
       {children}

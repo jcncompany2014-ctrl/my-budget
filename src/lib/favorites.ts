@@ -11,19 +11,17 @@ import type { Account, Favorite, Scope, Transaction } from '@/lib/types';
 export const useFavorites = createListStore<Favorite>(KEYS.favorites);
 
 /**
- * The savings account a personal 저축 entry paid from `acc` moves into: the
- * entry is saved as a transfer into it, which a ★ can't replay. Undefined for
- * an ordinary entry.
+ * The savings accounts a personal 저축 entry paid from `acc` can move into: the
+ * entry is saved as a transfer into one, which a ★ can't replay. None for an
+ * ordinary entry.
  */
-export function savingsTransferTo(
+export function savingsTargets(
   accounts: readonly Account[],
   entry: { scope: Scope; type: 'expense' | 'income'; cat: string; acc: string },
-): Account | undefined {
-  if (entry.scope !== 'personal' || entry.type !== 'expense' || entry.cat !== 'saving') {
-    return undefined;
-  }
-  if (!accounts.some((a) => a.id === entry.acc)) return undefined;
-  return accounts.find((a) => a.scope === 'personal' && a.savingsTarget && a.id !== entry.acc);
+): Account[] {
+  if (entry.scope !== 'personal' || entry.type !== 'expense' || entry.cat !== 'saving') return [];
+  if (!accounts.some((a) => a.id === entry.acc)) return [];
+  return accounts.filter((a) => a.scope === 'personal' && a.savingsTarget && a.id !== entry.acc);
 }
 
 /**

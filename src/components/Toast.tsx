@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { haptics } from '@/lib/haptics';
 import { isFullscreenRoute } from '@/lib/nav';
+import { tint } from '@/lib/tint';
 
 type ToastVariant = 'success' | 'info' | 'error';
 
@@ -109,34 +110,36 @@ function ToastItem({
     return () => cancelAnimationFrame(r);
   }, []);
 
-  const tone =
+  // One quiet pill for every message; only the mark says how it went.
+  const mark =
     toast.variant === 'success'
-      ? { bg: 'var(--color-primary)', text: '#fff' }
+      ? 'var(--color-primary)'
       : toast.variant === 'error'
-        ? { bg: 'var(--color-danger)', text: '#fff' }
-        : { bg: 'var(--color-text-1)', text: 'var(--color-card)' };
+        ? 'var(--color-danger)'
+        : 'var(--color-gray-500)';
 
   const Icon = toast.variant === 'success' ? Check : toast.variant === 'error' ? AlertCircle : Info;
 
   return (
     <div
       // Only the action takes taps — the pill itself must not swallow what is under it.
-      className="flex items-center gap-2 rounded-full pl-2 pr-2 py-2 shadow-lg transition-all duration-300"
+      className="flex items-center gap-2 max-w-full rounded-2xl py-2 pl-3 pr-2 transition-all duration-200"
       style={{
-        background: tone.bg,
-        color: tone.text,
+        background: 'var(--color-text-1)',
+        color: 'var(--color-card)',
+        boxShadow: '0 6px 24px rgba(9, 12, 18, 0.18)',
         opacity: visible ? 1 : 0,
         transform: visible ? 'translateY(0)' : `translateY(${fromTop ? -10 : 10}px)`,
       }}
     >
       <span
         className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
-        style={{ background: 'rgba(255,255,255,0.22)', color: tone.text }}
+        style={{ background: mark, color: '#fff' }}
         aria-hidden
       >
         <Icon size={14} strokeWidth={3} />
       </span>
-      <span className="pl-0.5 pr-1" style={{ fontSize: 'var(--text-sm)', fontWeight: 700 }}>
+      <span className="min-w-0 py-1 pr-1.5" style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>
         {toast.message}
       </span>
       {toast.action && (
@@ -148,10 +151,10 @@ function ToastItem({
           }}
           className="tap pointer-events-auto rounded-full px-3.5 py-2"
           style={{
-            background: 'rgba(255,255,255,0.22)',
-            color: tone.text,
-            fontSize: 'var(--text-xs)',
-            fontWeight: 800,
+            background: tint('var(--color-card)', 18),
+            color: 'var(--color-card)',
+            fontSize: 'var(--text-sm)',
+            fontWeight: 600,
           }}
         >
           {toast.action.label}

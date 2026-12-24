@@ -1,11 +1,16 @@
 'use client';
 
-import { type LucideIcon, NotebookPen, Receipt } from 'lucide-react';
+import { ChevronRight, type LucideIcon, NotebookPen, Receipt } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo } from 'react';
 import TxRow from '@/components/TxRow';
 import { localDayKey, todayKey } from '@/lib/dates';
+import { tint } from '@/lib/tint';
+import { foldTransfers } from '@/lib/transfer-rows';
 import type { Transaction } from '@/lib/types';
+
+/** Rows on the card. */
+const SHOWN = 4;
 
 export function EmptyInline({
   icon: Icon,
@@ -24,13 +29,13 @@ export function EmptyInline({
       <span
         aria-hidden
         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
-        style={{ background: `${iconColor}1f`, color: iconColor }}
+        style={{ background: tint(iconColor), color: iconColor }}
       >
         <Icon size={18} strokeWidth={2.2} />
       </span>
       <p
         className="min-w-0 flex-1"
-        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
       >
         {title}
       </p>
@@ -40,9 +45,9 @@ export function EmptyInline({
           className="tap shrink-0 rounded-full px-3 py-1.5"
           style={{
             background: 'var(--color-primary-soft)',
-            color: 'var(--color-primary)',
+            color: 'var(--color-primary-ink)',
             fontSize: 'var(--text-xs)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           {cta.label}
@@ -61,37 +66,34 @@ export default function RecentTransactions({
 }) {
   // The store keeps entry order, not date order: a backdated row or one a
   // generator posted would sit on top. Rows dated ahead (planned) are left out.
-  const { recent, today } = useMemo(() => {
+  const { recent, into, today } = useMemo(() => {
     const end = new Date();
     end.setHours(23, 59, 59, 999);
     const limit = end.toISOString();
     const top: Transaction[] = [];
     for (const t of tx) {
       if (t.date > limit) continue;
-      if (top.length === 4 && t.date <= top[3].date) continue;
+      // Twice what is shown: a transfer's two rows fold into one below.
+      if (top.length === SHOWN * 2 && t.date <= top[top.length - 1].date) continue;
       let i = top.length;
       while (i > 0 && top[i - 1].date < t.date) i--;
       top.splice(i, 0, t);
-      if (top.length > 4) top.pop();
+      if (top.length > SHOWN * 2) top.pop();
     }
-    return { recent: top, today: todayKey() };
+    const folded = foldTransfers(top);
+    return { recent: folded.rows.slice(0, SHOWN), into: folded.into, today: todayKey() };
   }, [tx]);
   return (
-    <section className="px-5 pb-3 pt-1">
+    <section className="px-5 pb-3">
       <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
-        <div className="flex items-center justify-between px-5 pb-3 pt-5">
-          <p
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}
+        <Link href="/list" className="tap flex items-center justify-between px-5 pb-2 pt-5">
+          <span
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
           >
             {businessLabel ? '최근 거래' : '최근 내역'}
-          </p>
-          <Link
-            href="/list"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
-          >
-            전체보기 ›
-          </Link>
-        </div>
+          </span>
+          <ChevronRight size={16} strokeWidth={2.2} color="var(--color-text-3)" aria-hidden />
+        </Link>
         {tx.length === 0 ? (
           <div className="px-5 pb-5">
             <EmptyInline
@@ -102,15 +104,15 @@ export default function RecentTransactions({
           </div>
         ) : (
           <>
-            {recent.map((t, i, arr) => (
+            {recent.map((t) => (
               <TxRow
                 key={t.id}
                 tx={t}
+                into={into.get(t.id)}
                 showTime
                 showDate={localDayKey(t.date) !== today}
                 showAccount
                 compact
-                borderBottom={i < arr.length - 1}
               />
             ))}
             <div className="h-2" />

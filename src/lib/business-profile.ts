@@ -39,6 +39,8 @@ export type BusinessProfile = {
    * Subtracted from that period's return.
    */
   vatPrepaid?: Record<string, number>;
+  /** 카드매출 세액공제 is taken off the 부가세 (소비자 상대 업종 only — see lib/vat.ts). */
+  vatCardCredit?: boolean;
 };
 
 const DEFAULT: BusinessProfile = {

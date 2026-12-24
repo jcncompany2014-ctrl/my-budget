@@ -1140,6 +1140,14 @@ export const BRANDS: Brand[] = [
     match: ['카카오페이', 'kakaopay'],
   },
   {
+    id: 'kakaobank',
+    name: '카카오뱅크',
+    bg: '#FFE300',
+    fg: '#1E1E1E',
+    label: '카뱅',
+    match: ['카카오뱅크', 'kakaobank', '카뱅'],
+  },
+  {
     id: 'kakao',
     name: '카카오',
     bg: '#FFCD00',

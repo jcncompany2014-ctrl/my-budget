@@ -55,6 +55,7 @@ import {
 } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { CATEGORIES } from '@/lib/categories';
+import { tint } from '@/lib/tint';
 import { ICON_MAP } from '../ui/IconPicker';
 
 /**
@@ -173,7 +174,7 @@ export default function CategoryIcon({
           width: size,
           height: size,
           borderRadius: '50%',
-          background: `${color}1f`, // 12% alpha tint
+          background: tint(color), // 12% alpha tint
           color,
           display: 'flex',
           alignItems: 'center',
@@ -201,7 +202,7 @@ export default function CategoryIcon({
             width: size,
             height: size,
             borderRadius: '50%',
-            background: `${color}1f`,
+            background: tint(color),
             color,
             display: 'flex',
             alignItems: 'center',
@@ -222,7 +223,7 @@ export default function CategoryIcon({
           width: size,
           height: size,
           borderRadius: '50%',
-          background: `${color}1f`,
+          background: tint(color),
           color,
           display: 'flex',
           alignItems: 'center',
@@ -241,7 +242,7 @@ export default function CategoryIcon({
         width: size,
         height: size,
         borderRadius: '50%',
-        background: `${color}1f`,
+        background: tint(color),
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',

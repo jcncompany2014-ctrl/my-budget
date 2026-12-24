@@ -8,8 +8,9 @@ import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import Money from '@/components/Money';
 import { SkeletonHome } from '@/components/Skeleton';
 import TopBar from '@/components/TopBar';
-import Pill from '@/components/ui/Pill';
+import CardSection from '@/components/ui/CardSection';
 import Section from '@/components/ui/Section';
+import Segmented from '@/components/ui/Segmented';
 import { useAllAccounts } from '@/lib/accounts';
 import { type CashMonth, cashflowByMonth, cashNet, mmdd, type OwnerDebt } from '@/lib/biz-forecast';
 import { monthKeys } from '@/lib/biz-pnl';
@@ -65,9 +66,9 @@ export default function CashflowPage() {
 
   return (
     <>
-      <TopBar title="현금흐름" />
+      <TopBar back title="현금흐름" />
 
-      <Section topGap={4} bottomGap={4}>
+      <Section topGap={4} bottomGap={12}>
         <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
           <BufferSummary forecast={forecast} buffer={buffer} />
           {forecast.accounts.length > 0 && (
@@ -83,7 +84,7 @@ export default function CashflowPage() {
                   className="tnum mt-1"
                   style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
                 >
-                  입금 예정 {fmtShort(pendingIn)} · 들어오기 전이라 빠짐
+                  입금 예정 {fmtShort(pendingIn)} · 들어오면 더해져요
                 </p>
               )}
             </div>
@@ -91,60 +92,41 @@ export default function CashflowPage() {
         </div>
       </Section>
 
-      <Section title="나갈 돈 · 60일" right={<SubTotal value={outTotal} />}>
-        <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
+      <CardSection title="60일 안에 나갈 돈" right={<SubTotal value={outTotal} />} rows>
+        <div>
           {outs.length === 0 ? (
             <p
-              className="px-4 py-3.5"
+              className="px-5 py-3"
               style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)' }}
             >
               60일 안에 잡힌 지출 없음
             </p>
           ) : (
-            outs.map((e, i) => (
-              <div
-                key={e.id}
-                className="flex items-center gap-3 px-4 py-2.5"
-                style={{
-                  borderBottom: i < outs.length - 1 ? '1px solid var(--color-divider)' : 'none',
-                }}
-              >
-                <span
-                  className="tnum w-11 shrink-0"
-                  style={{
-                    color: 'var(--color-text-3)',
-                    fontSize: 'var(--text-xs)',
-                    fontWeight: 700,
-                  }}
-                >
-                  {mmdd(e.date)}
-                </span>
+            outs.map((e) => (
+              <div key={e.id} className="flex items-center gap-3 px-5 py-2.5">
                 <MerchantAvatar
                   merchant={e.name}
                   catId={e.cat ?? (e.kind === 'card' ? 'transfer' : 'biz_tax')}
-                  size={28}
+                  size={36}
                 />
-                <span
-                  className="min-w-0 flex-1 truncate"
-                  style={{
-                    color: 'var(--color-text-1)',
-                    fontSize: 'var(--text-sm)',
-                    fontWeight: 600,
-                  }}
-                >
-                  {e.name}
-                  {e.kind === 'vat' && (
-                    <span
-                      style={{
-                        color: 'var(--color-text-3)',
-                        fontSize: 'var(--text-xxs)',
-                        fontWeight: 700,
-                        marginLeft: 6,
-                      }}
-                    >
-                      추정
-                    </span>
-                  )}
+                <span className="min-w-0 flex-1">
+                  <span
+                    className="block truncate"
+                    style={{
+                      color: 'var(--color-text-1)',
+                      fontSize: 'var(--text-sm)',
+                      fontWeight: 500,
+                    }}
+                  >
+                    {e.name}
+                  </span>
+                  <span
+                    className="tnum block"
+                    style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+                  >
+                    {mmdd(e.date)}
+                    {e.kind === 'tax' ? ' · 추정' : ''}
+                  </span>
                 </span>
                 <Money
                   value={-e.amount}
@@ -152,7 +134,7 @@ export default function CashflowPage() {
                   style={{
                     color: 'var(--color-text-1)',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 />
               </div>
@@ -162,56 +144,54 @@ export default function CashflowPage() {
             <Link
               key={l.id}
               href="/settings/loans"
-              className="tap flex items-center gap-3 px-4 py-2.5"
-              style={{ borderTop: '1px solid var(--color-divider)' }}
+              className="tap flex min-h-11 items-center gap-3 px-5 py-2.5"
             >
               <span
-                className="min-w-0 flex-1 truncate"
+                className="min-w-0 flex-1 break-keep"
                 style={{
                   color: 'var(--color-text-3)',
                   fontSize: 'var(--text-xs)',
-                  fontWeight: 600,
+                  fontWeight: 500,
                 }}
               >
-                {l.name} · 조건 미입력 (빠짐)
+                {l.name} · 금리·납입일을 넣으면 잡혀요
               </span>
               <ChevronRight size={16} color="var(--color-text-4)" />
             </Link>
           ))}
         </div>
-      </Section>
+      </CardSection>
 
-      <Section
-        title="지난 현금흐름"
+      <CardSection
+        rows
+        title="지난 흐름"
         right={
-          <div className="flex gap-1">
-            {([3, 6, 12] as Period[]).map((p) => (
-              <Pill
-                key={p}
-                size="sm"
-                tone="primary"
-                active={period === p}
-                onClick={() => setPeriod(p)}
-              >
-                {p}개월
-              </Pill>
-            ))}
-          </div>
+          <Segmented<Period>
+            size="sm"
+            fit
+            options={[
+              [3, '3개월'],
+              [6, '6개월'],
+              [12, '12개월'],
+            ]}
+            value={period}
+            onChange={setPeriod}
+          />
         }
       >
-        <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
+        <div className="px-5 pb-4 pt-2">
           <div className="flex items-baseline justify-between">
             <span
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
             >
               {period}개월 순증감
             </span>
             <span
               className="tnum"
               style={{
-                color: cashNet(total) < 0 ? 'var(--color-danger)' : 'var(--color-text-1)',
+                color: cashNet(total) < 0 ? 'var(--color-danger-ink)' : 'var(--color-text-1)',
                 fontSize: 'var(--text-lg)',
-                fontWeight: 800,
+                fontWeight: 700,
               }}
             >
               {signed(cashNet(total))}
@@ -220,26 +200,21 @@ export default function CashflowPage() {
           <Flows m={total} />
         </div>
 
-        <div
-          className="mt-2 overflow-hidden rounded-2xl"
-          style={{ background: 'var(--color-card)' }}
-        >
-          {[...rows].reverse().map(({ key, m }, i, arr) => {
+        <div>
+          {[...rows].reverse().map(({ key, m }) => {
             const net = m ? cashNet(m) : 0;
             return (
               <div
                 key={key}
-                className="px-4 py-3"
-                style={{
-                  borderBottom: i < arr.length - 1 ? '1px solid var(--color-divider)' : 'none',
-                }}
+                className="px-5 py-3"
+                style={{ borderTop: '1px solid var(--color-divider)' }}
               >
                 <div className="flex items-baseline justify-between">
                   <span
                     style={{
                       color: 'var(--color-text-1)',
                       fontSize: 'var(--text-sm)',
-                      fontWeight: 700,
+                      fontWeight: 600,
                     }}
                   >
                     {Number(key.slice(5))}월
@@ -247,9 +222,9 @@ export default function CashflowPage() {
                   <span
                     className="tnum"
                     style={{
-                      color: net < 0 ? 'var(--color-danger)' : 'var(--color-text-1)',
+                      color: net < 0 ? 'var(--color-danger-ink)' : 'var(--color-text-1)',
                       fontSize: 'var(--text-sm)',
-                      fontWeight: 700,
+                      fontWeight: 600,
                     }}
                   >
                     {m ? signed(net) : '—'}
@@ -260,11 +235,11 @@ export default function CashflowPage() {
             );
           })}
         </div>
-      </Section>
+      </CardSection>
 
       <Section bottomGap={40}>
         <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}>
-          사업 통장 기준 · 대납은 대표 돈이라 빠져요
+          사업 통장 기준 · 대납 제외
         </p>
       </Section>
     </>
@@ -283,12 +258,12 @@ function OwedLine({ owed, cash }: { owed: OwnerDebt; cash: number }) {
   return (
     <Link href="/reimburse" className="tap block">
       <div className="flex items-baseline justify-between gap-3">
-        <span style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}>
+        <span style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}>
           대표에게 갚을 돈
         </span>
         <span
           className="tnum"
-          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 800 }}
+          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
         >
           −{fmtShort(owed.total)}
         </span>
@@ -307,7 +282,7 @@ function SubTotal({ value }: { value: number }) {
   return (
     <span
       className="tnum"
-      style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+      style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
     >
       합계 {fmtShort(value)}원
     </span>
@@ -336,31 +311,56 @@ function Flows({ m, compact }: { m: CashMonth; compact?: boolean }) {
     },
     { label: '이체', value: m.transfers, sub: '순액' },
   ];
+  // The period's own figures get a line each, so what they are made of is never cut off.
+  if (!compact) {
+    return (
+      <div className="mt-3 flex flex-col gap-2.5">
+        {items.map((it) => (
+          <div key={it.label} className="flex items-baseline gap-2">
+            <span
+              className="shrink-0"
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
+            >
+              {it.label}
+            </span>
+            <span
+              className="tnum min-w-0 flex-1 truncate"
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+            >
+              {it.sub}
+            </span>
+            <span
+              className="tnum shrink-0"
+              style={{
+                color: it.value < 0 ? 'var(--color-danger-ink)' : 'var(--color-text-1)',
+                fontSize: 'var(--text-sm)',
+                fontWeight: 600,
+              }}
+            >
+              {signed(it.value)}
+            </span>
+          </div>
+        ))}
+      </div>
+    );
+  }
   return (
-    <div className={`grid grid-cols-4 gap-2 ${compact ? 'mt-1.5' : 'mt-3'}`}>
+    <div className="mt-1.5 grid grid-cols-4 gap-2">
       {items.map((it) => (
         <div key={it.label} className="min-w-0">
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}>
+          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}>
             {it.label}
           </p>
           <p
             className="tnum truncate"
             style={{
-              color: it.value < 0 ? 'var(--color-danger)' : 'var(--color-text-1)',
-              fontSize: compact ? 'var(--text-xs)' : 'var(--text-sm)',
-              fontWeight: 700,
+              color: it.value < 0 ? 'var(--color-danger-ink)' : 'var(--color-text-1)',
+              fontSize: 'var(--text-xs)',
+              fontWeight: 600,
             }}
           >
             {signed(it.value)}
           </p>
-          {!compact && (
-            <p
-              className="tnum truncate"
-              style={{ color: 'var(--color-text-4)', fontSize: 'var(--text-xxs)' }}
-            >
-              {it.sub}
-            </p>
-          )}
         </div>
       ))}
     </div>

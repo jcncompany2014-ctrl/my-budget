@@ -196,19 +196,19 @@ export default function TransferPage() {
         <button
           type="button"
           onClick={() => router.back()}
-          className="tap rounded-full px-3 py-2 font-semibold"
+          className="tap rounded-full px-3 py-2 font-medium"
           style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)' }}
         >
           취소
         </button>
-        <h1 style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}>
+        <h1 style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 600 }}>
           계좌 이체
         </h1>
         <div className="w-12" />
       </header>
 
       <section className="px-6 pb-3 pt-5 text-center">
-        <p className="tnum text-[40px] font-extrabold tracking-tight">
+        <p className="tnum text-[40px] font-bold tracking-tight">
           {Number(amount) > 0 ? (
             <>
               <span style={{ color: 'var(--color-text-1)' }}>{fmt(Number(amount))}</span>
@@ -217,7 +217,7 @@ export default function TransferPage() {
               </span>
             </>
           ) : (
-            <span style={{ color: 'var(--color-text-4)' }}>0원</span>
+            <span style={{ color: 'var(--color-text-3)' }}>0원</span>
           )}
         </p>
         {/* Fixed height so the keypad does not jump when the tag appears. */}
@@ -234,9 +234,9 @@ export default function TransferPage() {
                     className="tap rounded-full px-2 py-0.5"
                     style={{
                       background: on ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
-                      color: on ? 'var(--color-primary)' : 'var(--color-text-3)',
+                      color: on ? 'var(--color-primary-ink)' : 'var(--color-text-3)',
                       fontSize: 'var(--text-xxs)',
-                      fontWeight: 700,
+                      fontWeight: 600,
                     }}
                   >
                     {TRANSFER_KIND_LABEL[k]}
@@ -248,9 +248,9 @@ export default function TransferPage() {
                   className="rounded-full px-2 py-0.5"
                   style={{
                     background: 'var(--color-primary-soft)',
-                    color: 'var(--color-primary)',
+                    color: 'var(--color-primary-ink)',
                     fontSize: 'var(--text-xxs)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   {TRANSFER_KIND_LABEL[kind]}
@@ -269,12 +269,13 @@ export default function TransferPage() {
                 type="button"
                 disabled={!p.from || !p.to}
                 onClick={() => applyPreset(p)}
-                className="tap shrink-0 rounded-full px-3 py-1.5 disabled:opacity-40"
+                className="tap h-9 shrink-0 rounded-full px-3.5 disabled:opacity-40"
                 style={{
-                  background: on ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                  color: on ? '#fff' : 'var(--color-text-2)',
+                  background: on ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                  color: on ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                  boxShadow: on ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                   fontSize: 'var(--text-xs)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 {TRANSFER_KIND_LABEL[p.kind]}
@@ -364,7 +365,7 @@ export default function TransferPage() {
           className="tap h-14 w-full rounded-2xl tracking-tight"
           style={{
             fontSize: 'var(--text-base)',
-            fontWeight: 700,
+            fontWeight: 600,
             background: valid ? 'var(--color-primary)' : 'var(--color-gray-200)',
             color: valid ? '#fff' : 'var(--color-text-4)',
           }}
@@ -410,7 +411,7 @@ function AccountPicker({
           style={{
             color: 'var(--color-text-3)',
             fontSize: 'var(--text-xxs)',
-            fontWeight: 600,
+            fontWeight: 500,
           }}
         >
           {label}
@@ -422,7 +423,7 @@ function AccountPicker({
               style={{
                 color: 'var(--color-text-1)',
                 fontSize: 'var(--text-base)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             >
               {selected.name}
@@ -439,7 +440,7 @@ function AccountPicker({
         ) : (
           <p
             className="mt-1"
-            style={{ color: 'var(--color-text-4)', fontSize: 'var(--text-base)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-4)', fontSize: 'var(--text-base)', fontWeight: 600 }}
           >
             선택
           </p>
@@ -450,7 +451,7 @@ function AccountPicker({
         <Sheet open onClose={() => setOpen(false)}>
           <h3
             className="mb-3"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 600 }}
           >
             {label}
           </h3>
@@ -477,7 +478,7 @@ function AccountPicker({
           {lentKept && (
             <p
               className="mt-2 text-center"
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
             >
               사업자 대여금은{' '}
               {onLend ? (
@@ -488,7 +489,7 @@ function AccountPicker({
                     onLend();
                   }}
                   className="tap"
-                  style={{ color: 'var(--color-primary)', fontWeight: 700 }}
+                  style={{ color: 'var(--color-primary-ink)', fontWeight: 600 }}
                 >
                   대여
                 </button>
@@ -499,7 +500,7 @@ function AccountPicker({
               <Link
                 href="/reimburse"
                 className="tap"
-                style={{ color: 'var(--color-primary)', fontWeight: 700 }}
+                style={{ color: 'var(--color-primary-ink)', fontWeight: 600 }}
               >
                 대여금 돌려받기
               </Link>
@@ -514,7 +515,7 @@ function AccountPicker({
               background: 'var(--color-gray-100)',
               color: 'var(--color-text-1)',
               fontSize: 'var(--text-sm)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             닫기
@@ -543,7 +544,7 @@ function Group({
     <>
       <p
         className="mb-2 mt-1"
-        style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 700 }}
+        style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}
       >
         {label}
       </p>
@@ -573,7 +574,7 @@ function Group({
                   style={{
                     color: 'var(--color-text-1)',
                     fontSize: 'var(--text-base)',
-                    fontWeight: 600,
+                    fontWeight: 500,
                   }}
                 >
                   {a.name}
@@ -583,9 +584,9 @@ function Group({
                 value={a.balance}
                 sign={a.type === 'card' ? 'negative' : 'auto'}
                 style={{
-                  color: a.type === 'card' ? 'var(--color-danger)' : 'var(--color-text-1)',
+                  color: a.type === 'card' ? 'var(--color-danger-ink)' : 'var(--color-text-1)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               />
             </button>

@@ -1,13 +1,15 @@
 'use client';
 
 import { X } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import { useMode } from '@/components/ModeProvider';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
+import CardSection from '@/components/ui/CardSection';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import Hero from '@/components/ui/Hero';
+import ListCard from '@/components/ui/ListCard';
 import { useAllAccounts } from '@/lib/accounts';
 import { todayKey } from '@/lib/dates';
 import { fmt, fmtShort } from '@/lib/format';
@@ -53,7 +55,6 @@ function readDismissed(): Set<string> {
  * monthly charges nobody registered yet.
  */
 export default function SubscriptionsPage() {
-  const router = useRouter();
   const toast = useToast();
   const { mode } = useMode();
   const { items, ready, update, add, remove } = useRecurring();
@@ -157,78 +158,55 @@ export default function SubscriptionsPage() {
 
   return (
     <>
-      <TopBar
-        title="구독 정리"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2 text-sm font-semibold"
-            style={{ color: 'var(--color-text-3)' }}
-          >
-            완료
-          </button>
-        }
+      <TopBar title="구독 정리" back />
+
+      <Hero
+        label={`구독 ${active.length}개`}
+        tag={estimated ? '환율 추정' : undefined}
+        value={`월 ${fmt(totals.monthly)}`}
+        sub={`1년이면 ${fmt(totals.yearly)}원`}
       />
 
-      <section className="px-5 pb-3 pt-1">
-        <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
-          <p className="text-xs font-medium" style={{ color: 'var(--color-text-3)' }}>
-            구독 {active.length}개{estimated ? ' · 환율 추정' : ''}
-          </p>
-          <p className="tnum mt-1 text-2xl font-extrabold" style={{ color: 'var(--color-text-1)' }}>
-            월 {won(totals.monthly)}
-            <span className="ml-1.5 text-sm font-bold" style={{ color: 'var(--color-text-3)' }}>
-              · 연 {won(totals.yearly)}
-            </span>
-          </p>
-        </div>
-      </section>
-
       {active.length > 0 && (
-        <section className="space-y-2 px-5 pb-3">
-          {active.map((r) => (
-            <SubscriptionCard
+        <ListCard>
+          {active.map((r, i) => (
+            <SubscriptionRow
               key={r.item.id}
               r={r}
+              first={i === 0}
               accountName={accountName(r.item.acc)}
               onKeep={() => keep(r)}
               onCancel={() => setCancelling(r)}
             />
           ))}
-        </section>
+        </ListCard>
       )}
 
       {shownFound.length > 0 && (
-        <section className="px-5 pb-3 pt-2">
-          <h2 className="mb-2 px-1 text-[13px] font-bold" style={{ color: 'var(--color-text-2)' }}>
-            찾은 구독
-          </h2>
-          <div className="space-y-2">
+        <CardSection title="찾은 구독" rows>
+          <div>
             {shownFound.map((f) => (
-              <div
-                key={f.key}
-                className="flex items-center gap-3 rounded-2xl px-4 py-3"
-                style={{ background: 'var(--color-card)' }}
-              >
+              <div key={f.key} className="flex items-center gap-3 px-5 py-2.5">
                 <MerchantAvatar merchant={f.merchant} catId={f.cat} size={36} />
                 <div className="min-w-0 flex-1">
                   <p
-                    className="truncate text-[14px] font-semibold"
+                    className="truncate text-sm font-medium"
                     style={{ color: 'var(--color-text-1)' }}
                   >
                     {f.merchant}
                   </p>
-                  <p className="tnum truncate text-[11px]" style={{ color: 'var(--color-text-3)' }}>
-                    매월 {f.day}일쯤 · {f.count}번 · {fmt(f.amount)}원
-                    {accountName(f.acc) ? ` · ${accountName(f.acc)}` : ''}
+                  <p className="tnum text-xs" style={{ color: 'var(--color-text-3)' }}>
+                    매월 {f.day}일쯤 · {fmt(f.amount)}원
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => register(f)}
-                  className="tap shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold"
-                  style={{ background: 'var(--color-primary)', color: '#fff' }}
+                  className="tap h-9 shrink-0 rounded-full px-3.5 text-xs font-semibold"
+                  style={{
+                    background: 'var(--color-primary-soft)',
+                    color: 'var(--color-primary-ink)',
+                  }}
                 >
                   등록
                 </button>
@@ -236,30 +214,23 @@ export default function SubscriptionsPage() {
                   type="button"
                   onClick={() => dismiss(f)}
                   aria-label="숨기기"
-                  className="tap -mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
+                  className="tap -mr-2 flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
                 >
                   <X size={16} strokeWidth={2.4} color="var(--color-text-3)" />
                 </button>
               </div>
             ))}
           </div>
-        </section>
+        </CardSection>
       )}
 
       {ended.length > 0 && (
-        <section className="px-5 pb-10 pt-2">
-          <h2 className="mb-2 px-1 text-[13px] font-bold" style={{ color: 'var(--color-text-2)' }}>
-            해지한 구독
-          </h2>
-          <div className="space-y-2">
+        <CardSection title="해지한 구독" rows last>
+          <div>
             {ended.map((r) => {
               const late = afterCancel.get(r.item.id);
               return (
-                <div
-                  key={r.item.id}
-                  className="rounded-2xl px-4 py-3"
-                  style={{ background: 'var(--color-card)' }}
-                >
+                <div key={r.item.id} className="px-5 py-2.5">
                   <div className="flex items-center gap-3">
                     <MerchantAvatar
                       merchant={r.item.name}
@@ -269,12 +240,12 @@ export default function SubscriptionsPage() {
                     />
                     <div className="min-w-0 flex-1">
                       <p
-                        className="truncate text-[14px] font-semibold"
+                        className="truncate text-sm font-medium"
                         style={{ color: 'var(--color-text-2)' }}
                       >
                         {r.item.name}
                       </p>
-                      <p className="tnum text-[11px]" style={{ color: 'var(--color-text-3)' }}>
+                      <p className="tnum text-xxs" style={{ color: 'var(--color-text-3)' }}>
                         {r.item.cancelledAt
                           ? `${monthDay(r.item.cancelledAt)} 해지 · 연 ${won(r.yearly)}`
                           : `${r.item.until ? `${monthDay(r.item.until)} ` : ''}종료`}
@@ -284,7 +255,7 @@ export default function SubscriptionsPage() {
                       <button
                         type="button"
                         onClick={() => uncancel(r.item)}
-                        className="tap shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold"
+                        className="tap h-9 shrink-0 rounded-full px-3.5 text-xs font-semibold"
                         style={{
                           background: 'var(--color-gray-100)',
                           color: 'var(--color-text-1)',
@@ -296,10 +267,10 @@ export default function SubscriptionsPage() {
                   </div>
                   {late && (
                     <p
-                      className="tnum mt-2 rounded-lg px-3 py-2 text-xs font-bold"
+                      className="tnum mt-2 rounded-lg px-3 py-2 text-xs font-semibold"
                       style={{
                         background: 'var(--color-danger-soft)',
-                        color: 'var(--color-danger)',
+                        color: 'var(--color-danger-ink)',
                       }}
                     >
                       해지 후 결제 {late.length}건 · {monthDay(late[0].row.date)}{' '}
@@ -310,7 +281,7 @@ export default function SubscriptionsPage() {
               );
             })}
           </div>
-        </section>
+        </CardSection>
       )}
 
       <ConfirmDialog
@@ -329,13 +300,15 @@ export default function SubscriptionsPage() {
   );
 }
 
-function SubscriptionCard({
+function SubscriptionRow({
   r,
+  first,
   accountName,
   onKeep,
   onCancel,
 }: {
   r: SubscriptionReview;
+  first: boolean;
   accountName?: string;
   onKeep: () => void;
   onCancel: () => void;
@@ -343,49 +316,53 @@ function SubscriptionCard({
   const { item, last, daysUntil } = r;
   const soon = daysUntil !== null && daysUntil <= 3;
   return (
-    <div className="rounded-2xl px-4 py-3" style={{ background: 'var(--color-card)' }}>
+    <div
+      className="mx-5 py-3.5"
+      style={{ borderTop: first ? 'none' : '1px solid var(--color-divider)' }}
+    >
       <div className="flex items-center gap-3">
         <MerchantAvatar merchant={item.name} catId={item.cat} size={40} />
         <div className="min-w-0 flex-1">
-          <p
-            className="truncate text-[15px] font-semibold"
-            style={{ color: 'var(--color-text-1)' }}
-          >
+          <p className="truncate text-base font-medium" style={{ color: 'var(--color-text-1)' }}>
             {item.name}
           </p>
-          <div className="mt-0.5 flex items-center gap-1.5">
-            <span className="truncate" style={{ color: 'var(--color-text-3)', fontSize: 11 }}>
-              {cycleLabel(item)}
-              {accountName ? ` · ${accountName}` : ''}
-            </span>
-            {daysUntil !== null && (
-              <span
-                className="tnum shrink-0 rounded-full px-1.5 py-0.5"
-                style={{
-                  background: soon ? 'var(--color-danger)' : 'var(--color-gray-100)',
-                  color: soon ? '#fff' : 'var(--color-text-3)',
-                  fontSize: 10,
-                  fontWeight: 800,
-                }}
-              >
-                {daysUntil === 0 ? '오늘' : `D-${daysUntil}`}
-              </span>
-            )}
-          </div>
+          <p
+            className="mt-0.5 truncate"
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+          >
+            {cycleLabel(item)}
+            {accountName ? ` · ${accountName}` : ''}
+          </p>
         </div>
         <div className="shrink-0 text-right">
-          <p className="tnum text-[15px] font-bold" style={{ color: 'var(--color-text-1)' }}>
+          <p className="tnum text-base font-semibold" style={{ color: 'var(--color-text-1)' }}>
             {item.usd ? usdLabel(item.usd) : `${fmt(item.amount)}원`}
           </p>
-          <p className="tnum" style={{ color: 'var(--color-text-3)', fontSize: 11 }}>
-            월 {won(r.monthly)} · 연 {won(r.yearly)}
+          <p
+            className="tnum mt-0.5"
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+          >
+            연 {won(r.yearly)}
           </p>
         </div>
       </div>
 
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-        <span className="tnum text-[11px]" style={{ color: 'var(--color-text-3)' }}>
-          {last ? `최근 ${monthDay(last.date)} ${fmt(-last.amount)}원` : '최근 결제 —'}
+        <span className="tnum text-xs" style={{ color: 'var(--color-text-3)' }}>
+          {daysUntil !== null && (
+            <>
+              <span
+                style={{
+                  color: soon ? 'var(--color-text-1)' : 'var(--color-text-3)',
+                  fontWeight: 600,
+                }}
+              >
+                {daysUntil === 0 ? '오늘' : `D-${daysUntil}`}
+              </span>
+              {' · '}
+            </>
+          )}
+          {last ? `${monthDay(last.date)} ${fmt(-last.amount)}원` : '결제 기록 없음'}
         </span>
         {r.priceChanged && r.change !== null && (
           <Flag tone="danger">
@@ -399,7 +376,7 @@ function SubscriptionCard({
         <button
           type="button"
           onClick={onKeep}
-          className="tap rounded-lg px-3 py-1.5 text-xs font-bold"
+          className="tap h-9 rounded-full px-3.5 text-xs font-semibold"
           style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
         >
           유지
@@ -407,10 +384,10 @@ function SubscriptionCard({
         <button
           type="button"
           onClick={onCancel}
-          className="tap rounded-lg px-3 py-1.5 text-xs font-bold"
-          style={{ background: 'var(--color-danger-soft)', color: 'var(--color-danger)' }}
+          className="tap h-9 rounded-full px-3.5 text-xs font-semibold"
+          style={{ background: 'var(--color-gray-100)', color: 'var(--color-danger-ink)' }}
         >
-          해지할래요
+          해지
         </button>
       </div>
     </div>
@@ -425,14 +402,19 @@ function Flag({
   children: React.ReactNode;
 }) {
   const palette = {
-    danger: { bg: 'var(--color-danger-soft)', fg: 'var(--color-danger)' },
-    primary: { bg: 'var(--color-primary-soft)', fg: 'var(--color-primary)' },
+    danger: { bg: 'var(--color-danger-soft)', fg: 'var(--color-danger-ink)' },
+    primary: { bg: 'var(--color-primary-soft)', fg: 'var(--color-primary-ink)' },
     gray: { bg: 'var(--color-gray-100)', fg: 'var(--color-text-3)' },
   }[tone];
   return (
     <span
       className="tnum rounded-full px-2 py-0.5"
-      style={{ background: palette.bg, color: palette.fg, fontSize: 10, fontWeight: 800 }}
+      style={{
+        background: palette.bg,
+        color: palette.fg,
+        fontSize: 'var(--text-xxs)',
+        fontWeight: 700,
+      }}
     >
       {children}
     </span>

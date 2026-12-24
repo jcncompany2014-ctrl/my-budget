@@ -18,7 +18,7 @@ const OWNER_LOAN_DEBT = /대표\s*차입|대표\s*(?:개인)?\s*자금|사장\s*
 
 /** A personal receivable that is money lent to my own business. */
 export function isOwnerLoanReceivable(a: Account): boolean {
-  if (a.type !== 'receivable') return false;
+  if (a.type !== 'receivable' || a.scope === 'business') return false;
   if (a.ownerLoan !== undefined) return a.ownerLoan;
   return OWNER_LOAN_RECEIVABLE.test(`${a.name ?? ''} ${a.bank ?? ''}`);
 }

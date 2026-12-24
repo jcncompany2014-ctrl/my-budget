@@ -19,7 +19,7 @@ export default function Section({ title, right, children, topGap = 16, bottomGap
             <h2
               style={{
                 color: 'var(--color-text-1)',
-                fontSize: 'var(--text-base)',
+                fontSize: 'var(--text-lg)',
                 fontWeight: 700,
               }}
             >

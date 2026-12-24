@@ -18,12 +18,17 @@ export default function GoalsPage() {
   return (
     <>
       <TopBar
+        back
         title="목표"
         right={
           <Link
             href="/settings/goals"
             className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-primary)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            style={{
+              color: 'var(--color-primary-ink)',
+              fontSize: 'var(--text-sm)',
+              fontWeight: 600,
+            }}
           >
             관리
           </Link>
@@ -90,7 +95,6 @@ function GoalCard({
   monthlySpend: number | null;
   spendEstimated: boolean;
 }) {
-  const color = goal.color || 'var(--color-primary)';
   const due = goalDueText(p);
   const linked = (goal.accountIds ?? []).map((id) => names.get(id)).filter(Boolean);
   const months = goal.kind === 'months';
@@ -98,20 +102,20 @@ function GoalCard({
   return (
     <Link
       href="/settings/goals"
-      className="tap block rounded-2xl p-4"
+      className="tap block rounded-2xl p-5"
       style={{ background: 'var(--color-card)' }}
     >
       <div className="flex items-center gap-3">
         <div
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
-          style={{ background: goal.color ? `${goal.color}1f` : 'var(--color-primary-soft)' }}
+          style={{ background: 'var(--color-gray-100)' }}
         >
-          <IconDisplay value={goal.emoji} size={20} color={color} />
+          <IconDisplay value={goal.emoji} size={20} color="var(--color-text-2)" />
         </div>
         <div className="min-w-0 flex-1">
           <p
             className="truncate"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 600 }}
           >
             {goal.name}
           </p>
@@ -125,7 +129,7 @@ function GoalCard({
                 ? ''
                 : '직접 입력'}
             {p.missing > 0 && (
-              <span style={{ color: '#B45309', fontWeight: 700 }}>
+              <span style={{ color: 'var(--color-warn-ink)', fontWeight: 600 }}>
                 {linked.length > 0 ? ' · ' : ''}연결 계좌 {p.missing}개 없음
               </span>
             )}
@@ -134,9 +138,9 @@ function GoalCard({
         <p
           className="tnum shrink-0"
           style={{
-            color: p.pct === null ? 'var(--color-text-3)' : color,
+            color: p.pct === null ? 'var(--color-text-3)' : 'var(--color-text-1)',
             fontSize: 'var(--text-lg)',
-            fontWeight: 800,
+            fontWeight: 700,
           }}
         >
           {p.pct === null ? '—' : `${p.pct}%`}
@@ -149,7 +153,7 @@ function GoalCard({
       >
         <div
           className="h-full rounded-full"
-          style={{ width: `${Math.min(100, p.pct ?? 0)}%`, background: color }}
+          style={{ width: `${Math.min(100, p.pct ?? 0)}%`, background: 'var(--color-primary)' }}
         />
       </div>
 
@@ -158,7 +162,7 @@ function GoalCard({
         style={{ fontSize: 'var(--text-xs)' }}
       >
         <span className="truncate" style={{ color: 'var(--color-text-3)' }}>
-          <span style={{ color: 'var(--color-text-1)', fontWeight: 700 }}>
+          <span style={{ color: 'var(--color-text-1)', fontWeight: 600 }}>
             {p.current < 0 ? '−' : ''}
             {fmt(p.current)}
           </span>
@@ -170,11 +174,11 @@ function GoalCard({
           style={{
             color:
               due.tone === 'danger'
-                ? 'var(--color-danger)'
+                ? 'var(--color-danger-ink)'
                 : due.tone === 'done'
-                  ? 'var(--color-primary)'
+                  ? 'var(--color-primary-ink)'
                   : 'var(--color-text-3)',
-            fontWeight: due.tone === 'muted' ? 500 : 700,
+            fontWeight: due.tone === 'muted' ? 500 : 600,
           }}
         >
           {due.text}
@@ -186,12 +190,11 @@ function GoalCard({
           className="tnum mt-1"
           style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
         >
-          지출 {goal.targetMonths ?? 0}개월치
           {monthlySpend !== null && monthlySpend > 0
-            ? ` · 월 ${fmtShort(monthlySpend)}원 ${spendEstimated ? '추정' : '기준'} · ${
-                p.cardOwed > 0 ? `카드값 ${fmtShort(p.cardOwed)} 빼고 ` : ''
-              }지금 ${floorMonths(p.current / monthlySpend).toFixed(1)}개월치`
-            : ' · 월 지출 기록이 부족해요'}
+            ? `지금 ${floorMonths(p.current / monthlySpend).toFixed(1)}개월치 · 월 ${fmtShort(monthlySpend)} ${
+                spendEstimated ? '추정' : '기준'
+              }${p.cardOwed > 0 ? ` · 카드값 ${fmtShort(p.cardOwed)} 뺌` : ''}`
+            : '월 지출 기록이 부족해요'}
         </p>
       )}
     </Link>

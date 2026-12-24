@@ -88,10 +88,11 @@ export default function DatePickerSection({
           onClick={p.onClick}
           className="tap flex-1 rounded-xl py-2.5"
           style={{
-            background: p.sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
-            color: p.sel ? '#fff' : 'var(--color-text-2)',
+            background: p.sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+            color: p.sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+            boxShadow: p.sel ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
             fontSize: 'var(--text-xs)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           {p.label}
@@ -100,10 +101,11 @@ export default function DatePickerSection({
       <label
         className="tap relative flex flex-1 cursor-pointer items-center justify-center rounded-xl py-2.5"
         style={{
-          background: isCustom ? 'var(--color-primary)' : 'var(--color-gray-100)',
-          color: isCustom ? '#fff' : 'var(--color-text-2)',
+          background: isCustom ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+          color: isCustom ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+          boxShadow: isCustom ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
           fontSize: 'var(--text-xs)',
-          fontWeight: 700,
+          fontWeight: 600,
         }}
       >
         {isCustom ? formatCustomLabel() : '직접 선택'}
@@ -142,7 +144,7 @@ export default function DatePickerSection({
     <section className={`px-4 pb-3 ${className ?? ''}`} style={style}>
       <label
         className="mb-2.5 block"
-        style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+        style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
       >
         {label}
       </label>

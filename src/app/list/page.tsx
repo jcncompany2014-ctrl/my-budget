@@ -13,8 +13,10 @@ import TxRow from '@/components/TxRow';
 import EmptyState from '@/components/ui/EmptyState';
 import Sheet from '@/components/ui/Sheet';
 import { CATEGORIES, expenseCategoriesByScope } from '@/lib/categories';
-import { localDayKey } from '@/lib/dates';
-import { fmt, isExpense, isIncome, isPersonalInflow } from '@/lib/format';
+import { dayTitle, localDayKey } from '@/lib/dates';
+import { flowOf } from '@/lib/flow';
+import { fmt } from '@/lib/format';
+import { ledgerIndex, monthAgg } from '@/lib/ledger-index';
 import {
   patchTransactions,
   removeTransactions,
@@ -22,6 +24,7 @@ import {
   useAllTransactions,
   useTransactions,
 } from '@/lib/storage';
+import { foldTransfers } from '@/lib/transfer-rows';
 import type { Transaction } from '@/lib/types';
 
 const fmtMonth = (d: Date) => `${d.getFullYear()}년 ${d.getMonth() + 1}월`;
@@ -38,14 +41,10 @@ const SEARCH_LIMIT = 200;
 
 // Local day, not the ISO (UTC) slice — a 02:00 KST purchase belongs to that day, not the one before.
 const dayKey = (iso: string) => localDayKey(iso);
-const fmtDay = (iso: string) => {
-  const d = new Date(iso);
-  return d.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' });
-};
 
 export default function ListPage() {
   const { tx, ready } = useTransactions();
-  const { restore } = useAllTransactions();
+  const { tx: allTx, restore } = useAllTransactions();
   const { mode } = useMode();
   const toast = useToast();
   const [offset, setOffsetState] = useState(view.offset);
@@ -73,14 +72,10 @@ export default function ListPage() {
     return d;
   }, [offset]);
 
-  const inMonth = useMemo(
-    () =>
-      tx.filter((t) => {
-        const d = new Date(t.date);
-        return d.getFullYear() === month.getFullYear() && d.getMonth() === month.getMonth();
-      }),
-    [tx, month],
-  );
+  const inMonth = useMemo(() => {
+    const ym = localDayKey(month).slice(0, 7);
+    return tx.filter((t) => dayKey(t.date).startsWith(ym));
+  }, [tx, month]);
 
   const searching = query.trim() !== '';
   const monthTx = useMemo(() => {
@@ -102,34 +97,37 @@ export default function ListPage() {
     });
   }, [tx, inMonth, filter, query]);
 
-  // The month's totals, whatever filter or search is applied below them. Personal
-  // money in counts 대표 보수, as home and 결산 do.
-  const moneyIn = mode === 'personal' ? isPersonalInflow : isIncome;
-  const expense = inMonth.filter(isExpense).reduce((s, t) => s + Math.abs(t.amount), 0);
-  const income = inMonth.filter(moneyIn).reduce((s, t) => s + t.amount, 0);
+  // The month's totals, whatever filter or search is applied below them.
+  const { expense, inflow: income } = monthAgg(
+    ledgerIndex(allTx),
+    mode,
+    localDayKey(month).slice(0, 7),
+  );
 
   // Future-dated rows (a planned payment) must be reachable too.
   const maxOffset = useMemo(() => {
     const now = new Date();
-    let max = 0;
+    let last = localDayKey(now);
     for (const t of tx) {
-      const d = new Date(t.date);
-      const ahead = (d.getFullYear() - now.getFullYear()) * 12 + d.getMonth() - now.getMonth();
-      if (ahead > max) max = ahead;
+      const k = dayKey(t.date);
+      if (k > last) last = k;
     }
-    return max;
+    const [y, m] = last.split('-').map(Number);
+    return (y - now.getFullYear()) * 12 + m - 1 - now.getMonth();
   }, [tx]);
 
-  const groupedByDay = useMemo(() => {
+  // A move between two of my accounts reads as one row, not one out and one in.
+  const { groupedByDay, into } = useMemo(() => {
     const map = new Map<string, Transaction[]>();
-    [...monthTx]
+    const folded = foldTransfers(monthTx);
+    [...folded.rows]
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
       .forEach((t) => {
         const k = dayKey(t.date);
         if (!map.has(k)) map.set(k, []);
         map.get(k)?.push(t);
       });
-    return Array.from(map.entries());
+    return { groupedByDay: Array.from(map.entries()), into: folded.into };
   }, [monthTx]);
 
   const cats =
@@ -201,7 +199,7 @@ export default function ListPage() {
               type="button"
               onClick={exitBulk}
               className="tap rounded-full px-3 py-2"
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
             >
               취소
             </button>
@@ -210,7 +208,11 @@ export default function ListPage() {
               type="button"
               onClick={() => setBulkMode(true)}
               className="tap rounded-full px-3 py-2"
-              style={{ color: 'var(--color-primary)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+              style={{
+                color: 'var(--color-primary-ink)',
+                fontSize: 'var(--text-sm)',
+                fontWeight: 600,
+              }}
             >
               선택
             </button>
@@ -236,7 +238,7 @@ export default function ListPage() {
             />
           </svg>
         </button>
-        <p style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}>
+        <p style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 600 }}>
           {fmtMonth(month)}
         </p>
         <button
@@ -259,28 +261,39 @@ export default function ListPage() {
       </section>
 
       {/* Summary */}
-      <section className="grid grid-cols-2 gap-3 px-5 py-3">
-        <div className="rounded-2xl p-3" style={{ background: 'var(--color-card)' }}>
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}>
-            지출
-          </p>
-          <Money
-            value={expense}
-            sign="negative"
-            className="mt-1 block"
-            style={{ color: 'var(--color-danger)', fontSize: 'var(--text-base)', fontWeight: 800 }}
-          />
-        </div>
-        <div className="rounded-2xl p-3" style={{ background: 'var(--color-card)' }}>
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}>
-            {mode === 'personal' ? '들어온 돈' : '수입'}
-          </p>
-          <Money
-            value={income}
-            sign="positive"
-            className="mt-1 block"
-            style={{ color: 'var(--color-primary)', fontSize: 'var(--text-base)', fontWeight: 800 }}
-          />
+      <section className="px-5 pb-2 pt-1">
+        <div
+          className="grid grid-cols-2 gap-3 rounded-2xl p-5"
+          style={{ background: 'var(--color-card)' }}
+        >
+          {(
+            [
+              [mode === 'personal' ? '쓴 돈' : '비용', expense],
+              [mode === 'personal' ? '들어온 돈' : '매출', income],
+            ] as const
+          ).map(([name, value]) => (
+            <div key={name} className="min-w-0">
+              <p
+                style={{
+                  color: 'var(--color-text-2)',
+                  fontSize: 'var(--text-sm)',
+                  fontWeight: 500,
+                }}
+              >
+                {name}
+              </p>
+              <Money
+                value={value}
+                sign="never"
+                className="mt-0.5 block truncate"
+                style={{
+                  color: 'var(--color-text-1)',
+                  fontSize: 'var(--text-lg)',
+                  fontWeight: 700,
+                }}
+              />
+            </div>
+          ))}
         </div>
       </section>
 
@@ -289,8 +302,8 @@ export default function ListPage() {
         {(
           [
             ['all', '전체'],
-            ['expense', '지출'],
-            ['income', '수입'],
+            ['expense', mode === 'business' ? '비용' : '지출'],
+            ['income', mode === 'business' ? '매출' : '수입'],
             ['transfer', '이체'],
           ] as const
         ).map(([k, label]) => {
@@ -302,10 +315,11 @@ export default function ListPage() {
               onClick={() => setFilter(k)}
               className="tap rounded-full px-3.5 py-2"
               style={{
-                background: active ? 'var(--color-text-1)' : 'var(--color-card)',
-                color: active ? 'var(--color-card)' : 'var(--color-text-2)',
+                background: active ? 'var(--color-primary-soft)' : 'var(--color-card)',
+                color: active ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                boxShadow: active ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                 fontSize: 'var(--text-xs)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             >
               {label}
@@ -363,11 +377,12 @@ export default function ListPage() {
 
       {/* Day groups */}
       <section className="space-y-3 px-5 pb-24">
-        {groupedByDay.length === 0 && (
-          <EmptyState icon={Inbox} iconColor="#94A3B8" title="내역이 없어요" />
-        )}
+        {groupedByDay.length === 0 && <EmptyState icon={Inbox} title="내역이 없어요" />}
         {groupedByDay.map(([day, items]) => {
-          const total = items.reduce((s, t) => s + (isExpense(t) ? Math.abs(t.amount) : 0), 0);
+          const total = Math.max(
+            0,
+            items.reduce((s, t) => s + flowOf(t).spend, 0),
+          );
           return (
             <div key={day}>
               <div className="mb-1.5 flex items-center justify-between px-1">
@@ -375,10 +390,10 @@ export default function ListPage() {
                   style={{
                     color: 'var(--color-text-2)',
                     fontSize: 'var(--text-xxs)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
-                  {fmtDay(items[0].date)}
+                  {dayTitle(day)}
                 </span>
                 {total > 0 && (
                   <span
@@ -436,7 +451,7 @@ export default function ListPage() {
                           style={{
                             color: 'var(--color-text-1)',
                             fontSize: 'var(--text-sm)',
-                            fontWeight: 600,
+                            fontWeight: 500,
                           }}
                         >
                           {t.merchant}
@@ -450,11 +465,11 @@ export default function ListPage() {
                       </div>
                       <Money
                         value={t.amount}
-                        sign="auto"
+                        sign={into.has(t.id) ? 'never' : 'auto'}
                         style={{
-                          color: t.amount > 0 ? 'var(--color-primary)' : 'var(--color-text-1)',
+                          color: t.amount > 0 ? 'var(--color-primary-ink)' : 'var(--color-text-1)',
                           fontSize: 'var(--text-sm)',
-                          fontWeight: 700,
+                          fontWeight: 600,
                         }}
                       />
                     </button>
@@ -462,10 +477,10 @@ export default function ListPage() {
                     <TxRow
                       key={t.id}
                       tx={t}
+                      into={into.get(t.id)}
                       showTime
                       // Search results span months and years; the day header alone would mislead.
                       showDate={searching}
-                      borderBottom={i < items.length - 1}
                     />
                   ),
                 )}
@@ -494,7 +509,7 @@ export default function ListPage() {
                 background: 'var(--color-primary)',
                 color: '#fff',
                 fontSize: 'var(--text-sm)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             >
               카테고리 변경
@@ -505,9 +520,9 @@ export default function ListPage() {
               className="tap h-12 flex-1 rounded-xl"
               style={{
                 background: 'var(--color-danger-soft)',
-                color: 'var(--color-danger)',
+                color: 'var(--color-danger-ink)',
                 fontSize: 'var(--text-sm)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             >
               {selected.size}건 삭제
@@ -520,7 +535,7 @@ export default function ListPage() {
         <Sheet open onClose={() => setBulkCatPicker(false)}>
           <h3
             className="mb-3"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 600 }}
           >
             카테고리 선택
           </h3>
@@ -538,7 +553,7 @@ export default function ListPage() {
                   style={{
                     color: 'var(--color-text-2)',
                     fontSize: 'var(--text-xxs)',
-                    fontWeight: 600,
+                    fontWeight: 500,
                   }}
                 >
                   {c.name}
@@ -554,7 +569,7 @@ export default function ListPage() {
               background: 'var(--color-gray-100)',
               color: 'var(--color-text-1)',
               fontSize: 'var(--text-sm)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             취소

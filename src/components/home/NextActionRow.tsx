@@ -1,6 +1,6 @@
 'use client';
 
-import { MoreHorizontal } from 'lucide-react';
+import { Check, MoreHorizontal } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { useToast } from '@/components/Toast';
@@ -91,27 +91,23 @@ export default function NextActionRow() {
   return (
     <section className="px-5 pb-3">
       <div
-        className="flex items-center gap-1.5 rounded-2xl py-1 pl-4 pr-1.5"
+        className="flex items-center gap-1.5 rounded-2xl py-1.5 pl-4 pr-2"
         style={{ background: 'var(--color-card)' }}
       >
-        <Link href={first.href} className="tap flex min-w-0 flex-1 items-center gap-2.5 py-2.5">
+        <Link href={first.href} className="tap flex min-w-0 flex-1 items-center gap-3 py-2.5">
           <span
-            className="shrink-0 rounded-md px-1.5 py-0.5"
-            style={{
-              background: 'var(--color-primary-soft)',
-              color: 'var(--color-primary)',
-              fontSize: 'var(--text-xxs)',
-              fontWeight: 800,
-            }}
+            aria-hidden
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+            style={{ background: 'var(--color-primary-soft)', color: 'var(--color-primary-ink)' }}
           >
-            할 일
+            <Check size={18} strokeWidth={2.6} />
           </span>
           <span
             className="tnum line-clamp-2 min-w-0 flex-1"
             style={{
               color: 'var(--color-text-1)',
-              fontSize: 'var(--text-sm)',
-              fontWeight: 700,
+              fontSize: 'var(--text-base)',
+              fontWeight: 600,
               lineHeight: 1.35,
             }}
           >
@@ -127,7 +123,7 @@ export default function NextActionRow() {
             background: 'var(--color-gray-100)',
             color: 'var(--color-text-2)',
             fontSize: 'var(--text-xs)',
-            fontWeight: 800,
+            fontWeight: 700,
           }}
         >
           {more > 0 ? `+${more}` : <MoreHorizontal size={16} strokeWidth={2.4} aria-hidden />}
@@ -151,7 +147,7 @@ export default function NextActionRow() {
                 style={{
                   color: 'var(--color-text-1)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                   lineHeight: 1.4,
                 }}
               >
@@ -165,7 +161,7 @@ export default function NextActionRow() {
                   background: 'var(--color-gray-100)',
                   color: 'var(--color-text-2)',
                   fontSize: 'var(--text-xxs)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 이번 달 숨기기

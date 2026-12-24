@@ -1,17 +1,19 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { useMode } from '@/components/ModeProvider';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import { IconDisplay, IconPicker } from '@/components/ui/IconPicker';
+import Segmented from '@/components/ui/Segmented';
 import Sheet from '@/components/ui/Sheet';
+import WonInput from '@/components/ui/WonInput';
 import { useAllAccounts } from '@/lib/accounts';
-import { fmt } from '@/lib/format';
+import { fmt, fmtShort } from '@/lib/format';
 import { goalDueText, isGoalAccount, monthsGoalNote, useGoalProgress, useGoals } from '@/lib/goals';
 import { KEYS } from '@/lib/storage-keys';
 import { readStorageValue } from '@/lib/store-factory';
+import { tint } from '@/lib/tint';
 import type { Account, SavingsGoal, Scope } from '@/lib/types';
 
 // New goals take the next of these in turn; there is no colour to pick.
@@ -21,7 +23,6 @@ const COLORS = ['#00B956', '#3182F6', '#8B5CF6', '#FF8A1F', '#14B8A6', '#F472B6'
 const signed = (n: number) => `${n < 0 ? '−' : ''}${fmt(n)}`;
 
 export default function GoalsSettingsPage() {
-  const router = useRouter();
   const toast = useToast();
   const { mode } = useMode();
   const { goals, ready, add, upsert, remove, set } = useGoals();
@@ -86,19 +87,7 @@ export default function GoalsSettingsPage() {
 
   return (
     <>
-      <TopBar
-        title="목표 관리"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="목표 관리" back />
 
       {goals.length > 0 && (
         <section className="px-5 pb-3 pt-1">
@@ -119,7 +108,7 @@ export default function GoalsSettingsPage() {
             borderColor: 'var(--color-gray-300)',
             color: 'var(--color-text-2)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           + 목표 추가
@@ -168,7 +157,7 @@ function GoalRows({
           >
             <div
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
-              style={{ background: g.color ? `${g.color}1f` : 'var(--color-primary-soft)' }}
+              style={{ background: g.color ? tint(g.color) : 'var(--color-primary-soft)' }}
             >
               <IconDisplay value={g.emoji} size={18} color={color} />
             </div>
@@ -178,7 +167,7 @@ function GoalRows({
                 style={{
                   color: 'var(--color-text-1)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 {g.name}
@@ -187,15 +176,17 @@ function GoalRows({
                 className="tnum truncate"
                 style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
               >
-                {signed(p.current)} / {p.target === null ? '—' : `${fmt(p.target)}원`} · {due.text}
+                {p.current < 0 ? '−' : ''}
+                {fmtShort(Math.abs(p.current))} / {p.target === null ? '—' : fmtShort(p.target)} ·{' '}
+                {due.text}
               </p>
             </div>
             <p
               className="tnum shrink-0"
               style={{
-                color: p.pct === null ? 'var(--color-text-3)' : color,
+                color: p.pct === null ? 'var(--color-text-3)' : 'var(--color-text-1)',
                 fontSize: 'var(--text-base)',
-                fontWeight: 800,
+                fontWeight: 700,
               }}
             >
               {p.pct === null ? '—' : `${p.pct}%`}
@@ -210,7 +201,7 @@ function GoalRows({
 const fieldLabel = {
   color: 'var(--color-text-2)',
   fontSize: 'var(--text-sm)',
-  fontWeight: 600,
+  fontWeight: 500,
 } as const;
 
 const inputStyle = {
@@ -235,10 +226,11 @@ function Chip({
       onClick={onClick}
       className="tap rounded-full px-3 py-1.5"
       style={{
-        background: selected ? 'var(--color-text-1)' : 'var(--color-gray-100)',
-        color: selected ? 'var(--color-card)' : 'var(--color-text-2)',
+        background: selected ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+        color: selected ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+        boxShadow: selected ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
         fontSize: 'var(--text-xs)',
-        fontWeight: 700,
+        fontWeight: 600,
       }}
       aria-pressed={selected}
     >
@@ -282,7 +274,7 @@ function GoalEditor({
     <Sheet open onClose={onCancel} keep={draft !== goal}>
       <h2
         className="mb-4"
-        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 700 }}
       >
         {isNew ? '새 목표' : '목표 편집'}
       </h2>
@@ -315,35 +307,16 @@ function GoalEditor({
       <div className="mb-3">
         <div className="mb-1.5 flex items-center justify-between">
           <p style={fieldLabel}>목표</p>
-          <div
-            className="flex rounded-full p-[3px]"
-            style={{ background: 'var(--color-gray-100)' }}
-          >
-            {(
-              [
-                ['amount', '금액'],
-                ['months', '지출 N개월치'],
-              ] as const
-            ).map(([k, label]) => {
-              const sel = (k === 'months') === months;
-              return (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setDraft({ ...draft, kind: k })}
-                  className="tap rounded-full px-3 py-1"
-                  style={{
-                    background: sel ? 'var(--color-card)' : 'transparent',
-                    color: sel ? 'var(--color-text-1)' : 'var(--color-text-3)',
-                    fontSize: 'var(--text-xs)',
-                    fontWeight: 700,
-                  }}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
+          <Segmented<'amount' | 'months'>
+            size="sm"
+            fit
+            options={[
+              ['amount', '금액'],
+              ['months', '지출 N개월치'],
+            ]}
+            value={months ? 'months' : 'amount'}
+            onChange={(k) => setDraft({ ...draft, kind: k })}
+          />
         </div>
         {months ? (
           <div className="flex items-center gap-2">
@@ -366,13 +339,9 @@ function GoalEditor({
             </span>
           </div>
         ) : (
-          <input
-            type="number"
-            inputMode="numeric"
+          <WonInput
             value={draft.target || ''}
-            onChange={(e) =>
-              setDraft({ ...draft, target: Math.max(0, Number(e.target.value) || 0) })
-            }
+            onValue={(v) => setDraft({ ...draft, target: Number(v) })}
             placeholder="0"
             className="tnum h-12 w-full rounded-xl px-4 outline-none"
             style={inputStyle}
@@ -398,13 +367,9 @@ function GoalEditor({
           ))}
         </div>
         {linked.length === 0 && (
-          <input
-            type="number"
-            inputMode="numeric"
+          <WonInput
             value={draft.current || ''}
-            onChange={(e) =>
-              setDraft({ ...draft, current: Math.max(0, Number(e.target.value) || 0) })
-            }
+            onValue={(v) => setDraft({ ...draft, current: Number(v) })}
             placeholder="지금 모인 돈"
             className="tnum mt-2 h-12 w-full rounded-xl px-4 outline-none"
             style={inputStyle}
@@ -483,7 +448,7 @@ function EditorFooter({
         <div className="rounded-xl px-3.5 py-2.5" style={{ background: 'var(--color-gray-50)' }}>
           <p
             className="tnum"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
           >
             지금 {signed(p.current)}원 / {p.target === null ? '—' : `${fmt(p.target)}원`}
             {p.pct !== null && <span style={{ color: 'var(--color-text-3)' }}> · {p.pct}%</span>}
@@ -505,9 +470,9 @@ function EditorFooter({
             className="tap h-12 rounded-xl px-4"
             style={{
               background: 'var(--color-danger-soft)',
-              color: 'var(--color-danger)',
+              color: 'var(--color-danger-ink)',
               fontSize: 'var(--text-sm)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             삭제
@@ -521,7 +486,7 @@ function EditorFooter({
             background: 'var(--color-gray-100)',
             color: 'var(--color-text-1)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           취소
@@ -535,7 +500,7 @@ function EditorFooter({
             background: valid ? 'var(--color-primary)' : 'var(--color-gray-200)',
             color: valid ? '#fff' : 'var(--color-text-4)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           저장

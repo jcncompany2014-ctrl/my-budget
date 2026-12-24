@@ -13,12 +13,7 @@ import Sheet from '@/components/ui/Sheet';
 import { useAccounts } from '@/lib/accounts';
 import { noticeTwinTitle } from '@/lib/auto-categorize';
 import { installmentProgress } from '@/lib/card-billing';
-import {
-  CATEGORIES,
-  expenseCategoriesByScope,
-  incomeCategoriesByScope,
-  isTransferCategory,
-} from '@/lib/categories';
+import { CATEGORIES, categoriesForRow, isTransferCategory } from '@/lib/categories';
 import {
   CATEGORY_RULES_KEY,
   type CategoryRule,
@@ -36,6 +31,7 @@ import {
   toBusinessPatch,
   toPersonalPatch,
 } from '@/lib/reimburse';
+import { isSettleGap } from '@/lib/settle-gap';
 import { patchTransactions, updateTransactions, useAllTransactions } from '@/lib/storage';
 import { readStorageValue } from '@/lib/store-factory';
 import {
@@ -114,16 +110,16 @@ function TxDetailPage() {
   if (!item) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center px-6 text-center">
-        <p className="mb-2 text-lg font-bold" style={{ color: 'var(--color-text-1)' }}>
+        <p className="mb-2 text-lg font-semibold" style={{ color: 'var(--color-text-1)' }}>
           거래를 찾을 수 없어요
         </p>
         <p className="mb-6 text-sm" style={{ color: 'var(--color-text-3)' }}>
-          이미 삭제되었거나 없는 거래입니다.
+          이미 지웠거나 없는 거래예요.
         </p>
         <button
           type="button"
           onClick={() => router.replace('/')}
-          className="tap rounded-2xl px-5 py-3 text-sm font-bold"
+          className="tap rounded-2xl px-5 py-3 text-sm font-semibold"
           style={{ background: 'var(--color-primary)', color: '#fff' }}
         >
           홈으로
@@ -138,14 +134,22 @@ function TxDetailPage() {
   const isIncome = item.amount > 0;
 
   const onDelete = () => {
+    const settledRow = item.reimburse === 'done' && tx.some((t) => t.settles?.includes(item.id));
     const removed = remove(item.id);
+    // A 정산 taken out: what it had paid for is owed again.
+    const listed = new Set(removed.flatMap((t) => t.settles ?? []));
+    const reopened = tx.filter((t) => listed.has(t.id) && t.reimburse === 'done').length;
     // A 대여금 돌려받기 or 대여 goes from both ledgers at once.
     const owner = removed.find(isOwnerMoveRow);
     const what = owner
-      ? `${owner.amount > 0 ? '대여' : '대여금 돌려받기'} 삭제됨 (개인·사업 함께)`
-      : removed.length > 1
-        ? '이체 거래(양쪽) 삭제됨'
-        : '삭제되었습니다';
+      ? `${owner.amount > 0 ? '대여' : '대여금 돌려받기'}를 지웠어요 (개인·사업 함께)`
+      : reopened > 0
+        ? `정산을 지웠어요 · ${reopened}건 다시 정산 대기`
+        : removed.length > 1
+          ? '이체 양쪽을 지웠어요'
+          : settledRow
+            ? `지웠어요 · 정산받은 ${fmt(item.amount)}원은 사업에 돌려줄 돈`
+            : '지웠어요';
     toast.show(what, {
       variant: 'info',
       durationMs: 5000,
@@ -170,7 +174,7 @@ function TxDetailPage() {
   // accounts (they are what make it a transfer).
   const scope = item.scope ?? 'personal';
   const transfer = isTransferCategory(item.cat) || !!item.transferPairId;
-  const catChoices = isIncome ? incomeCategoriesByScope(scope) : expenseCategoriesByScope(scope);
+  const catChoices = categoriesForRow(item.amount, scope);
   // 잔액 보정 and 대출 원금 are posted by the app and stay what they are.
   const fixedCat = transfer || !catChoices.some((c) => c.id === item.cat);
   const accChoices = accountChoices(item, allAccounts);
@@ -271,7 +275,7 @@ function TxDetailPage() {
   // 사업 대납: a business cost paid with my own card. The row moves to the
   // business ledger and waits on the 정산 list until the business pays it back.
   const due = item.reimburse === 'due';
-  const canFlag = due || canReimburse(item, allAccounts);
+  const canFlag = (due && !isSettleGap(item)) || canReimburse(item, allAccounts);
   const toggleReimburse = () => {
     update(item.id, due ? toPersonalPatch(item, tx, rules) : toBusinessPatch(item, tx, rules));
     toast.show(due ? '개인 지출로 되돌렸어요' : '사업 비용으로 옮겼어요', 'success');
@@ -307,7 +311,7 @@ function TxDetailPage() {
             <button
               type="button"
               onClick={() => onCopy()}
-              className="tap h-10 rounded-full px-3 text-sm font-semibold"
+              className="tap h-10 rounded-full px-3 text-sm font-medium"
               style={{ color: 'var(--color-text-2)' }}
             >
               복사
@@ -316,74 +320,30 @@ function TxDetailPage() {
           <button
             type="button"
             onClick={() => router.push(`/tx/edit?id=${item.id}`)}
-            className="tap h-10 rounded-full px-3 text-sm font-semibold"
-            style={{ color: 'var(--color-primary)' }}
+            className="tap h-10 rounded-full px-3 text-sm font-medium"
+            style={{ color: 'var(--color-primary-ink)' }}
           >
             편집
           </button>
           <button
             type="button"
             onClick={onDelete}
-            className="tap ml-2 h-10 rounded-full px-3 text-sm font-semibold"
-            style={{ color: 'var(--color-danger)' }}
+            className="tap ml-2 h-10 rounded-full px-3 text-sm font-medium"
+            style={{ color: 'var(--color-danger-ink)' }}
           >
             삭제
           </button>
         </div>
       </header>
 
-      <section className="px-6 pb-8 pt-6 text-center">
+      <section className="px-6 pb-7 pt-4 text-center">
         {isTransferCategory(item.cat) || item.transferPairId ? (
-          <CategoryIcon catId={item.cat} size={72} style={{ margin: '0 auto 16px' }} />
+          <CategoryIcon catId={item.cat} size={60} style={{ margin: '0 auto 12px' }} />
         ) : (
-          <div className="mb-4 flex justify-center">
-            <MerchantAvatar merchant={item.merchant} catId={item.cat} size={72} />
+          <div className="mb-3 flex justify-center">
+            <MerchantAvatar merchant={item.merchant} catId={item.cat} size={60} />
           </div>
         )}
-        {fixedCat || (item.reimburse && !costed) ? (
-          <p
-            style={{
-              color: 'var(--color-text-3)',
-              fontSize: 11,
-              fontWeight: 700,
-              letterSpacing: '0.04em',
-            }}
-          >
-            {item.reimburse && !costed
-              ? '사업 대납 · 채무'
-              : `${cat?.name ?? '기타'}${transfer ? ' · 이체' : ''}`}
-          </p>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setPicking('cat')}
-            aria-label={`카테고리 ${cat?.name ?? '기타'} 바꾸기`}
-            className="tap mx-auto flex h-10 items-center gap-0.5 rounded-full pl-3.5 pr-2"
-            style={{
-              background: 'var(--color-card)',
-              color: 'var(--color-text-2)',
-              fontSize: 13,
-              fontWeight: 700,
-            }}
-          >
-            {cat?.name ?? '기타'}
-            <ChevronRight size={15} strokeWidth={2.6} color="var(--color-text-3)" />
-          </button>
-        )}
-        <p
-          className="tnum mt-1.5 tracking-tight"
-          style={{
-            color: isIncome ? 'var(--color-primary)' : 'var(--color-text-1)',
-            fontSize: 32,
-            fontWeight: 900,
-            letterSpacing: '-0.03em',
-            lineHeight: 1.1,
-          }}
-        >
-          {isIncome ? '+' : '−'}
-          {fmt(item.amount)}
-          <span style={{ fontSize: 18, marginLeft: 2, color: 'var(--color-text-3)' }}>원</span>
-        </p>
         <button
           type="button"
           onClick={() => {
@@ -391,17 +351,15 @@ function TxDetailPage() {
               router.push(`/merchant?name=${encodeURIComponent(item.merchant.trim())}`);
             }
           }}
-          className="tap mt-2 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5"
+          className="tap inline-flex max-w-full items-center gap-1 rounded-full px-3 py-1"
           style={{
-            background: 'var(--color-card)',
-            boxShadow: '0 1px 2px rgba(20, 28, 40, 0.06)',
-            color: 'var(--color-text-1)',
+            color: 'var(--color-text-2)',
             fontSize: 'var(--text-base)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
           aria-label={`${item.merchant}의 모든 거래 보기`}
         >
-          {item.merchant}
+          <span className="truncate">{item.merchant}</span>
           <svg viewBox="0 0 24 24" width={14} height={14} fill="none">
             <path
               d="M9 6l6 6-6 6"
@@ -412,27 +370,105 @@ function TxDetailPage() {
             />
           </svg>
         </button>
-        {item.source === 'notification' && (
-          <Link
-            href="/inbox"
-            className="tap mx-auto mt-2.5 flex w-fit items-center gap-1 rounded-full px-2.5 py-1"
-            style={{
-              background: 'var(--color-primary-soft)',
-              color: 'var(--color-primary)',
-              fontSize: 11,
-              fontWeight: 800,
-            }}
-          >
-            <BellRing size={11} strokeWidth={2.8} />
-            카드 알림으로 자동 기록
-          </Link>
-        )}
+        <p
+          className="tnum mt-1"
+          style={{
+            color: isIncome ? 'var(--color-primary-ink)' : 'var(--color-text-1)',
+            fontSize: 'var(--text-3xl)',
+            fontWeight: 700,
+            letterSpacing: '-0.03em',
+            lineHeight: 1.1,
+          }}
+        >
+          {isIncome ? '+' : '−'}
+          {fmt(item.amount)}
+          <span style={{ fontSize: 'var(--text-xl)', marginLeft: 2, color: 'var(--color-text-3)' }}>
+            원
+          </span>
+        </p>
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+          {fixedCat || (item.reimburse && !costed) ? (
+            <p
+              style={{
+                color: 'var(--color-text-3)',
+                fontSize: 'var(--text-xxs)',
+                fontWeight: 600,
+              }}
+            >
+              {item.reimburse && !costed
+                ? '사업 대납 · 채무'
+                : `${cat?.name ?? '기타'}${transfer ? ' · 이체' : ''}`}
+            </p>
+          ) : item.splits && item.splits.length > 0 ? (
+            // Its parts are listed below; which is which is changed on the edit screen.
+            <Link
+              href={`/tx/edit?id=${item.id}`}
+              className="tap flex h-9 items-center gap-0.5 rounded-full pl-3.5 pr-2"
+              style={{
+                background: 'var(--color-card)',
+                color: 'var(--color-text-2)',
+                fontSize: 'var(--text-sm)',
+                fontWeight: 600,
+              }}
+            >
+              {item.splits.length}개로 나눔
+              <ChevronRight size={15} strokeWidth={2.6} color="var(--color-text-3)" />
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setPicking('cat')}
+              aria-label={`카테고리 ${cat?.name ?? '기타'} 바꾸기`}
+              className="tap flex h-9 items-center gap-0.5 rounded-full pl-3.5 pr-2"
+              style={{
+                background: 'var(--color-card)',
+                color: 'var(--color-text-2)',
+                fontSize: 'var(--text-sm)',
+                fontWeight: 600,
+              }}
+            >
+              {cat?.name ?? '기타'}
+              <ChevronRight size={15} strokeWidth={2.6} color="var(--color-text-3)" />
+            </button>
+          )}
+          {item.source === 'notification' && (
+            <Link
+              href="/inbox"
+              className="tap flex h-9 items-center gap-1 rounded-full px-3"
+              style={{
+                background: 'var(--color-primary-soft)',
+                color: 'var(--color-primary-ink)',
+                fontSize: 'var(--text-xs)',
+                fontWeight: 600,
+              }}
+            >
+              <BellRing size={13} strokeWidth={2.4} />
+              자동 기록
+            </Link>
+          )}
+        </div>
       </section>
 
       <section
         className="mx-4 overflow-hidden rounded-2xl"
         style={{ background: 'var(--color-card)' }}
       >
+        {item.splits?.map((part, i) => (
+          <Row
+            // Parts are only ever replaced as a whole, on the edit screen.
+            key={i}
+            label={
+              <span className="flex min-w-0 items-center gap-2.5">
+                <CategoryIcon catId={part.cat} size={24} />
+                <span className="truncate" style={{ color: 'var(--color-text-1)' }}>
+                  {CATEGORIES[part.cat]?.name ?? '기타'}
+                  {part.memo ? ` · ${part.memo}` : ''}
+                </span>
+              </span>
+            }
+            value={`${fmt(part.amount)}원`}
+          />
+        ))}
         <Row label="날짜" value={fmtDate(item.date)} />
         <Row label="시간" value={fmtTime(item.date)} />
         {transfer ? (
@@ -442,13 +478,12 @@ function TxDetailPage() {
             type="button"
             onClick={() => setPicking('acc')}
             className="tap flex w-full items-center justify-between px-5 py-4 text-left"
-            style={{ borderBottom: '1px solid var(--color-divider)' }}
           >
             <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
               계좌
             </span>
             <span
-              className="flex items-center gap-0.5 text-sm font-semibold"
+              className="flex items-center gap-0.5 text-sm font-medium"
               style={{ color: 'var(--color-text-1)' }}
             >
               {account?.name ?? '삭제된 계좌'}
@@ -461,13 +496,12 @@ function TxDetailPage() {
             type="button"
             onClick={() => setPicking('inst')}
             className="tap flex w-full items-center justify-between px-5 py-4 text-left"
-            style={{ borderBottom: '1px solid var(--color-divider)' }}
           >
             <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
               할부
             </span>
             <span
-              className="tnum flex items-center gap-0.5 text-sm font-semibold"
+              className="tnum flex items-center gap-0.5 text-sm font-medium"
               style={{ color: 'var(--color-text-1)' }}
             >
               {instLabel}
@@ -482,14 +516,13 @@ function TxDetailPage() {
             aria-checked={due}
             onClick={toggleReimburse}
             className="tap flex w-full items-center justify-between px-5 py-3.5 text-left"
-            style={{ borderBottom: '1px solid var(--color-divider)' }}
           >
             <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
               사업 대납
             </span>
             <span className="flex items-center gap-2.5">
               {due && (
-                <span className="text-sm font-semibold" style={{ color: 'var(--color-primary)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--color-primary-ink)' }}>
                   정산 대기
                 </span>
               )}
@@ -506,21 +539,20 @@ function TxDetailPage() {
             </span>
           </button>
         )}
-        {due && (
+        {due && canFlag && (
           <button
             type="button"
             role="switch"
             aria-checked={costed}
             onClick={toggleCosted}
             className="tap flex w-full items-center justify-between px-5 py-3.5 text-left"
-            style={{ borderBottom: '1px solid var(--color-divider)' }}
           >
             <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
               사업 비용으로 잡기
             </span>
             <span className="flex items-center gap-2.5">
               {!costed && (
-                <span className="text-sm font-semibold" style={{ color: 'var(--color-text-2)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--color-text-2)' }}>
                   채무만
                 </span>
               )}
@@ -560,12 +592,11 @@ function TxDetailPage() {
               );
             }}
             className="tap flex w-full items-center justify-between px-5 py-4 text-left"
-            style={{ borderBottom: '1px solid var(--color-divider)' }}
           >
             <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
               사업 대납
             </span>
-            <span className="text-sm font-semibold" style={{ color: 'var(--color-text-1)' }}>
+            <span className="text-sm font-medium" style={{ color: 'var(--color-text-1)' }}>
               정산 완료 · 되돌리기
             </span>
           </button>
@@ -581,12 +612,11 @@ function TxDetailPage() {
               });
             }}
             className="tap flex w-full items-center justify-between px-5 py-4 text-left"
-            style={{ borderBottom: '1px solid var(--color-divider)' }}
           >
             <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
               외상
             </span>
-            <span className="text-sm font-semibold" style={{ color: 'var(--color-primary)' }}>
+            <span className="text-sm font-medium" style={{ color: 'var(--color-primary-ink)' }}>
               {isIncome ? '수금 완료로' : '지급 완료로'}
             </span>
           </button>
@@ -685,10 +715,11 @@ function InstallmentSheet({
               aria-pressed={on}
               className="tap tnum h-12 rounded-xl"
               style={{
-                background: on ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                color: on ? '#fff' : 'var(--color-text-1)',
+                background: on ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                color: on ? 'var(--color-primary-ink)' : 'var(--color-text-1)',
+                boxShadow: on ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                 fontSize: 'var(--text-sm)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             >
               {m === 1 ? '일시불' : `${m}개월`}
@@ -699,7 +730,7 @@ function InstallmentSheet({
       {months > 1 && (
         <p
           className="tnum mt-2"
-          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
         >
           한 달 약 {fmt(amount / months)}원
         </p>
@@ -711,7 +742,9 @@ function InstallmentSheet({
             className="mt-4 flex items-center justify-between rounded-xl px-4 py-2.5"
             style={{ background: 'var(--color-gray-100)' }}
           >
-            <span style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}>
+            <span
+              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+            >
               이미 낸 회차
             </span>
             <span className="flex items-center gap-3">
@@ -727,7 +760,11 @@ function InstallmentSheet({
               </button>
               <span
                 className="tnum w-12 text-center"
-                style={{ color: 'var(--color-text-1)', fontSize: 15, fontWeight: 800 }}
+                style={{
+                  color: 'var(--color-text-1)',
+                  fontSize: 'var(--text-base)',
+                  fontWeight: 700,
+                }}
               >
                 {paid}회
               </span>
@@ -751,7 +788,7 @@ function InstallmentSheet({
               background: 'var(--color-primary)',
               color: '#fff',
               fontSize: 'var(--text-sm)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             {months}개월 · {paid}회 냄 · 남은 {months - paid}회
@@ -762,16 +799,13 @@ function InstallmentSheet({
   );
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+function Row({ label, value }: { label: React.ReactNode; value: string }) {
   return (
-    <div
-      className="flex items-center justify-between px-5 py-4"
-      style={{ borderBottom: '1px solid var(--color-divider)' }}
-    >
-      <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
+    <div className="flex items-center justify-between gap-3 px-5 py-4">
+      <span className="min-w-0 text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
         {label}
       </span>
-      <span className="text-sm font-semibold" style={{ color: 'var(--color-text-1)' }}>
+      <span className="tnum shrink-0 text-sm font-medium" style={{ color: 'var(--color-text-1)' }}>
         {value}
       </span>
     </div>
@@ -810,7 +844,7 @@ function RowEditable({
           {label}
         </span>
         <span
-          className="text-sm font-semibold"
+          className="text-sm font-medium"
           style={{ color: value ? 'var(--color-text-1)' : 'var(--color-text-3)' }}
         >
           {value || placeholder}

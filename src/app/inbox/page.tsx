@@ -2,7 +2,6 @@
 
 import {
   AlertCircle,
-  ArrowLeft,
   Ban,
   BellRing,
   Briefcase,
@@ -26,11 +25,13 @@ import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import EmptyState from '@/components/ui/EmptyState';
 import Sheet from '@/components/ui/Sheet';
+import WonInput from '@/components/ui/WonInput';
 import { useAllAccounts } from '@/lib/accounts';
 import { useLedgerBudgets } from '@/lib/budgets';
 import { CATEGORIES } from '@/lib/categories';
 import { useCustomCategories } from '@/lib/customCategories';
-import { localDayKey } from '@/lib/dates';
+import { dayTitle, localDayKey } from '@/lib/dates';
+import { fmt } from '@/lib/format';
 import { haptics } from '@/lib/haptics';
 import {
   describeSync,
@@ -55,17 +56,21 @@ const STATUS_META: Record<
   InboxLogEntry['status'],
   { label: string; color: string; Icon: typeof Inbox }
 > = {
-  added: { label: '기록됨', color: 'var(--color-primary)', Icon: BellRing },
-  duplicate: { label: '이미 있는 거래라 건너뜀', color: '#8B95A1', Icon: CopyX },
-  cancelled: { label: '승인취소 → 기존 거래 삭제', color: '#F59E0B', Icon: Undo2 },
-  refund: { label: '취소할 거래가 없어 환불로 기록', color: '#3182F6', Icon: RotateCcw },
-  unparsed: { label: '못 읽은 알림', color: 'var(--color-danger)', Icon: AlertCircle },
-  skipped: { label: '기록 안 함', color: '#8B95A1', Icon: Ban },
+  added: { label: '기록됨', color: 'var(--color-primary-ink)', Icon: BellRing },
+  duplicate: { label: '이미 있는 거래라 건너뜀', color: 'var(--color-text-3)', Icon: CopyX },
+  cancelled: { label: '승인취소 → 기존 거래 삭제', color: 'var(--color-text-2)', Icon: Undo2 },
+  refund: {
+    label: '취소할 거래가 없어 환불로 기록',
+    color: 'var(--color-text-2)',
+    Icon: RotateCcw,
+  },
+  unparsed: { label: '못 읽은 알림', color: 'var(--color-danger-ink)', Icon: AlertCircle },
+  skipped: { label: '기록 안 함', color: 'var(--color-text-3)', Icon: Ban },
 };
 /** A card's bill announcement: no row, but the card now knows its amount and day. */
 const BILL_META = {
   label: '카드 결제예정 반영',
-  color: 'var(--color-primary)',
+  color: 'var(--color-primary-ink)',
   Icon: CalendarClock,
 };
 
@@ -81,9 +86,7 @@ function dayLabel(key: string): string {
   y.setDate(y.getDate() - 1);
   if (key === today) return '오늘';
   if (key === localDayKey(y)) return '어제';
-  const [yy, mm, dd] = key.split('-').map(Number);
-  const d = new Date(yy, mm - 1, dd);
-  return d.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' });
+  return dayTitle(key);
 }
 
 function timeLabel(iso: string): string {
@@ -232,17 +235,7 @@ export default function InboxPage() {
   return (
     <>
       <TopBar
-        left={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            aria-label="뒤로"
-            className="tap -ml-2 flex h-10 w-10 items-center justify-center rounded-full"
-            style={{ color: 'var(--color-text-1)' }}
-          >
-            <ArrowLeft size={22} strokeWidth={2.4} />
-          </button>
-        }
+        back
         title="자동 기록 내역"
         right={
           <>
@@ -287,19 +280,33 @@ export default function InboxPage() {
             style={{ background: 'var(--color-card)' }}
           >
             <div>
-              <p style={{ color: 'var(--color-text-3)', fontSize: 11.5, fontWeight: 700 }}>
+              <p
+                style={{
+                  color: 'var(--color-text-3)',
+                  fontSize: 'var(--text-xxs)',
+                  fontWeight: 600,
+                }}
+              >
                 이번 달 자동 기록
               </p>
               <p
                 className="tnum mt-0.5"
-                style={{ color: 'var(--color-text-1)', fontSize: 20, fontWeight: 800 }}
+                style={{
+                  color: 'var(--color-text-1)',
+                  fontSize: 'var(--text-xl)',
+                  fontWeight: 700,
+                }}
               >
                 {month.count}건
               </p>
             </div>
             <Money
               value={month.spent}
-              style={{ color: 'var(--color-text-2)', fontSize: 15, fontWeight: 800 }}
+              style={{
+                color: 'var(--color-text-2)',
+                fontSize: 'var(--text-base)',
+                fontWeight: 700,
+              }}
             />
           </div>
         </section>
@@ -317,8 +324,8 @@ export default function InboxPage() {
         <section className="px-5">
           <EmptyState
             icon={key ? Inbox : BellRing}
-            iconColor={key ? 'var(--color-primary)' : '#2E3561'}
             title={key ? '들어온 알림이 없어요' : '자동 기록이 꺼져 있어요'}
+            cta={key ? undefined : { href: '/settings/auto-record', label: '켜기' }}
           />
         </section>
       ) : (
@@ -326,7 +333,7 @@ export default function InboxPage() {
           <section key={g.key} className="px-5 pb-3">
             <h2
               className="mb-1.5 px-1"
-              style={{ color: 'var(--color-text-3)', fontSize: 12, fontWeight: 700 }}
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
             >
               {dayLabel(g.key)}
             </h2>
@@ -358,7 +365,7 @@ export default function InboxPage() {
       {log.length > 0 && (
         <p
           className="px-5 pb-12 pt-1 text-center"
-          style={{ color: 'var(--color-text-4)', fontSize: 11 }}
+          style={{ color: 'var(--color-text-4)', fontSize: 'var(--text-xxs)' }}
         >
           최근 100건 보관
         </p>
@@ -421,7 +428,7 @@ function AmountSheet({
         style={{
           background: 'var(--color-gray-50)',
           color: 'var(--color-text-2)',
-          fontSize: 11.5,
+          fontSize: 'var(--text-xxs)',
           lineHeight: 1.5,
         }}
       >
@@ -431,20 +438,16 @@ function AmountSheet({
         className="flex items-center rounded-xl px-4"
         style={{ background: 'var(--color-gray-100)' }}
       >
-        <input
-          type="text"
-          inputMode="numeric"
-          pattern="[0-9]*"
-          value={text ? Number(text).toLocaleString('ko-KR') : ''}
-          onChange={(e) => setText(e.target.value.replace(/[^0-9]/g, '').slice(0, 12))}
+        <WonInput
+          value={text}
+          onValue={setText}
           placeholder="0"
-          // biome-ignore lint/a11y/noAutofocus: the sheet opens to type an amount
           autoFocus
           className="tnum h-14 w-full min-w-0 bg-transparent outline-none"
-          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 800 }}
+          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 700 }}
         />
         <span
-          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-base)', fontWeight: 700 }}
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-base)', fontWeight: 600 }}
         >
           원
         </span>
@@ -457,8 +460,8 @@ function AmountSheet({
         style={{
           background: 'var(--color-primary)',
           color: '#fff',
-          fontSize: 15,
-          fontWeight: 800,
+          fontSize: 'var(--text-base)',
+          fontWeight: 700,
           opacity: amount > 0 ? 1 : 0.4,
         }}
       >
@@ -519,16 +522,21 @@ function LogRow({
           ? `${entry.summary} · ${timeLabel(entry.at)}`
           : entry.undone
             ? `승인취소 되돌림 · ${timeLabel(entry.at)}`
-            : `${meta.label} · ${timeLabel(entry.at)}`;
+            : entry.owedBack
+              ? `정산받은 ${fmt(entry.owedBack)}원은 사업에 돌려줄 돈`
+              : `${meta.label} · ${timeLabel(entry.at)}`;
 
   const actions: Array<{ label: string; run: () => void; primary?: boolean; busy?: boolean }> = [];
   if (entry.status === 'duplicate') {
+    // The same 승인취소 told twice — or two alike charges, each cancelled.
+    const cancel = /취소/.test(entry.raw);
     actions.push({
-      label: '그래도 추가',
+      label: cancel ? '그래도 취소' : '그래도 추가',
       primary: true,
       run: () => {
         const id = forceAddLogEntry(entry);
-        toast.show(id ? '추가했어요' : '추가하지 못했어요', id ? 'success' : 'error');
+        if (id) toast.show(cancel ? '취소를 반영했어요' : '추가했어요', 'success');
+        else toast.show(cancel ? '취소할 거래를 못 찾았어요' : '추가하지 못했어요', 'error');
       },
     });
   }
@@ -590,13 +598,17 @@ function LogRow({
           <span className="min-w-0 flex-1">
             <span
               className="block truncate"
-              style={{ color: 'var(--color-text-1)', fontSize: 14.5, fontWeight: 700 }}
+              style={{
+                color: 'var(--color-text-1)',
+                fontSize: 'var(--text-base)',
+                fontWeight: 600,
+              }}
             >
               {title}
             </span>
             <span
               className="block truncate"
-              style={{ color: 'var(--color-text-3)', fontSize: 11.5 }}
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
             >
               {sub}
             </span>
@@ -607,9 +619,9 @@ function LogRow({
             value={tx.amount}
             sign={tx.amount > 0 ? 'positive' : 'negative'}
             style={{
-              color: tx.amount > 0 ? 'var(--color-primary)' : 'var(--color-text-1)',
-              fontSize: 14.5,
-              fontWeight: 800,
+              color: tx.amount > 0 ? 'var(--color-primary-ink)' : 'var(--color-text-1)',
+              fontSize: 'var(--text-base)',
+              fontWeight: 700,
             }}
           />
         ) : (
@@ -622,9 +634,9 @@ function LogRow({
               className="tap shrink-0 rounded-full px-3 py-1.5"
               style={{
                 background: a.primary ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
-                color: a.primary ? 'var(--color-primary)' : 'var(--color-text-3)',
-                fontSize: 12,
-                fontWeight: 800,
+                color: a.primary ? 'var(--color-primary-ink)' : 'var(--color-text-3)',
+                fontSize: 'var(--text-xs)',
+                fontWeight: 700,
                 opacity: a.busy ? 0.4 : 1,
               }}
             >
@@ -640,7 +652,7 @@ function LogRow({
           style={{
             background: 'var(--color-gray-50)',
             color: 'var(--color-text-2)',
-            fontSize: 11.5,
+            fontSize: 'var(--text-xxs)',
             lineHeight: 1.5,
             fontFamily: 'inherit',
           }}
@@ -666,9 +678,9 @@ function FixChips({ tx, fix }: { tx: Transaction; fix: Fix }) {
   };
   const chip = (on: boolean) => ({
     background: on ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
-    color: on ? 'var(--color-primary)' : 'var(--color-text-2)',
-    fontSize: 12,
-    fontWeight: 800,
+    color: on ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+    fontSize: 'var(--text-xs)',
+    fontWeight: 700,
   });
 
   return (

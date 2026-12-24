@@ -27,8 +27,8 @@ export default function Highlight({ text, query }: Props) {
         key={i++}
         style={{
           background: 'var(--color-primary-soft)',
-          color: 'var(--color-primary)',
-          fontWeight: 700,
+          color: 'var(--color-primary-ink)',
+          fontWeight: 600,
           padding: '0 2px',
           borderRadius: 3,
         }}

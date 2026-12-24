@@ -32,7 +32,7 @@ export default function Money({ value, sign = 'auto', unit = '원', className = 
     <span className={`tnum ${className}`} style={{ whiteSpace: 'nowrap', ...style }}>
       {prefix}
       {num}
-      {unit ? <span style={{ marginLeft: 1, opacity: 0.85 }}>{unit}</span> : null}
+      {unit ? <span style={{ marginLeft: 1 }}>{unit}</span> : null}
     </span>
   );
 }

@@ -110,3 +110,23 @@ export function dailyAllowance(input: {
     setAside: reserved + chargedToday,
   };
 }
+
+/** Closer than this to an even pace is "on it": a coffee either way says nothing. */
+const PACE_SLACK = 10_000;
+
+/**
+ * The month's budget against an even daily pace, as of the end of today:
+ * where the "오늘" mark sits on the bar, and how much less (+) or more (−)
+ * than that has been used.
+ */
+export function budgetPace(used: number, limit: number, now: Date = new Date()) {
+  const days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const mark = now.getDate() / days;
+  const ahead = Math.round(limit * mark - used);
+  return {
+    /** 0–1, where today falls in the month. */
+    mark,
+    ahead,
+    state: Math.abs(ahead) < PACE_SLACK ? 'even' : ahead > 0 ? 'under' : 'over',
+  } as const;
+}

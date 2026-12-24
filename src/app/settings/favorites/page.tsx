@@ -1,7 +1,6 @@
 'use client';
 
 import { Star } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import { useMode } from '@/components/ModeProvider';
@@ -13,7 +12,6 @@ import { useFavorites } from '@/lib/favorites';
 import { fmt } from '@/lib/format';
 
 export default function FavoritesPage() {
-  const router = useRouter();
   const toast = useToast();
   const { mode } = useMode();
   const { items, ready, remove } = useFavorites();
@@ -29,23 +27,11 @@ export default function FavoritesPage() {
 
   return (
     <>
-      <TopBar
-        title="즐겨찾기 거래"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="즐겨찾기 거래" back />
 
       <section className="px-5 pb-10 pt-1">
         {list.length === 0 ? (
-          <EmptyState icon={Star} iconColor="#F59E0B" title="즐겨찾기가 없어요" />
+          <EmptyState icon={Star} title="즐겨찾기가 없어요" />
         ) : (
           <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
             {list.map((f, i) => (
@@ -62,7 +48,7 @@ export default function FavoritesPage() {
                     style={{
                       color: 'var(--color-text-1)',
                       fontSize: 'var(--text-base)',
-                      fontWeight: 700,
+                      fontWeight: 600,
                     }}
                   >
                     {f.name}
@@ -70,7 +56,8 @@ export default function FavoritesPage() {
                   <p
                     className="tnum"
                     style={{
-                      color: f.type === 'income' ? 'var(--color-primary)' : 'var(--color-text-3)',
+                      color:
+                        f.type === 'income' ? 'var(--color-primary-ink)' : 'var(--color-text-3)',
                       fontSize: 'var(--text-xs)',
                     }}
                   >
@@ -86,7 +73,7 @@ export default function FavoritesPage() {
                     background: 'var(--color-gray-100)',
                     color: 'var(--color-text-3)',
                     fontSize: 'var(--text-xs)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   삭제

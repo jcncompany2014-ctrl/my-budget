@@ -401,14 +401,14 @@ describe('B9 — 설비 at its 5-year straight-line book value', () => {
   it('is the cost less what the 종소세 estimate has charged so far', () => {
     const months = pnlByMonth([capex(new Date(2026, 0, 5, 12), 6_000_000)]);
     // December 2026: 12 months charged, as the year's 감가상각 says.
-    expect(equipmentValue(months, new Date(2026, 11, 9))).toBe(
+    expect(equipmentValue(months, new Date(2026, 11, 9), 'simplified')).toBe(
       6_000_000 - depreciationIn(2026, months),
     );
-    expect(equipmentValue(months, new Date(2026, 11, 9))).toBe(4_800_000);
+    expect(equipmentValue(months, new Date(2026, 11, 9), 'simplified')).toBe(4_800_000);
     // The month it was bought already counts one month.
-    expect(equipmentValue(months, new Date(2026, 0, 20))).toBe(5_900_000);
-    expect(equipmentValue(months, new Date(2031, 0, 1))).toBe(0);
-    expect(equipmentValue(months, new Date(2025, 11, 31))).toBe(0);
+    expect(equipmentValue(months, new Date(2026, 0, 20), 'simplified')).toBe(5_900_000);
+    expect(equipmentValue(months, new Date(2031, 0, 1), 'simplified')).toBe(0);
+    expect(equipmentValue(months, new Date(2025, 11, 31), 'simplified')).toBe(0);
   });
 
   it('a refund lowers the cost, and personal rows never count', () => {
@@ -418,7 +418,9 @@ describe('B9 — 설비 at its 5-year straight-line book value', () => {
       { ...capex(new Date(2026, 9, 1, 12), 999_000), scope: 'personal' },
     ]);
     // Sep–Dec: 4 of 60 months.
-    expect(equipmentValue(months, new Date(2026, 11, 9))).toBe(Math.round(5_000_000 * (56 / 60)));
+    expect(equipmentValue(months, new Date(2026, 11, 9), 'simplified')).toBe(
+      Math.round(5_000_000 * (56 / 60)),
+    );
   });
 });
 

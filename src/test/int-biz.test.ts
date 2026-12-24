@@ -3,13 +3,8 @@ import { hasCategoryIcon } from '@/components/icons/CategoryIcon';
 import { cashflowByMonth, forecastBusiness } from '@/lib/biz-forecast';
 import { computePnl, FIXED_CATS, incomeTaxFor, incomeTaxOn, pnlByMonth } from '@/lib/biz-pnl';
 import { CATEGORIES, isRevenueCategory, REVENUE_CATS } from '@/lib/categories';
-import {
-  isExpense,
-  isIncome,
-  isPersonalInflow,
-  isSpendingCategory,
-  spendByCategory,
-} from '@/lib/format';
+import { spendByCategory } from '@/lib/flow';
+import { isExpense, isIncome, isPersonalInflow, isSpendingCategory } from '@/lib/format';
 import { ledgerIndex, monthAgg } from '@/lib/ledger-index';
 import type { Account, Loan, RecurringItem, Transaction } from '@/lib/types';
 import {
@@ -174,9 +169,9 @@ describe('format: what counts as spending and income', () => {
     ];
     const idx = ledgerIndex(rows);
     const mine = monthAgg(idx, 'personal', '2026-11');
-    expect(mine).toMatchObject({ income: 3_000_000, inflow: 4_000_000, expense: 9_000 });
+    expect(mine).toMatchObject({ inflow: 4_000_000, expense: 9_000 });
     const biz = monthAgg(idx, 'business', '2026-11');
-    expect(biz).toMatchObject({ income: 900_000, inflow: 900_000, expense: 120_000 });
+    expect(biz).toMatchObject({ inflow: 900_000, expense: 120_000 });
   });
 });
 
@@ -223,13 +218,14 @@ describe('손익 and 종합소득세', () => {
         row('biz_sales_sub', 9_000_000, { date: new Date(2027, 0, 5, 12).toISOString() }),
       ]),
     );
-    // 일반과세자: 총수입 without the 1/11 in the sales; 면세 원재료 in full.
+    // 일반과세자: 총수입 without the 1/11 in the sales; 면세 원재료 less 의제매입세액.
+    const costs = 10_000_000 - Math.round((10_000_000 * 4) / 104);
     const revenue = 40_000_000 - vatOf(40_000_000);
     expect(t.revenue).toBe(revenue);
-    expect(t.costs).toBe(10_000_000);
-    expect(t.income).toBe(revenue - 10_000_000);
-    expect(t.taxable).toBe(revenue - 11_500_000);
-    expect(t.tax).toBe(incomeTaxOn(revenue - 11_500_000));
+    expect(t.costs).toBe(costs);
+    expect(t.income).toBe(revenue - costs);
+    expect(t.taxable).toBe(revenue - costs - 1_500_000);
+    expect(t.tax).toBe(incomeTaxOn(revenue - costs - 1_500_000));
   });
 
   it('부가세: hidden legacy sales are 매출, 투자금 · 환급 never; a refund is negative', () => {
@@ -396,7 +392,7 @@ describe('사업 현금 예측: 투자금 and rows recorded ahead', () => {
     ]);
     // Its 부가세 is owed either way.
     expect(forecast({ accounts, tx: sale }).events).toEqual([
-      expect.objectContaining({ date: '2027-01-25', amount: -45_455, kind: 'vat' }),
+      expect.objectContaining({ date: '2027-01-25', amount: -45_455, kind: 'tax' }),
     ]);
   });
 });
@@ -422,16 +418,16 @@ describe('사업 현금 예측: what the business owes its owner', () => {
     expect(f.events).toEqual([]);
   });
 
-  it('counts the 대여금 as the home card does; with no such account, the business loan', () => {
+  it('counts its own 대표 차입금, as 자산 does; with none registered, the 대여금', () => {
     const cash = acc({ id: 'ibk', balance: 1, main: true });
     // Never both: the loan mirrors the 대여금.
     const both = forecast({
       loans: [{ ...ownerLoan, remaining: 2_000_000 }],
       accounts: [cash, { ...lent, balance: 3_150_000 }],
     });
-    expect(both.owed.loan).toBe(3_150_000);
-    const repaid = forecast({ loans: [ownerLoan], accounts: [cash, { ...lent, balance: 0 }] });
-    expect(repaid.owed.loan).toBe(0);
+    expect(both.owed.loan).toBe(2_000_000);
+    const mirror = forecast({ loans: [], accounts: [cash, { ...lent, balance: 3_150_000 }] });
+    expect(mirror.owed.loan).toBe(3_150_000);
     const loanOnly = forecast({ tx: rows, loans: [ownerLoan], accounts: [cash] });
     expect(loanOnly.owed).toEqual({ reimburse: 200_000, loan: 3_150_000, total: 3_350_000 });
     expect(forecast({ accounts: [cash] }).owed).toEqual({ reimburse: 0, loan: 0, total: 0 });

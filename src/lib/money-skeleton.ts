@@ -10,9 +10,10 @@ import {
   REST_KEY,
 } from '@/lib/budgets';
 import { dailyAllowance, fixedCosts } from '@/lib/daily-allowance';
-import { localDayKey, parseLocalDay } from '@/lib/dates';
+import { localDayKey, monthWord, parseLocalDay } from '@/lib/dates';
 import { emergencyFund, floorMonths } from '@/lib/emergency';
-import { expandByCategory, fmtShort, isExpense } from '@/lib/format';
+import { flowOf } from '@/lib/flow';
+import { fmtShort, pctOf } from '@/lib/format';
 import {
   dayAgg,
   type LedgerIndex,
@@ -58,6 +59,8 @@ export type SkeletonRow = {
   href: string;
   /** The figure rests on an estimate, not on recorded months. */
   estimate?: boolean;
+  /** 0–1 toward the rule's goal, for the rules that have one: 비상금 (its floor), 자동 저축, 투자 계좌. */
+  progress?: number;
   /** Open the search screen on these rows (presetSearch) before following `href`. */
   search?: Pick<SearchView, 'query' | 'datePreset' | 'dateFrom' | 'dateTo'>;
 };
@@ -105,8 +108,6 @@ export function inMan(won: number): string {
 }
 
 const manPair = (a: number, b: number) => `${inMan(a)}/${inMan(b)}만`;
-
-const pad2 = (n: number) => String(n).padStart(2, '0');
 
 const toDay = (s: string | undefined): Date | null => {
   if (!s) return null;
@@ -161,9 +162,9 @@ export function scanLedger(tx: readonly Transaction[], today: Date): LedgerScan 
     const key = localDayKey(t.date);
     if (key.slice(0, 7) !== ym) continue;
     monthRows.push(t);
-    if (key === day && isExpense(t)) {
-      for (const p of expandByCategory(t)) {
-        todayByCat.set(p.cat, (todayByCat.get(p.cat) ?? 0) + Math.abs(p.amount));
+    if (key === day) {
+      for (const p of flowOf(t).parts) {
+        todayByCat.set(p.cat, (todayByCat.get(p.cat) ?? 0) + p.amount);
       }
     }
     const kw = pledgeKeyword(t);
@@ -225,7 +226,7 @@ export function homeBudget(input: {
   const { tx, budgets, recurring, today, usdKrw } = input;
   const idx = ledgerIndex(tx);
   const day = localDayKey(today);
-  const spentToday = dayAgg(idx, 'personal', day).expense;
+  const spentToday = Math.max(0, dayAgg(idx, 'personal', day).expense);
   if (Object.keys(budgets).length === 0) return { spentToday, budget: null };
   const ym = day.slice(0, 7);
   const scan = scanLedger(tx, today);
@@ -311,7 +312,9 @@ function emergencyRow(ctx: Ctx): SkeletonRow {
   }
   const { spendable, monthly, months } = fund;
   const { floor, target } = principles.emergency;
-  const parts = [`목표 ${floor} → ${target}개월`, `바로 쓸 돈 ${fmtShort(spendable)}`];
+  // Toward the floor first; once that holds, toward the target.
+  const goal = months !== null && months >= floor ? target : floor;
+  const parts = [`목표 ${goal}개월`, `바로 쓸 돈 ${fmtShort(spendable)}`];
   if (monthly === null || months === null) {
     parts.push('한 달 지출 기록·예산 없음');
     return { ...base, value: '—', sub: parts.join(' · '), tone: 'muted' };
@@ -351,9 +354,14 @@ function emergencyRow(ctx: Ctx): SkeletonRow {
     value: `${months.toFixed(1)}개월치`,
     sub: parts.join(' · '),
     tone: months < floor ? 'warn' : months >= target ? 'ok' : 'muted',
+    progress: share(months, goal),
     ...(fund.estimated ? { estimate: true } : {}),
   };
 }
+
+/** `have` of `goal`, kept inside 0–1 for a bar. */
+const share = (have: number, goal: number) =>
+  goal > 0 ? Math.max(0, Math.min(1, have / goal)) : 0;
 
 /** This month's automatic savings: expected against what has been posted. */
 function autoSavingRow(ctx: Ctx): SkeletonRow {
@@ -374,12 +382,13 @@ function autoSavingRow(ctx: Ctx): SkeletonRow {
     else if (!pending || occ < pending) pending = occ;
   }
   if (expected <= 0) return { ...base, value: '—', sub: '정기 저축이 없어요', tone: 'muted' };
-  const head = `${m + 1}월 ${manPair(posted, expected)}`;
+  const head = manPair(posted, expected);
   if (!pending) return { ...base, value: `${head} ✓`, tone: 'ok' };
   const late = pending < ctx.startOfToday;
   return {
     ...base,
-    value: `${head} · ${pending.getDate()}일 ${late ? '미반영' : '예정'}`,
+    value: head,
+    sub: `${pending.getDate()}일 ${late ? '미반영' : '예정'}`,
     tone: late ? 'warn' : 'muted',
   };
 }
@@ -388,18 +397,23 @@ function autoSavingRow(ctx: Ctx): SkeletonRow {
 function investRow(ctx: Ctx): SkeletonRow {
   const { investmentValueOf, principles } = ctx.input;
   const base = { id: 'invest', label: '투자 계좌', href: '/wallet' } as const;
-  const accounts = ctx.personal.filter((a) => a.type === 'investment');
-  if (accounts.length === 0) {
+  const all = ctx.personal.filter((a) => a.type === 'investment');
+  if (all.length === 0) {
     return { ...base, value: '—', sub: '투자 계좌가 없어요', tone: 'muted' };
   }
+  // An account with a target of its own is measured against that one, on 자산.
+  const following = all.filter((a) => !a.target);
+  const accounts = following.length > 0 ? following : all;
   const value = accounts.reduce((s, a) => s + investmentValueOf(a), 0);
   const target = principles.investTarget;
   if (!(target > 0)) return { ...base, value: fmtShort(value), tone: 'muted' };
-  const pct = Math.floor((Math.max(0, value) / target) * 100);
+  const pct = pctOf(value, target);
   return {
     ...base,
-    value: `${manPair(value, target)} · ${pct}%`,
+    value: manPair(value, target),
+    sub: `목표의 ${pct}%`,
     tone: value >= target ? 'ok' : 'muted',
+    progress: share(value, target),
   };
 }
 
@@ -410,9 +424,9 @@ function ownerRow(ctx: Ctx): SkeletonRow | null {
   const lent = ownerOwed([], accounts).loans;
   const due = ctx.scan.reimburseDue;
   const total = lent + due;
-  if (!(total > 0)) return null;
+  if (total === 0) return null;
   const parts: string[] = [];
-  if (due > 0) parts.push(`대납 ${fmtShort(due)}`);
+  if (due !== 0) parts.push(`${due > 0 ? '대납' : '더 받은 정산'} ${fmtShort(Math.abs(due))}`);
   if (lent > 0) {
     // The earliest repayment date promised, if any: still ahead, or gone by.
     const promised = accounts
@@ -428,8 +442,8 @@ function ownerRow(ctx: Ctx): SkeletonRow | null {
   }
   return {
     id: 'owner',
-    label: '사업이 갚을 돈',
-    value: fmtShort(total),
+    label: total > 0 ? '사업이 갚을 돈' : '사업에 돌려줄 돈',
+    value: fmtShort(Math.abs(total)),
     sub: parts.join(' · '),
     tone: 'muted',
     href: '/reimburse',
@@ -443,7 +457,7 @@ const payoffMonth = (l: Loan): string | null => {
     if (start && l.termMonths > 0)
       d = new Date(start.getFullYear(), start.getMonth() + l.termMonths, 1);
   }
-  return d ? `${d.getFullYear()}.${pad2(d.getMonth() + 1)}` : null;
+  return d ? monthWord(d) : null;
 };
 
 /** Personal loans: what is left and when it is paid off. */
@@ -484,7 +498,7 @@ function receivableRow(ctx: Ctx): SkeletonRow | null {
     if (since && (oldest === null || since < oldest)) oldest = since;
   }
   const age = oldest ? ageLabel(oldest, today) : null;
-  if (age) parts.push(`가장 오래된 돈 ${age}`);
+  if (age) parts.push(age);
   const todayKey = localDayKey(today);
   const overdue = lent.filter((a) => a.promisedAt && a.promisedAt.slice(0, 10) < todayKey).length;
   if (overdue > 0) parts.push(`약속일 지남 ${overdue}명`);
@@ -492,8 +506,8 @@ function receivableRow(ctx: Ctx): SkeletonRow | null {
     id: 'receivable',
     // Friends only — 자산's 받을 돈 also holds what the business owes.
     label: '빌려준 돈',
-    value: `${fmtShort(total)} · ${lent.length}명`,
-    ...(parts.length > 0 ? { sub: parts.join(' · ') } : {}),
+    value: fmtShort(total),
+    sub: [`${lent.length}명`, ...parts].join(' · '),
     tone: 'muted',
     href: '/receivables',
   };

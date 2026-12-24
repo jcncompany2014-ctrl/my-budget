@@ -1,7 +1,6 @@
 'use client';
 
 import { LineChart } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import AssetIcon from '@/components/icons/AssetIcon';
 import { useMode } from '@/components/ModeProvider';
@@ -12,9 +11,11 @@ import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import DecimalInput from '@/components/ui/DecimalInput';
 import EmptyState from '@/components/ui/EmptyState';
+import Field from '@/components/ui/Field';
 import Sheet from '@/components/ui/Sheet';
+import WonInput from '@/components/ui/WonInput';
 import { updateAccount, useAccounts } from '@/lib/accounts';
-import { fmt } from '@/lib/format';
+import { fmt, fmtShort } from '@/lib/format';
 import {
   holdingAccounts,
   type Trade,
@@ -47,15 +48,6 @@ const KIND_LABEL: Record<Investment['kind'], string> = {
 /** Offered for a new holding; any other currency only once a holding already uses it. */
 const BASE_CURRENCIES: Currency[] = ['KRW', 'USD', 'JPY'];
 const ALL_CURRENCIES: Currency[] = ['KRW', 'USD', 'JPY', 'USDT', 'EUR', 'CNY', 'HKD'];
-const CURRENCY_LABEL: Record<Currency, string> = {
-  KRW: '원 (KRW)',
-  USD: '달러 (USD)',
-  JPY: '엔 (JPY)',
-  USDT: '테더 (USDT)',
-  EUR: '유로 (EUR)',
-  CNY: '위안 (CNY)',
-  HKD: '홍콩달러 (HKD)',
-};
 
 /** Fund and other holdings have no live quote: their value is typed. */
 const isManualKind = (kind: Investment['kind']) => kind === 'fund' || kind === 'other';
@@ -94,7 +86,6 @@ function formatNative(price: number, currency: string): string {
 }
 
 export default function InvestmentsPage() {
-  const router = useRouter();
   const toast = useToast();
   const { mode } = useMode();
   const { items, ready, add, update, remove } = useInvestments();
@@ -112,7 +103,7 @@ export default function InvestmentsPage() {
   if (!ready) {
     return (
       <>
-        <TopBar title="투자" />
+        <TopBar back title="투자" />
         <SkeletonList rows={4} />
       </>
     );
@@ -134,19 +125,7 @@ export default function InvestmentsPage() {
 
   return (
     <>
-      <TopBar
-        title="투자"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="투자" back />
 
       <Holdings
         list={list}
@@ -165,7 +144,7 @@ export default function InvestmentsPage() {
             borderColor: 'var(--color-gray-300)',
             color: 'var(--color-text-2)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           + 투자 추가
@@ -266,20 +245,29 @@ function Holdings({ list, onEdit }: { list: Investment[]; onEdit: (i: Investment
             <p
               style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
             >
-              평가액 (KRW 환산)
+              평가액
             </p>
             <LiveBadge ids={quoteIdsFor(list)} onRefresh={refresh} />
           </div>
-          <Money
-            value={total}
-            sign="never"
-            className="mt-1 block tracking-tight"
-            style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--color-text-1)' }}
-          />
+          <p
+            className="tnum mt-1"
+            style={{
+              fontSize: 34,
+              fontWeight: 700,
+              letterSpacing: '-0.03em',
+              lineHeight: 1.2,
+              color: 'var(--color-text-1)',
+            }}
+          >
+            {fmt(total)}
+            <span className="ml-0.5" style={{ fontSize: 'var(--text-lg)', letterSpacing: 0 }}>
+              원
+            </span>
+          </p>
           {waiting ? (
             <p
               className="mt-1"
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
             >
               환율 대기 · 일부는 마지막 평가액
             </p>
@@ -289,8 +277,8 @@ function Holdings({ list, onEdit }: { list: Investment[]; onEdit: (i: Investment
                 className="tnum mt-1"
                 style={{
                   fontSize: 'var(--text-xs)',
-                  color: gain >= 0 ? 'var(--color-primary)' : 'var(--color-danger)',
-                  fontWeight: 700,
+                  color: gain >= 0 ? 'var(--color-primary-ink)' : 'var(--color-danger-ink)',
+                  fontWeight: 600,
                 }}
               >
                 {gain >= 0 ? '+' : '−'}
@@ -304,11 +292,14 @@ function Holdings({ list, onEdit }: { list: Investment[]; onEdit: (i: Investment
 
       <section className="px-5 pb-3 pt-2">
         {list.length === 0 ? (
-          <EmptyState icon={LineChart} iconColor="#00B956" title="투자 자산이 없어요" />
+          <EmptyState icon={LineChart} title="투자 자산이 없어요" />
         ) : (
-          <div className="space-y-2">
+          <div
+            className="overflow-hidden rounded-2xl py-1"
+            style={{ background: 'var(--color-card)' }}
+          >
             {rows.map(({ i, live, rate, valueKRW, costKRW, fxWaiting }) => {
-              const productCcy = (i.currency ?? 'KRW') as Currency;
+              const _productCcy = (i.currency ?? 'KRW') as Currency;
               const shares = i.shares ?? 0;
               const pnl = costKRW !== null && costKRW > 0 && !fxWaiting ? valueKRW - costKRW : null;
               const pct = pnl !== null && costKRW ? (pnl / costKRW) * 100 : 0;
@@ -318,20 +309,20 @@ function Holdings({ list, onEdit }: { list: Investment[]; onEdit: (i: Investment
                   key={i.id}
                   type="button"
                   onClick={() => onEdit(i)}
-                  className="tap w-full rounded-2xl px-4 py-4 text-left"
-                  style={{ background: 'var(--color-card)' }}
+                  className="tap w-full px-5 py-3 text-left"
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
                       <AssetIcon investment={i} size={40} />
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
                           <p
-                            className="truncate"
+                            className="line-clamp-2"
                             style={{
                               color: 'var(--color-text-1)',
                               fontSize: 'var(--text-base)',
-                              fontWeight: 700,
+                              lineHeight: 1.35,
+                              fontWeight: 500,
                             }}
                           >
                             {i.name}
@@ -340,10 +331,10 @@ function Holdings({ list, onEdit }: { list: Investment[]; onEdit: (i: Investment
                             <span
                               className="shrink-0 rounded px-1.5 py-0.5"
                               style={{
-                                background: 'var(--color-text-1)',
-                                color: 'var(--color-card)',
-                                fontSize: 9,
-                                fontWeight: 800,
+                                background: 'var(--color-gray-100)',
+                                color: 'var(--color-text-2)',
+                                fontSize: 'var(--text-xxs)',
+                                fontWeight: 700,
                               }}
                             >
                               {lev}x
@@ -357,7 +348,7 @@ function Holdings({ list, onEdit }: { list: Investment[]; onEdit: (i: Investment
                                 width: 6,
                                 height: 6,
                                 borderRadius: 3,
-                                background: live ? '#00B956' : 'var(--color-gray-300)',
+                                background: live ? 'var(--color-primary)' : 'var(--color-gray-300)',
                               }}
                             />
                           )}
@@ -366,9 +357,7 @@ function Holdings({ list, onEdit }: { list: Investment[]; onEdit: (i: Investment
                           className="truncate"
                           style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
                         >
-                          {KIND_LABEL[i.kind]}
-                          {i.ticker ? ` · ${i.ticker}` : ''}
-                          {productCcy !== 'KRW' ? ` · ${productCcy}` : ''}
+                          {i.ticker || KIND_LABEL[i.kind]}
                           {live && (
                             <span className="tnum">
                               {' '}
@@ -386,11 +375,17 @@ function Holdings({ list, onEdit }: { list: Investment[]; onEdit: (i: Investment
                         style={{
                           color: fxWaiting ? 'var(--color-text-3)' : 'var(--color-text-1)',
                           fontSize: 'var(--text-base)',
-                          fontWeight: 700,
+                          fontWeight: 600,
                         }}
                       />
                       {fxWaiting ? (
-                        <p style={{ color: 'var(--color-text-3)', fontSize: 10, fontWeight: 700 }}>
+                        <p
+                          style={{
+                            color: 'var(--color-text-3)',
+                            fontSize: 'var(--text-xxs)',
+                            fontWeight: 600,
+                          }}
+                        >
                           환율 대기
                         </p>
                       ) : (
@@ -398,7 +393,10 @@ function Holdings({ list, onEdit }: { list: Investment[]; onEdit: (i: Investment
                         live.currency !== 'KRW' &&
                         rate !== null &&
                         shares > 0 && (
-                          <p className="tnum" style={{ color: 'var(--color-text-3)', fontSize: 9 }}>
+                          <p
+                            className="tnum"
+                            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
+                          >
                             {formatNative(live.price * shares, live.currency)}
                           </p>
                         )
@@ -408,12 +406,13 @@ function Holdings({ list, onEdit }: { list: Investment[]; onEdit: (i: Investment
                           className="tnum mt-0.5"
                           style={{
                             fontSize: 'var(--text-xxs)',
-                            color: pnl >= 0 ? 'var(--color-primary)' : 'var(--color-danger)',
-                            fontWeight: 700,
+                            color:
+                              pnl >= 0 ? 'var(--color-primary-ink)' : 'var(--color-danger-ink)',
+                            fontWeight: 600,
                           }}
                         >
                           {pnl >= 0 ? '+' : '−'}
-                          {fmt(pnl)} ({pnl >= 0 ? '+' : '−'}
+                          {fmtShort(Math.abs(pnl))} ({pnl >= 0 ? '+' : '−'}
                           {Math.abs(pct).toFixed(1)}%)
                         </p>
                       )}
@@ -451,12 +450,12 @@ function LiveBadge({ ids, onRefresh }: { ids: QuoteId[]; onRefresh: () => void }
     <button
       type="button"
       onClick={onRefresh}
-      className="tap inline-flex items-center gap-1 rounded-full px-2 py-1"
+      className="tap -my-1 inline-flex h-9 items-center gap-1 rounded-full px-3"
       style={{
         background: 'var(--color-gray-100)',
         color: 'var(--color-text-3)',
-        fontSize: 11,
-        fontWeight: 700,
+        fontSize: 'var(--text-xxs)',
+        fontWeight: 600,
       }}
       aria-label="새로고침"
     >
@@ -466,7 +465,7 @@ function LiveBadge({ ids, onRefresh }: { ids: QuoteId[]; onRefresh: () => void }
           width: 6,
           height: 6,
           borderRadius: 3,
-          background: ts ? '#00B956' : 'var(--color-gray-300)',
+          background: ts ? 'var(--color-primary)' : 'var(--color-gray-300)',
         }}
       />
       {label}
@@ -569,12 +568,12 @@ function Editor({
     <Sheet open onClose={onCancel} keep={draft !== i}>
       <h2
         className="mb-4"
-        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 700 }}
       >
         {isNew ? '투자 추가' : '투자 편집'}
       </h2>
 
-      <Field label="종목명 *">
+      <Field label="종목명" required>
         <input
           value={draft.name}
           onChange={(e) => setDraft({ ...draft, name: e.target.value })}
@@ -608,10 +607,11 @@ function Editor({
                 }
                 className="tap flex-1 rounded-xl py-3"
                 style={{
-                  background: sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                  color: sel ? '#fff' : 'var(--color-text-2)',
+                  background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                  color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                  boxShadow: sel ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                   fontSize: 'var(--text-xs)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 {KIND_LABEL[k]}
@@ -632,10 +632,11 @@ function Editor({
                 onClick={() => setDraft({ ...draft, currency: c })}
                 className="tap rounded-lg px-3 py-2"
                 style={{
-                  background: sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                  color: sel ? '#fff' : 'var(--color-text-2)',
-                  fontSize: 12,
-                  fontWeight: 700,
+                  background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                  color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                  boxShadow: sel ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
+                  fontSize: 'var(--text-xs)',
+                  fontWeight: 600,
                 }}
               >
                 {c}
@@ -643,18 +644,16 @@ function Editor({
             );
           })}
         </div>
-        <p className="mt-1.5" style={{ color: 'var(--color-text-3)', fontSize: 11 }}>
-          {CURRENCY_LABEL[productCcy]}
-          {productCcy !== 'KRW' && (
-            <span className="tnum">
-              {' '}
-              ·{' '}
-              {fxRate
-                ? `1 ${productCcy} ≈ ${Math.round(fxRate).toLocaleString('ko-KR')}원`
-                : '환율 대기'}
-            </span>
-          )}
-        </p>
+        {productCcy !== 'KRW' && (
+          <p
+            className="tnum mt-1.5"
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
+          >
+            {fxRate
+              ? `1 ${productCcy} ≈ ${Math.round(fxRate).toLocaleString('ko-KR')}원`
+              : '환율 대기'}
+          </p>
+        )}
       </Field>
 
       <Field
@@ -695,15 +694,15 @@ function Editor({
                 style={{
                   color: 'var(--color-text-1)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
-                {auto ? '자동 시세 사용 중' : '수동 평가액 입력'}
+                자동 시세
               </p>
               <p
                 style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 2 }}
               >
-                {auto ? (quoteId ? `소스: ${quoteId}` : '티커 없음') : '시세 수동 관리'}
+                {auto ? (quoteId ? sourceName(quoteId) : '티커 없음') : '꺼짐 · 평가액 직접 입력'}
               </p>
             </div>
             <Switch on={auto} />
@@ -717,7 +716,7 @@ function Editor({
                 style={{
                   color: 'var(--color-text-3)',
                   fontSize: 'var(--text-xxs)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 현재가
@@ -729,14 +728,15 @@ function Editor({
                     style={{
                       color: 'var(--color-text-1)',
                       fontSize: 'var(--text-base)',
-                      fontWeight: 800,
+                      fontWeight: 700,
                     }}
                   >
                     {formatNative(live.price, live.currency)}
                     <span
                       className="ml-2"
                       style={{
-                        color: live.change >= 0 ? 'var(--color-primary)' : 'var(--color-danger)',
+                        color:
+                          live.change >= 0 ? 'var(--color-primary-ink)' : 'var(--color-danger-ink)',
                         fontSize: 'var(--text-xs)',
                       }}
                     >
@@ -759,7 +759,7 @@ function Editor({
                   style={{
                     color: 'var(--color-text-2)',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   {miss ? '시세 없음' : '불러오는 중'}
@@ -811,10 +811,11 @@ function Editor({
               onClick={() => setDraft({ ...draft, linkedAccountId: undefined })}
               className="tap rounded-lg px-3 py-2"
               style={{
-                background: !account ? 'var(--color-text-1)' : 'var(--color-gray-100)',
-                color: !account ? '#fff' : 'var(--color-text-2)',
-                fontSize: 12,
-                fontWeight: 700,
+                background: !account ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                color: !account ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                boxShadow: !account ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
+                fontSize: 'var(--text-xs)',
+                fontWeight: 600,
               }}
             >
               없음
@@ -828,10 +829,10 @@ function Editor({
                   onClick={() => setDraft({ ...draft, linkedAccountId: a.id })}
                   className="tap rounded-lg px-3 py-2"
                   style={{
-                    background: sel ? a.color : `${a.color}1f`,
-                    color: sel ? '#fff' : a.color,
-                    fontSize: 12,
-                    fontWeight: 700,
+                    background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                    color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                    fontSize: 'var(--text-xs)',
+                    fontWeight: 600,
                   }}
                 >
                   {a.name}
@@ -851,7 +852,7 @@ function Editor({
         >
           <div className="text-left">
             <p
-              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
             >
               {trade.kind === 'buy' ? '예수금에서 빼기' : '예수금에 넣기'}
             </p>
@@ -873,18 +874,10 @@ function Editor({
       )}
 
       {!auto && (
-        <Field label="현재 평가액 (KRW) *">
-          <input
-            type="text"
-            inputMode="numeric"
-            pattern="[0-9]*"
-            value={draft.currentValue ? fmt(draft.currentValue) : ''}
-            onChange={(e) =>
-              setDraft({
-                ...draft,
-                currentValue: Number(e.target.value.replace(/[^0-9]/g, '')) || 0,
-              })
-            }
+        <Field label="현재 평가액 (KRW)" required>
+          <WonInput
+            value={draft.currentValue}
+            onValue={(v) => setDraft({ ...draft, currentValue: Number(v) })}
             placeholder="0"
             className="tnum h-12 w-full rounded-xl px-4 outline-none"
             style={{
@@ -899,7 +892,7 @@ function Editor({
 
       {auto && live && shares > 0 && (
         <div className="mb-3 rounded-xl px-4 py-3" style={{ background: 'var(--color-gray-100)' }}>
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 700 }}>
+          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}>
             자동 평가액
           </p>
           {v.rate !== null ? (
@@ -909,7 +902,7 @@ function Editor({
                 style={{
                   color: 'var(--color-text-1)',
                   fontSize: 'var(--text-lg)',
-                  fontWeight: 800,
+                  fontWeight: 700,
                 }}
               >
                 {fmt(v.valueKRW)}원
@@ -926,9 +919,12 @@ function Editor({
                 <p
                   className="tnum mt-1"
                   style={{
-                    color: v.valueKRW >= v.costKRW ? 'var(--color-primary)' : 'var(--color-danger)',
+                    color:
+                      v.valueKRW >= v.costKRW
+                        ? 'var(--color-primary-ink)'
+                        : 'var(--color-danger-ink)',
                     fontSize: 'var(--text-xs)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   {v.valueKRW >= v.costKRW ? '+' : '−'}
@@ -940,7 +936,7 @@ function Editor({
           ) : (
             <p
               className="mt-0.5"
-              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
             >
               환율 대기
             </p>
@@ -956,9 +952,9 @@ function Editor({
             className="tap h-12 rounded-xl px-4"
             style={{
               background: 'var(--color-danger-soft)',
-              color: 'var(--color-danger)',
+              color: 'var(--color-danger-ink)',
               fontSize: 'var(--text-sm)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             삭제
@@ -972,7 +968,7 @@ function Editor({
             background: 'var(--color-gray-100)',
             color: 'var(--color-text-1)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           취소
@@ -986,27 +982,13 @@ function Editor({
             background: valid ? 'var(--color-primary)' : 'var(--color-gray-200)',
             color: valid ? '#fff' : 'var(--color-text-4)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           저장
         </button>
       </div>
     </Sheet>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="mb-3">
-      <label
-        className="mb-1.5 block"
-        style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
-      >
-        {label}
-      </label>
-      {children}
-    </div>
   );
 }
 
@@ -1023,3 +1005,11 @@ function Switch({ on }: { on: boolean }) {
     </span>
   );
 }
+
+/** Where a price comes from, by name. */
+const sourceName = (quoteId: string) =>
+  quoteId.startsWith('upbit:')
+    ? '업비트'
+    : quoteId.startsWith('binance:')
+      ? '바이낸스'
+      : '야후 파이낸스';

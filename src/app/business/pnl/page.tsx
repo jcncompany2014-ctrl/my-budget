@@ -2,13 +2,15 @@
 
 import { useMemo, useState } from 'react';
 import CategoryIcon from '@/components/icons/CategoryIcon';
-import LineChart from '@/components/LineChart';
 import Money from '@/components/Money';
 import { SkeletonHome } from '@/components/Skeleton';
 import TopBar from '@/components/TopBar';
-import Card from '@/components/ui/Card';
-import Pill from '@/components/ui/Pill';
+import BarList from '@/components/ui/BarList';
+import CardSection from '@/components/ui/CardSection';
+import Hero from '@/components/ui/Hero';
+import MonthBars from '@/components/ui/MonthBars';
 import Section from '@/components/ui/Section';
+import Segmented from '@/components/ui/Segmented';
 import {
   computePnl,
   drawShare,
@@ -16,7 +18,6 @@ import {
   outsideRows,
   pnlByMonth,
   quarterKeys,
-  SALES_GROUP_COLOR,
   SALES_GROUP_LABEL,
   SALES_GROUPS,
   yearKeys,
@@ -24,6 +25,7 @@ import {
 import { CATEGORIES } from '@/lib/categories';
 import { todayKey } from '@/lib/dates';
 import { fmt, fmtShort } from '@/lib/format';
+import { sinceFirst } from '@/lib/insights';
 import { useAllTransactions } from '@/lib/storage';
 
 type Period = 'month' | 'quarter' | 'year';
@@ -33,6 +35,8 @@ const PERIOD_LABEL: Record<Period, string> = {
   quarter: '이번 분기',
   year: '올해',
 };
+
+const PERIODS = (Object.keys(PERIOD_LABEL) as Period[]).map((k) => [k, PERIOD_LABEL[k]] as const);
 
 export default function PnLPage() {
   const { tx, ready } = useAllTransactions();
@@ -53,10 +57,13 @@ export default function PnLPage() {
   }, [months, period, day]);
   const trend = useMemo(
     () =>
-      monthKeys(new Date(), 6).map((k) => ({
-        label: `${Number(k.slice(5))}월`,
-        operating: computePnl(months, [k]).operating,
-      })),
+      sinceFirst(
+        monthKeys(new Date(), 6).map((k) => ({
+          label: `${Number(k.slice(5))}월`,
+          operating: computePnl(months, [k]).operating,
+        })),
+        (m) => m.operating !== 0,
+      ),
     [months, day],
   );
 
@@ -71,235 +78,129 @@ export default function PnLPage() {
 
   return (
     <>
-      <TopBar title="손익" />
+      <TopBar back title="손익" />
 
       <Section topGap={4} bottomGap={4}>
-        <div className="flex gap-1.5">
-          {(Object.keys(PERIOD_LABEL) as Period[]).map((k) => (
-            <Pill key={k} tone="primary" active={period === k} onClick={() => setPeriod(k)}>
-              {PERIOD_LABEL[k]}
-            </Pill>
-          ))}
-        </div>
+        <Segmented options={PERIODS} value={period} onChange={setPeriod} />
       </Section>
 
-      <Section bottomGap={4}>
+      <Hero
+        label={`${label} 영업이익`}
+        value={`${data.operating < 0 ? '−' : ''}${fmt(data.operating)}`}
+        tone={data.operating < 0 ? 'danger' : 'ink'}
+        sub={data.capex > 0 ? `설비 투자 ${fmtShort(data.capex)}은 따로예요` : undefined}
+        stats={[
+          { label: '매출', value: `${fmt(data.revenue)}원` },
+          { label: '비용', value: `${fmt(data.cogs + data.fixed + data.variable)}원` },
+        ]}
+      >
         <div
-          className="relative overflow-hidden rounded-2xl px-5 py-5"
-          style={{
-            background:
-              data.operating >= 0
-                ? 'linear-gradient(135deg, var(--color-primary-grad-from) 0%, var(--color-primary-grad-to) 100%)'
-                : 'linear-gradient(135deg, #F04452 0%, #C71F2D 100%)',
-            boxShadow: '0 4px 18px rgba(0,0,0,0.16)',
-          }}
+          className="tnum mt-4 flex items-baseline justify-between gap-3 pt-4"
+          style={{ borderTop: '1px solid var(--color-divider)', fontSize: 'var(--text-sm)' }}
         >
-          <p
-            style={{
-              color: 'rgba(255,255,255,0.9)',
-              fontSize: 11,
-              fontWeight: 800,
-              letterSpacing: '0.04em',
-            }}
-          >
-            {label} 영업이익
-          </p>
-          <p
-            className="tnum mt-1.5 tracking-tight"
-            style={{ color: '#fff', fontSize: 28, fontWeight: 900, letterSpacing: '-0.025em' }}
-          >
-            {data.operating >= 0 ? '+' : '−'}
-            {fmt(data.operating)}원
-          </p>
-          <p
-            className="tnum mt-1"
-            style={{ color: 'rgba(255,255,255,0.88)', fontSize: 12, fontWeight: 600 }}
-          >
-            매출 {fmt(data.revenue)}원 · 비용 {fmt(data.cogs + data.fixed + data.variable)}원
-          </p>
-          {data.capex > 0 && (
-            <p
-              className="tnum mt-2 inline-block rounded-full px-2.5 py-1"
-              style={{
-                background: 'rgba(255,255,255,0.2)',
-                color: '#fff',
-                fontSize: 11,
-                fontWeight: 800,
-              }}
-            >
-              {label} 설비 투자 {fmtShort(data.capex)} (영업이익 밖)
-            </p>
-          )}
-        </div>
-      </Section>
-
-      <Section bottomGap={4}>
-        <Card padding={16}>
-          <div className="flex items-baseline justify-between gap-2">
-            <span
-              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
-            >
-              대표 인출 {label}
-            </span>
-            <span
-              className="tnum"
-              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 800 }}
-            >
-              {fmt(data.ownerDraw)}원
-              <span style={{ color: 'var(--color-text-3)', fontWeight: 600 }}>
-                {' · '}영업이익의 {share === null ? '—' : `${share}%`}
+          <span className="shrink-0" style={{ color: 'var(--color-text-2)', fontWeight: 500 }}>
+            대표 인출
+          </span>
+          <span style={{ color: 'var(--color-text-1)', fontWeight: 600 }}>
+            {fmt(data.ownerDraw)}원
+            {share !== null && (
+              <span className="ml-1.5" style={{ color: 'var(--color-text-3)', fontWeight: 500 }}>
+                이익의 {share}%
               </span>
-            </span>
-          </div>
-        </Card>
-      </Section>
+            )}
+          </span>
+        </div>
+      </Hero>
 
-      <Section title="매출 구성">
-        <Card padding={16}>
-          {data.revenue > 0 ? (
-            <div
-              className="flex h-2 w-full overflow-hidden rounded-full"
-              style={{ background: 'var(--color-gray-150)' }}
-            >
-              {SALES_GROUPS.map((g) =>
-                data.sales[g] > 0 ? (
-                  <div
-                    key={g}
-                    style={{
-                      width: `${(data.sales[g] / data.revenue) * 100}%`,
-                      background: SALES_GROUP_COLOR[g],
-                    }}
-                  />
-                ) : null,
-              )}
-            </div>
-          ) : null}
-          <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2">
-            {SALES_GROUPS.map((g) => (
-              <div key={g} className="flex items-center justify-between gap-2">
-                <span
-                  className="flex min-w-0 items-center gap-1.5"
-                  style={{
-                    color: 'var(--color-text-2)',
-                    fontSize: 'var(--text-xs)',
-                    fontWeight: 600,
-                  }}
-                >
-                  <span
-                    aria-hidden
-                    className="inline-block h-2 w-2 shrink-0 rounded-full"
-                    style={{ background: SALES_GROUP_COLOR[g] }}
-                  />
-                  <span className="truncate">{SALES_GROUP_LABEL[g]}</span>
-                </span>
-                <span
-                  className="tnum"
-                  style={{
-                    color: 'var(--color-text-1)',
-                    fontSize: 'var(--text-xs)',
-                    fontWeight: 700,
-                  }}
-                >
-                  {data.sales[g] < 0 ? '−' : ''}
-                  {fmtShort(Math.abs(data.sales[g]))}
-                </span>
-              </div>
-            ))}
-          </div>
-        </Card>
-      </Section>
-
-      <Section title="영업이익 6개월">
-        <Card padding={16}>
-          <LineChart
-            labels={trend.map((m) => m.label)}
-            height={120}
-            series={[{ values: trend.map((m) => m.operating), color: 'var(--color-primary)' }]}
+      {data.revenue > 0 && (
+        <CardSection title="매출 구성">
+          <BarList
+            rows={SALES_GROUPS.filter((g) => data.sales[g] !== 0)
+              .sort((a, b) => data.sales[b] - data.sales[a])
+              .map((g) => ({
+                key: g,
+                label: SALES_GROUP_LABEL[g],
+                value: `${data.sales[g] < 0 ? '−' : ''}${fmt(data.sales[g])}원`,
+                note: `${Math.round((data.sales[g] / data.revenue) * 100)}%`,
+                share: data.sales[g] / data.revenue,
+              }))}
           />
-        </Card>
-      </Section>
-
-      <Section title="비용 구조">
-        <Card padding={16}>
-          <div className="space-y-2.5">
-            <CostRow
-              label="매출원가"
-              value={data.cogs}
-              ratio={ratio(data.cogs)}
-              color="var(--color-orange-500)"
-              share={data.revenue > 0 ? data.cogs / data.revenue : 0}
-            />
-            <CostRow
-              label="고정비"
-              value={data.fixed}
-              ratio={ratio(data.fixed)}
-              color="var(--color-blue-500)"
-              share={data.revenue > 0 ? data.fixed / data.revenue : 0}
-            />
-            <CostRow
-              label="변동비"
-              value={data.variable}
-              ratio={ratio(data.variable)}
-              color="var(--color-purple-500)"
-              share={data.revenue > 0 ? data.variable / data.revenue : 0}
-            />
-          </div>
-          <div
-            className="mt-3 flex items-center justify-between rounded-xl px-3 py-2"
-            style={{ background: 'var(--color-gray-100)' }}
-          >
-            <span
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}
-            >
-              손익분기 매출
-            </span>
-            <span
-              className="tnum"
-              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-            >
-              {data.breakEven === null ? '—' : `${fmt(data.breakEven)}원`}
-            </span>
-          </div>
-        </Card>
-      </Section>
-
-      {data.fixedItems.length > 0 && (
-        <Section title="고정비">
-          <CatList rows={data.fixedItems} />
-        </Section>
+        </CardSection>
       )}
 
-      <Section title="손익계산서">
-        <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
-          <Row label="매출" value={data.revenue} bold />
-          <Row label="(−) 매출원가" value={data.cogs} muted />
-          <Row label="매출총이익" value={data.gross} highlight />
-          <Row label="(−) 고정비" value={data.fixed} muted />
-          <Row label="(−) 변동비" value={data.variable} muted />
-          <Row label="영업이익" value={data.operating} highlight strong last />
+      {trend.length > 1 && (
+        <CardSection title="월별 영업이익">
+          <MonthBars rows={trend.map((m) => ({ label: m.label, value: m.operating }))} />
+        </CardSection>
+      )}
+
+      <CardSection title="비용 구조">
+        <BarList
+          rows={(
+            [
+              ['매출원가', data.cogs],
+              ['고정비', data.fixed],
+              ['변동비', data.variable],
+            ] as const
+          ).map(([name, value]) => ({
+            key: name,
+            label: name,
+            value: `${fmt(value)}원`,
+            note: ratio(value),
+            share: data.revenue > 0 ? value / data.revenue : 0,
+          }))}
+        />
+        <div
+          className="mt-4 flex items-center justify-between pt-4"
+          style={{ borderTop: '1px solid var(--color-divider)' }}
+        >
+          <span
+            style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
+          >
+            손익분기 매출
+          </span>
+          <span
+            className="tnum"
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+          >
+            {data.breakEven === null ? '—' : `${fmt(data.breakEven)}원`}
+          </span>
         </div>
-      </Section>
+      </CardSection>
+
+      {data.fixedItems.length > 0 && (
+        <CardSection title="고정비" rows>
+          <CatList rows={data.fixedItems} />
+        </CardSection>
+      )}
+
+      <CardSection title="손익계산서" rows>
+        <Row label="매출" value={data.revenue} bold />
+        <Row label="(−) 매출원가" value={data.cogs} muted />
+        <Row label="매출총이익" value={data.gross} highlight />
+        <Row label="(−) 고정비" value={data.fixed} muted />
+        <Row label="(−) 변동비" value={data.variable} muted />
+        <Row label="영업이익" value={data.operating} highlight strong last />
+      </CardSection>
 
       {outside.length > 0 && (
-        <Section title="영업이익 밖">
-          <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
-            {outside.map((r, i) => (
-              <Row
-                key={r.label}
-                label={r.label}
-                value={r.value}
-                muted
-                last={i === outside.length - 1}
-              />
-            ))}
-          </div>
-        </Section>
+        <CardSection title="영업이익 밖" rows>
+          {outside.map((r, i) => (
+            <Row
+              key={r.label}
+              label={r.label}
+              value={r.value}
+              muted
+              last={i === outside.length - 1}
+            />
+          ))}
+        </CardSection>
       )}
 
       {data.byCategory.length > 0 && (
-        <Section title="비용 세부" bottomGap={40}>
+        <CardSection title="비용 세부" rows last>
           <CatList rows={data.byCategory} />
-        </Section>
+        </CardSection>
       )}
     </>
   );
@@ -307,24 +208,20 @@ export default function PnLPage() {
 
 function CatList({ rows }: { rows: [string, number][] }) {
   return (
-    <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
-      {rows.map(([cat, val], i) => (
-        <div
-          key={cat}
-          className="flex items-center gap-3 px-4 py-3"
-          style={{ borderBottom: i < rows.length - 1 ? '1px solid var(--color-divider)' : 'none' }}
-        >
+    <div>
+      {rows.map(([cat, val]) => (
+        <div key={cat} className="flex items-center gap-3 px-5 py-3">
           <CategoryIcon catId={cat} size={32} />
           <span
             className="min-w-0 flex-1 truncate"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
           >
             {CATEGORIES[cat]?.name ?? cat}
           </span>
           <Money
             value={val}
             sign="never"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
           />
         </div>
       ))}
@@ -351,17 +248,16 @@ function Row({
 }) {
   return (
     <div
-      className="flex items-center justify-between px-4 py-3"
+      className="flex items-center justify-between px-5 py-3"
       style={{
         borderBottom: last ? 'none' : '1px solid var(--color-divider)',
-        background: highlight ? 'var(--color-gray-50)' : undefined,
       }}
     >
       <span
         style={{
           color: muted ? 'var(--color-text-3)' : 'var(--color-text-1)',
           fontSize: 'var(--text-sm)',
-          fontWeight: bold || strong ? 700 : 500,
+          fontWeight: bold || strong ? 600 : 500,
         }}
       >
         {label}
@@ -372,55 +268,13 @@ function Row({
         style={{
           color: muted
             ? 'var(--color-text-2)'
-            : strong
-              ? value < 0
-                ? 'var(--color-danger)'
-                : 'var(--color-primary)'
+            : strong && value < 0
+              ? 'var(--color-danger-ink)'
               : 'var(--color-text-1)',
           fontSize: 'var(--text-base)',
-          fontWeight: bold || strong ? 800 : 700,
+          fontWeight: bold || strong ? 700 : 600,
         }}
       />
-    </div>
-  );
-}
-
-function CostRow({
-  label,
-  value,
-  ratio,
-  share,
-  color,
-}: {
-  label: string;
-  value: number;
-  ratio: string;
-  share: number;
-  color: string;
-}) {
-  return (
-    <div>
-      <div className="flex items-baseline justify-between">
-        <span style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xs)', fontWeight: 600 }}>
-          {label}
-        </span>
-        <span
-          className="tnum"
-          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
-        >
-          {fmt(value)}원{' '}
-          <span style={{ color: 'var(--color-text-3)', fontWeight: 500 }}>({ratio})</span>
-        </span>
-      </div>
-      <div
-        className="mt-1 h-1.5 overflow-hidden rounded-full"
-        style={{ background: 'var(--color-gray-150)' }}
-      >
-        <div
-          className="h-full rounded-full"
-          style={{ width: `${Math.max(0, Math.min(100, share * 100))}%`, background: color }}
-        />
-      </div>
     </div>
   );
 }

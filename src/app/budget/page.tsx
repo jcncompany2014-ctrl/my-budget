@@ -62,12 +62,17 @@ export default function BudgetPage() {
   return (
     <>
       <TopBar
+        back
         title={mode === 'business' ? '사업 예산' : '예산'}
         right={
           <Link
             href="/settings/budgets"
             className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-primary)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            style={{
+              color: 'var(--color-primary-ink)',
+              fontSize: 'var(--text-sm)',
+              fontWeight: 600,
+            }}
           >
             설정
           </Link>
@@ -92,7 +97,7 @@ export default function BudgetPage() {
             }
           />
 
-          <LinesCard lines={month.lines} pace={pace} offset={offset} />
+          {month.lines.length > 0 && <LinesCard lines={month.lines} pace={pace} offset={offset} />}
 
           <FixedCard
             scope={mode}
@@ -122,7 +127,7 @@ function MonthSwitch({
   /** Absent on the current month: there is nothing ahead to look at yet. */
   onNext?: () => void;
 }) {
-  const btn = 'tap flex h-7 w-7 items-center justify-center rounded-full disabled:opacity-30';
+  const btn = 'tap flex h-9 w-9 items-center justify-center rounded-full disabled:opacity-30';
   const style = { background: 'var(--color-gray-100)', color: 'var(--color-text-1)' };
   return (
     <div className="flex items-center gap-1.5">
@@ -131,7 +136,7 @@ function MonthSwitch({
       </button>
       <span
         className="tnum min-w-[2.75rem] text-center"
-        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 800 }}
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
       >
         {label}
       </span>
@@ -165,6 +170,9 @@ function PlanCard({
   switcher: React.ReactNode;
 }) {
   const has = plan.total > 0;
+  // With no line for the money spent day to day, the plan is only the fixed bills:
+  // the month's whole outgoings can't be over or under it.
+  const capped = plan.spend > 0;
   // Card capture was off for weeks at a time: a month with rows on fewer than
   // half its days reads low, and says so instead of looking thrifty.
   const thin = isThinMonth(recorded, elapsed);
@@ -174,38 +182,51 @@ function PlanCard({
         <div className="flex items-center justify-between gap-2">
           <p
             className="tnum"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
           >
-            한 달 계획
+            {has && !capped ? '매달 나가는 고정비' : '한 달 계획'}
             {daysLeft !== null && <span style={{ fontWeight: 500 }}> · {daysLeft}일 남음</span>}
           </p>
           {switcher}
         </div>
         <p
-          className="tnum mt-1 tracking-tight"
-          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-2xl)', fontWeight: 800 }}
+          className="tnum mt-1"
+          style={{
+            color: 'var(--color-text-1)',
+            fontSize: 34,
+            fontWeight: 700,
+            letterSpacing: '-0.03em',
+            lineHeight: 1.2,
+          }}
         >
-          {has ? `${fmt(plan.total)}원` : '—'}
+          {has ? fmt(plan.total) : '—'}
+          {has && (
+            <span className="ml-0.5" style={{ fontSize: 'var(--text-lg)', letterSpacing: 0 }}>
+              원
+            </span>
+          )}
         </p>
 
-        <div className="mt-3 grid grid-cols-3 gap-2">
-          <PlanPart label="쓰는 돈" value={plan.spend} />
-          <PlanPart label="고정" value={plan.fixed} />
-          <PlanPart label="저축" value={plan.saving} />
-        </div>
+        {capped && (
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            <PlanPart label="쓰는 돈" value={plan.spend} />
+            <PlanPart label="고정" value={plan.fixed} />
+            <PlanPart label="저축" value={plan.saving} />
+          </div>
+        )}
 
         {/* No pace mark here: 저축 and most 고정 leave early in the month by design. */}
-        {has && <Bar value={out} max={plan.total} height={8} />}
+        {capped && <Bar value={out} max={plan.total} height={8} />}
         <div
           className="tnum mt-2 flex justify-between gap-2"
           style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
         >
           <span>나간 돈 {fmt(out)}원</span>
-          {has && (
+          {capped && (
             <span
               style={{
-                color: out > plan.total ? 'var(--color-danger)' : 'var(--color-text-3)',
-                fontWeight: out > plan.total ? 700 : 500,
+                color: out > plan.total ? 'var(--color-danger-ink)' : 'var(--color-text-3)',
+                fontWeight: out > plan.total ? 600 : 500,
               }}
             >
               {out > plan.total
@@ -217,7 +238,7 @@ function PlanCard({
         {thin && (
           <p
             className="mt-2"
-            style={{ color: '#B45309', fontSize: 'var(--text-xxs)', fontWeight: 600 }}
+            style={{ color: 'var(--color-warn-ink)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}
           >
             기록된 날 {recorded}/{elapsed}일 · 실제로 나간 돈은 더 많을 수 있어요
           </p>
@@ -230,12 +251,12 @@ function PlanCard({
 function PlanPart({ label, value }: { label: string; value: number }) {
   return (
     <div className="rounded-xl px-3 py-2" style={{ background: 'var(--color-gray-50)' }}>
-      <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}>
+      <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}>
         {label}
       </p>
       <p
         className="tnum mt-0.5 truncate"
-        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
       >
         {value > 0 ? fmt(value) : '0'}
       </p>
@@ -258,7 +279,8 @@ function Bar({
   const color =
     ratio > 1
       ? 'var(--color-danger)'
-      : ratio >= 0.8
+      : // Nearly gone with most of the month still ahead; on pace it is only a bar.
+        tick !== undefined && ratio >= 0.8 && ratio > tick
         ? 'var(--color-orange-500)'
         : 'var(--color-primary)';
   return (
@@ -318,28 +340,16 @@ function LinesCard({
     <section className="px-5 pb-3">
       <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
         <div className="flex items-baseline justify-between px-4 pb-1 pt-4">
-          <p style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}>
+          <h2 style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}>
             항목별
+          </h2>
+          <p className="tnum" style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}>
+            {fmt(used)} / {fmt(limit)}원
           </p>
-          {lines.length > 0 && (
-            <p
-              className="tnum"
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
-            >
-              {fmt(used)} / {fmt(limit)}원
-            </p>
-          )}
         </div>
-        {lines.length === 0 ? (
-          <p
-            className="px-4 pb-4 pt-1"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
-          >
-            항목별 예산 없음
-          </p>
-        ) : (
-          lines.map((l) => <LineRow key={l.key} line={l} pace={pace} offset={offset} />)
-        )}
+        {lines.map((l) => (
+          <LineRow key={l.key} line={l} pace={pace} offset={offset} />
+        ))}
       </div>
     </section>
   );
@@ -355,13 +365,13 @@ function LineRow({ line, pace, offset }: { line: BudgetLine; pace?: number; offs
         <div className="flex items-baseline justify-between gap-2">
           <p
             className="truncate"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
           >
             {line.name}
           </p>
           <p
             className="tnum shrink-0"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
           >
             {fmt(line.used)}
             <span style={{ color: 'var(--color-text-3)', fontWeight: 500 }}>
@@ -374,9 +384,9 @@ function LineRow({ line, pace, offset }: { line: BudgetLine; pace?: number; offs
         <p
           className="tnum mt-1"
           style={{
-            color: over ? 'var(--color-danger)' : 'var(--color-text-3)',
+            color: over ? 'var(--color-danger-ink)' : 'var(--color-text-3)',
             fontSize: 'var(--text-xxs)',
-            fontWeight: over ? 700 : 500,
+            fontWeight: over ? 600 : 500,
           }}
         >
           {over ? `${fmt(line.used - line.limit)}원 넘음` : `${fmt(line.limit - line.used)}원 남음`}
@@ -519,9 +529,9 @@ function FixedCard(props: {
     <section className="px-5 pb-6">
       <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
         <div className="flex items-baseline justify-between px-4 pb-1 pt-4">
-          <p style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}>
+          <h2 style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}>
             {scope === 'business' ? '고정비' : '고정 · 저축'}
-          </p>
+          </h2>
           <p className="tnum" style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}>
             {done}/{expected} 나감
           </p>
@@ -535,7 +545,7 @@ function FixedCard(props: {
           >
             <span
               className="tnum w-8 shrink-0"
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
             >
               {r.day}일
             </span>
@@ -546,7 +556,7 @@ function FixedCard(props: {
                 style={{
                   color: 'var(--color-text-1)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 600,
+                  fontWeight: 500,
                 }}
               >
                 {r.name}
@@ -571,7 +581,7 @@ function Status({ row }: { row: FixedRow }) {
     return (
       <span
         className="flex shrink-0 items-center gap-0.5"
-        style={{ color: 'var(--color-primary)', fontSize: 'var(--text-xxs)', fontWeight: 800 }}
+        style={{ color: 'var(--color-primary-ink)', fontSize: 'var(--text-xxs)', fontWeight: 700 }}
       >
         <Check size={12} strokeWidth={3} />
         나감
@@ -584,10 +594,10 @@ function Status({ row }: { row: FixedRow }) {
       <span
         className="tnum shrink-0 rounded-full px-2 py-0.5"
         style={{
-          background: soon ? 'var(--color-text-1)' : 'var(--color-gray-100)',
-          color: soon ? 'var(--color-card)' : 'var(--color-text-2)',
-          fontSize: 10,
-          fontWeight: 800,
+          background: 'var(--color-gray-100)',
+          color: soon ? 'var(--color-text-1)' : 'var(--color-text-3)',
+          fontSize: 'var(--text-xxs)',
+          fontWeight: 700,
         }}
       >
         {row.daysLeft === 0 ? '오늘' : `D-${row.daysLeft}`}
@@ -598,9 +608,9 @@ function Status({ row }: { row: FixedRow }) {
     <span
       className="shrink-0"
       style={{
-        color: row.status === 'missing' ? '#B45309' : 'var(--color-text-3)',
+        color: row.status === 'missing' ? 'var(--color-warn-ink)' : 'var(--color-text-3)',
         fontSize: 'var(--text-xxs)',
-        fontWeight: 700,
+        fontWeight: 600,
       }}
     >
       {row.status === 'missing' ? '기록 없음' : '묶음'}

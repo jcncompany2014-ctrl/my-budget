@@ -188,14 +188,16 @@ describe('종합소득세 estimate', () => {
     expect(simple.tax).toBe(incomeTaxOn(27_300_000));
     expect(simple.tax).toBe(Math.round(27_300_000 * 0.15 - 1_260_000));
     expect(simple.local).toBe(Math.round(simple.tax * 0.1));
-    // 일반과세자 (the default): 매출 and 설비 without their 1/11, 면세 원재료 in full.
+    // 일반과세자 (the default): 매출 and 설비 without their 1/11, 면세 원재료 less
+    // the 의제매입세액 the 부가세 return credits on them.
     const t = incomeTaxFor(2026, months);
     const revenue = 40_000_000 - vatOf(40_000_000);
     const depreciation = 1_200_000 - vatOf(1_200_000);
-    const income = revenue - 10_000_000 - depreciation;
+    const costs = 10_000_000 - Math.round((10_000_000 * 4) / 104);
+    const income = revenue - costs - depreciation;
     expect(t).toMatchObject({
       revenue,
-      costs: 10_000_000,
+      costs,
       depreciation,
       income,
       loss: 0,

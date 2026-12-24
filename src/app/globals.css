@@ -1,47 +1,30 @@
 @import "tailwindcss";
 
-@theme {
-  /* ─── Brand greens (personal mode primary) ─── */
+@theme static {
+  /* ─── Brand hues ─── */
   --color-green-50: #E6F7EE;
-  --color-green-100: #C7EFD9;
-  --color-green-200: #8FDFB3;
-  --color-green-300: #4ECC8A;
-  --color-green-400: #1FBA6E;
-  --color-green-500: #00B956;
-  --color-green-600: #009E48;
-  --color-green-700: #00853C;
-
-  /* ─── Brand blues (business mode primary, Toss blue) ─── */
+  --color-green-500: #008844;
+  --color-green-600: #00803F;
   --color-blue-50: #E8F3FF;
-  --color-blue-100: #CCE3FF;
-  --color-blue-200: #99C7FF;
-  --color-blue-300: #66ABFF;
-  --color-blue-400: #4396F8;
-  --color-blue-500: #3182F6;
+  --color-blue-500: #2272EB;
   --color-blue-600: #1B64DA;
-  --color-blue-700: #1450AE;
 
-  /* Reds */
-  --color-red-50: #FEECEC;
-  --color-red-500: #F04452;
-  --color-red-600: #D63C49;
-
-  /* Misc accents */
-  --color-orange-500: #FF8A1F;
-  --color-yellow-500: #FFCC00;
+  /* Misc accents (charts, category marks) */
+  --color-orange-500: #F97316;
+  --color-yellow-500: #EAB308;
   --color-purple-500: #8B5CF6;
-  --color-pink-500: #F472B6;
-  --color-teal-500: #14B8A6;
+  --color-pink-500: #EC4899;
+  --color-teal-500: #0D9488;
 
-  /* Neutrals */
-  --color-gray-50: #F9FAFB;
+  /* Neutrals. Low numbers are fills, high numbers are ink; the dark theme flips them. */
+  --color-gray-50: #F7F8FA;
   --color-gray-100: #F2F4F6;
-  --color-gray-150: #EEF0F2;
+  --color-gray-150: #ECEFF2;
   --color-gray-200: #E5E8EB;
   --color-gray-300: #D1D6DB;
   --color-gray-400: #B0B8C1;
   --color-gray-500: #8B95A1;
-  --color-gray-600: #6B7684;
+  --color-gray-600: #667085;
   --color-gray-700: #4E5968;
   --color-gray-800: #333D4B;
   --color-gray-900: #191F28;
@@ -49,42 +32,52 @@
   /* Surfaces */
   --color-bg: #F2F4F6;
   --color-card: #FFFFFF;
+  /* The raised part of a segmented control: lighter than its track in both modes. */
+  --color-thumb: #FFFFFF;
+  /* Sheets, menus and dialogs: above a card, so a step lighter in the dark. */
   --color-elev: #FFFFFF;
-  --color-divider: #EEF0F2;
+  --color-divider: #EEF0F3;
+  --color-scrim: rgba(9, 12, 18, 0.45);
 
-  /* Text */
+  /* Text. 1–3 all read at 4.5:1 or better on a card; 4 is for marks, never for words. */
   --color-text-1: #191F28;
   --color-text-2: #4E5968;
-  --color-text-3: #8B95A1;
-  --color-text-4: #B0B8C1;
+  --color-text-3: #667085;
+  --color-text-4: #A3ACB8;
 
-  /* Brand (default = personal/green) */
-  --color-primary: #00B956;
+  /* Each colour comes as a fill (white text sits on it), an ink (it is the text)
+     and a soft wash (ink sits on it). Default = personal/green. */
+  --color-primary: #008844;
+  --color-primary-ink: #00803F;
   --color-primary-soft: #E6F7EE;
-  --color-primary-strong: #009E48;
-  --color-primary-grad-from: #00B956;
-  --color-primary-grad-to: #00853C;
+  --color-primary-strong: #00803F;
 
-  --color-danger: #F04452;
+  --color-danger: #E5303F;
+  --color-danger-ink: #D22030;
   --color-danger-soft: #FEECEC;
 
-  /* ─── Typography scale (limited set) ─── */
-  /* xxs=11 xs=12 sm=13 base=15 lg=17 xl=22 2xl=28 3xl=34 */
-  --text-xxs: 11px;
-  --text-xs: 12px;
-  --text-sm: 13px;
-  --text-base: 15px;
-  --text-lg: 17px;
+  --color-warn: #F97316;
+  --color-warn-ink: #B45309;
+  --color-warn-soft: #FFF4E5;
+
+  /* ─── Typography scale ───
+     xxs 12 captions · xs 13 secondary · sm 14 labels · base 16 body · lg 18 titles
+     xl 22 screen titles, card figures · 2xl 28 screen figures · 3xl 40 the one hero number */
+  --text-xxs: 12px;
+  --text-xs: 13px;
+  --text-sm: 14px;
+  --text-base: 16px;
+  --text-lg: 18px;
   --text-xl: 22px;
   --text-2xl: 28px;
-  --text-3xl: 34px;
+  --text-3xl: 40px;
 
   /* Radii */
   --radius-sm: 8px;
   --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
-  --radius-2xl: 24px;
+  --radius-lg: 14px;
+  --radius-xl: 16px;
+  --radius-2xl: 22px;
 
   /* Fonts */
   --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont,
@@ -100,11 +93,67 @@
 
 /* ─── Business mode: switch primary to blue ─── */
 html[data-mode="business"] {
-  --color-primary: #3182F6;
+  --color-primary: #2272EB;
+  --color-primary-ink: #1B64DA;
   --color-primary-soft: #E8F3FF;
   --color-primary-strong: #1B64DA;
-  --color-primary-grad-from: #3182F6;
-  --color-primary-grad-to: #1450AE;
+}
+
+/* ─── Dark: follows the phone. Plain CSS, so it is right from the first paint. ─── */
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --color-green-50: #14301F;
+    --color-blue-50: #15263F;
+
+    --color-orange-500: #FB923C;
+    --color-yellow-500: #FACC15;
+    --color-purple-500: #A78BFA;
+    --color-pink-500: #F472B6;
+    --color-teal-500: #2DD4BF;
+
+    --color-gray-50: #22272F;
+    --color-gray-100: #262B34;
+    --color-gray-150: #2C323C;
+    --color-gray-200: #353C47;
+    --color-gray-300: #46505D;
+    --color-gray-400: #5F6A78;
+    --color-gray-500: #7D8794;
+    --color-gray-600: #98A1AE;
+    --color-gray-700: #C4CAD3;
+    --color-gray-800: #DEE2E7;
+    --color-gray-900: #F3F5F7;
+
+    --color-bg: #0F1216;
+    --color-card: #1B1F26;
+    --color-thumb: #46505D;
+    --color-elev: #232830;
+    --color-divider: #2A303A;
+    --color-scrim: rgba(0, 0, 0, 0.6);
+
+    --color-text-1: #F3F5F7;
+    --color-text-2: #C4CAD3;
+    --color-text-3: #98A1AE;
+    --color-text-4: #5F6A78;
+
+    --color-primary: #0C8848;
+    --color-primary-ink: #3DD68C;
+    --color-primary-soft: #14301F;
+    --color-primary-strong: #3DD68C;
+
+    --color-danger: #E5484D;
+    --color-danger-ink: #FF7B82;
+    --color-danger-soft: #3A1C20;
+
+    --color-warn: #FB923C;
+    --color-warn-ink: #F7B267;
+    --color-warn-soft: #352714;
+  }
+  html[data-mode="business"] {
+    --color-primary: #266FDE;
+    --color-primary-ink: #74AEFF;
+    --color-primary-soft: #15263F;
+    --color-primary-strong: #74AEFF;
+  }
 }
 
 /* ─── Base ─── */
@@ -116,6 +165,8 @@ html[data-mode="business"] {
     color: var(--color-text-1);
   }
   html {
+    /* Native controls (date pickers, selects, scrollbars) follow the theme too. */
+    color-scheme: light dark;
     /* No grey flash on tap, no rubber-banding that drags the bottom nav along. */
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: none;
@@ -264,10 +315,6 @@ textarea {
     transform: rotate(360deg);
   }
 }
-@keyframes toggle-shimmer {
-  0%, 60%, 100% { transform: translateX(-100%); }
-  35% { transform: translateX(150%); }
-}
 @keyframes pulse-soft {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.55; }
@@ -331,4 +378,26 @@ input:focus:not(:focus-visible) {
 }
 .no-scrollbar {
   scrollbar-width: none;
+}
+
+/* ─── Paper (월말 결산 · 연간 리포트): white, no app around it, no card cut in two ─── */
+@media print {
+  :root {
+    --color-bg: #fff;
+  }
+  .app-frame {
+    max-width: 560px;
+    box-shadow: none !important;
+  }
+  nav {
+    display: none !important;
+  }
+  section > .rounded-2xl {
+    border: 1px solid var(--color-divider);
+    break-inside: avoid;
+  }
+  .print-exact {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { syncPush } from '@/lib/push';
 import { syncServerBackup } from '@/lib/server-backup';
 
 const TICK_MS = 60_000;
@@ -11,11 +12,16 @@ const TICK_MS = 60_000;
  * when it goes to the background. syncServerBackup does nothing until
  * auto-record has an address, answers "nothing changed" from write counters
  * without reading the ledger, and uploads at most once every few minutes.
+ * The mornings the phone is to be told about (lib/push.ts) go on the same
+ * beat; with notifications off that is one small read.
  */
 export default function ServerBackupSync() {
   useEffect(() => {
     let timer: number | null = null;
-    const tick = () => void syncServerBackup();
+    const tick = () => {
+      void syncServerBackup();
+      void syncPush();
+    };
     const start = () => {
       if (timer === null) timer = window.setInterval(tick, TICK_MS);
     };
@@ -31,6 +37,7 @@ export default function ServerBackupSync() {
         stop();
         // Leaving: what changed since the last upload goes now.
         void syncServerBackup({ background: true });
+        void syncPush();
       }
     };
     const onOnline = () => {
