@@ -13,7 +13,7 @@ export const FigureDefs = () => (
         <filter colorInterpolationFilters="sRGB" id="f-shade" x="-25%" y="-4%" width="150%" height="108%"><feColorMatrix in="SourceGraphic" type="matrix" values=".75 -.75 0 0 .085  0 0 0 0 .055  0 0 0 0 .035  -.15 -.27 -.05 .95 0" result="s"/><feGaussianBlur in="s" stdDeviation="1.5" result="a"/><feGaussianBlur in="s" stdDeviation="11" result="b"/><feComponentTransfer in="b" result="c"><feFuncA type="linear" slope=".42"/></feComponentTransfer><feMerge><feMergeNode in="c"/><feMergeNode in="a"/></feMerge></filter>
         <linearGradient id="f-skirt" x1="0" y1="0" x2=".25" y2="1"><stop offset="0" stopColor="#15110e" stopOpacity=".95"/><stop offset=".45" stopColor="#1b1613" stopOpacity=".72"/><stop offset="1" stopColor="#231c17" stopOpacity=".40"/></linearGradient>
         <linearGradient id="f-robe" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#1a1512" stopOpacity=".10"/><stop offset=".6" stopColor="#1a1512" stopOpacity=".26"/><stop offset="1" stopColor="#1a1512" stopOpacity=".48"/></linearGradient>
-        <radialGradient id="f-skin" cx=".42" cy=".4" r=".7"><stop offset="0" stopColor="#f3e4c6"/><stop offset=".75" stopColor="#e6cfa6"/><stop offset="1" stopColor="#c7a878"/></radialGradient>
+        <radialGradient id="f-skin" cx=".42" cy=".4" r=".7"><stop offset="0" stopColor="#f3e4c6" stopOpacity=".8"/><stop offset=".75" stopColor="#e6cfa6" stopOpacity=".8"/><stop offset="1" stopColor="#c7a878" stopOpacity=".8"/></radialGradient>
         <filter colorInterpolationFilters="sRGB" id="f-soft" x="-20%" y="-20%" width="140%" height="140%"><feTurbulence type="fractalNoise" baseFrequency=".09" numOctaves="2" seed="2" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="1.6"/></filter>
       </>
 )
@@ -28,7 +28,7 @@ export const Man = ({ wide }: { wide: number }) => (
         <path d="M-22 -640 C-58 -628 -76 -606 -82 -566 C-94 -500 -108 -420 -110 -360 C-86 -338 -58 -342 -30 -362 M22 -640 C60 -628 78 -606 84 -566 C96 -500 110 -420 112 -360 C88 -338 60 -342 32 -362" stroke="#14100d" strokeWidth="3.8"/>
         <path d="M-48 -350 C-58 -240 -76 -120 -86 -34 C-34 -16 38 -16 88 -34 C78 -120 60 -240 51 -350" stroke="#14100d" strokeWidth="3.6"/>
         <path d="M-64 -560 C-62 -520 -44 -474 -14 -462 M66 -560 C64 -520 46 -474 16 -462 M-90 -470 C-70 -440 -40 -424 -14 -430 M92 -470 C72 -440 42 -424 16 -430 M-100 -400 C-80 -384 -56 -380 -30 -396 M102 -400 C82 -384 58 -380 32 -396" stroke="#14100d" strokeWidth="2.4" opacity=".6"/>
-        <path d="M-30 -362 C-24 -396 -20 -430 -14 -462 C-6 -470 8 -470 16 -462 C22 -430 26 -396 32 -362 C14 -352 -12 -352 -30 -362Z" fill="#e9d7b2" stroke="#14100d" strokeWidth="2.8"/><path d="M-12 -458 C-8 -430 -8 -400 -12 -362 M4 -464 C6 -430 6 -400 4 -358 M14 -456 C16 -430 18 -400 18 -364" stroke="#14100d" strokeWidth="1.8" opacity=".5"/>
+        <path d="M-30 -362 C-24 -396 -20 -430 -14 -462 C-6 -470 8 -470 16 -462 C22 -430 26 -396 32 -362 C14 -352 -12 -352 -30 -362Z" fill="#e9d7b2" fillOpacity=".82" stroke="#14100d" strokeWidth="2.8"/><path d="M-12 -458 C-8 -430 -8 -400 -12 -362 M4 -464 C6 -430 6 -400 4 -358 M14 -456 C16 -430 18 -400 18 -364" stroke="#14100d" strokeWidth="1.8" opacity=".5"/>
         <path d="M-20 -340 C-28 -230 -44 -120 -52 -30 M8 -340 C8 -230 6 -120 4 -28 M30 -340 C38 -230 52 -120 60 -32" stroke="#14100d" strokeWidth="2.2" opacity=".5"/>
         <path d="M-22 -640 C-16 -610 -4 -584 12 -556 M22 -640 C16 -616 8 -600 0 -588" stroke="#f8eed6" strokeWidth="8"/><path d="M-28 -638 C-21 -606 -8 -578 10 -550 M28 -638 C22 -612 14 -596 5 -582 M10 -550 C14 -530 16 -500 14 -472" stroke="#14100d" strokeWidth="2.6"/>
         <path d="M-58 -520 C-20 -508 24 -508 60 -520" stroke="#8e2417" strokeWidth="5"/><path d="M12 -512 C6 -470 -2 -430 0 -300 M18 -512 C20 -470 14 -430 18 -286" stroke="#8e2417" strokeWidth="4.2"/><path d="M0 -300 L-5 -262 M0 -300 L1 -258 M0 -300 L6 -262 M18 -286 L13 -248 M18 -286 L19 -244 M18 -286 L24 -248" stroke="#8e2417" strokeWidth="3"/>
@@ -39,7 +39,7 @@ export const Man = ({ wide }: { wide: number }) => (
     head={
       <>
         <g filter="url(#f-soft)">
-        <path d="M-14 -668 C-14 -652 -18 -644 -23 -638 C-8 -622 10 -622 23 -638 C18 -644 14 -652 14 -668Z" fill="#dcc296"/><path d="M-15 -664 C-14 -652 -18 -644 -23 -638 M15 -664 C14 -652 18 -644 23 -638" stroke="#3a2b1d" strokeWidth="1.8"/>
+        <path d="M-14 -668 C-14 -652 -18 -644 -23 -638 C-8 -622 10 -622 23 -638 C18 -644 14 -652 14 -668Z" fill="#dcc296" fillOpacity=".82"/><path d="M-15 -664 C-14 -652 -18 -644 -23 -638 M15 -664 C14 -652 18 -644 23 -638" stroke="#3a2b1d" strokeWidth="1.8"/>
         <path d="M-28 -716 C-28 -738 28 -738 28 -716 C28 -688 18 -664 0 -656 C-18 -664 -28 -688 -28 -716Z" fill="url(#f-skin)"/>
         <path d="M-28 -714 C-28 -688 -18 -664 0 -656 C18 -664 28 -688 28 -714" stroke="#3a2b1d" strokeWidth="1.9"/>
         <path d="M-21 -713 C-16 -718 -9 -717 -5 -713 M5 -713 C9 -717 16 -718 21 -713" stroke="#1c140d" strokeWidth="2.8"/>
@@ -74,7 +74,7 @@ export const Woman = ({ wide }: { wide: number }) => (
         <path d="M-17 -634 C-44 -628 -64 -616 -70 -594 C-80 -560 -88 -528 -86 -506 C-84 -484 -50 -470 -14 -478 L-14 -498 C-34 -500 -52 -506 -56 -514 L-52 -546 C-20 -536 20 -536 52 -546 L56 -514 C50 -504 34 -500 16 -498 L16 -478 C52 -470 84 -484 86 -506 C88 -528 80 -560 70 -594 C64 -616 44 -628 17 -634 L0 -606Z" fill="#ecdab6"/>
         <path d="M-17 -634 C-44 -628 -64 -616 -70 -594 C-80 -560 -88 -528 -86 -506 C-84 -484 -50 -470 -14 -478 M17 -634 C44 -628 64 -616 70 -594 C80 -560 88 -528 86 -506 C84 -484 52 -470 16 -478 M-52 -546 C-20 -536 20 -536 52 -546 M-52 -546 L-56 -514 C-50 -504 -34 -499 -14 -498 M52 -546 L56 -514 C50 -504 34 -499 16 -498" stroke="#15110d" strokeWidth="3.2"/>
         <path d="M-62 -606 C-50 -590 -48 -566 -52 -546 M62 -606 C52 -590 48 -566 52 -546 M-74 -520 C-62 -514 -50 -512 -40 -512 M74 -520 C62 -514 50 -512 42 -512" stroke="#15110d" strokeWidth="2" opacity=".45"/>
-        <path d="M-15 -499 C-8 -506 8 -506 16 -499 C20 -490 16 -478 2 -476 C-10 -476 -19 -486 -15 -499Z" fill="#e8d2ab" stroke="#15110d" strokeWidth="2.2"/><path d="M-5 -502 C-3 -494 -2 -486 -4 -479 M5 -502 C6 -494 6 -486 4 -478" stroke="#15110d" strokeWidth="1.4" opacity=".6"/>
+        <path d="M-15 -499 C-8 -506 8 -506 16 -499 C20 -490 16 -478 2 -476 C-10 -476 -19 -486 -15 -499Z" fill="#e8d2ab" fillOpacity=".82" stroke="#15110d" strokeWidth="2.2"/><path d="M-5 -502 C-3 -494 -2 -486 -4 -479 M5 -502 C6 -494 6 -486 4 -478" stroke="#15110d" strokeWidth="1.4" opacity=".6"/>
         <path d="M-18 -634 L6 -574 L16 -574 L18 -634" fill="none"/><path d="M-19 -636 C-14 -610 -4 -590 8 -574 M19 -636 C14 -616 6 -600 -2 -590" stroke="#f7ecd2" strokeWidth="7"/><path d="M-24 -634 C-18 -608 -8 -586 6 -570 M24 -634 C19 -612 10 -596 2 -586" stroke="#15110d" strokeWidth="2.4"/>
         <path d="M8 -574 C2 -560 -10 -558 -16 -566 C-12 -578 0 -578 8 -574 C16 -566 26 -562 30 -570 C26 -580 16 -580 8 -574" fill="#a02a1c" stroke="#7d1d12" strokeWidth="1.6"/><path d="M6 -570 C4 -540 -6 -500 -2 -440 C-1 -420 -6 -404 -4 -392 M11 -570 C18 -540 14 -500 22 -456 C24 -440 20 -430 22 -420" stroke="#a02a1c" strokeWidth="7.5"/><path d="M6 -566 C4 -536 -6 -500 -2 -440 M11 -566 C18 -536 14 -500 22 -456" stroke="#6d160d" strokeWidth="1.4" opacity=".6"/>
         </g>
@@ -83,7 +83,7 @@ export const Woman = ({ wide }: { wide: number }) => (
     head={
       <>
         <g filter="url(#f-soft)">
-        <path d="M-13 -668 C-13 -650 -16 -640 -21 -632 C-8 -618 10 -618 21 -632 C16 -640 13 -650 13 -668Z" fill="#e2ca9f"/><path d="M-14 -664 C-13 -650 -16 -640 -21 -633 M14 -664 C13 -650 16 -640 21 -633" stroke="#3a2b1d" strokeWidth="1.8"/><path d="M-12 -652 C-6 -645 6 -645 12 -652" stroke="#6b5135" strokeWidth="4" opacity=".3"/>
+        <path d="M-13 -668 C-13 -650 -16 -640 -21 -632 C-8 -618 10 -618 21 -632 C16 -640 13 -650 13 -668Z" fill="#e2ca9f" fillOpacity=".82"/><path d="M-14 -664 C-13 -650 -16 -640 -21 -633 M14 -664 C13 -650 16 -640 21 -633" stroke="#3a2b1d" strokeWidth="1.8"/><path d="M-12 -652 C-6 -645 6 -645 12 -652" stroke="#6b5135" strokeWidth="4" opacity=".3"/>
         <path d="M-28 -704 C-29 -738 -16 -752 0 -752 C16 -752 29 -738 28 -704 C27 -682 16 -662 0 -655 C-16 -662 -27 -682 -28 -704Z" fill="url(#f-skin)"/>
         <path d="M-28 -706 C-27 -684 -17 -662 0 -655 C17 -662 27 -684 28 -706" stroke="#3a2b1d" strokeWidth="1.8"/>
         <path d="M-20 -712 C-16 -716 -10 -716 -6 -713 M6 -713 C10 -716 16 -716 20 -712" stroke="#241a12" strokeWidth="1.7"/>

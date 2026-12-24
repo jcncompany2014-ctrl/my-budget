@@ -34,7 +34,8 @@ fi
   SERVER=$!; echo $SERVER > "$STATE/server"
 }
 serve; CHILD=""
-trap 'kill $SERVER ${CHILD:+$CHILD} 2>/dev/null; rm -rf "$STATE"' EXIT
+N=""
+trap 'kill $SERVER ${CHILD:+$CHILD} ${N:+$N} 2>/dev/null; rm -rf "$STATE"' EXIT
 trap 'exit 0' INT TERM
 for _ in $(seq 40); do curl -fs -o /dev/null "http://127.0.0.1:$PORT/" && break; sleep 0.25; done
 kill -0 $SERVER 2>/dev/null || { echo "서버를 열지 못했습니다(포트 $PORT)."; exit 1; }
@@ -49,9 +50,9 @@ while [ ! -f "$STATE/stop" ]; do
     --disable-features=Translate --password-store=basic --ignore-gpu-blocklist ${EXTRA_FLAGS:-} "http://localhost:$PORT/${QUERY:-}" 9>&- &
   CHILD=$!
   # 브라우저를 지켜보며, 서버가 죽었으면 되살린다
-  while kill -0 $CHILD 2>/dev/null; do kill -0 $SERVER 2>/dev/null || serve; sleep 5 & N=$!; wait -n $CHILD $N 2>/dev/null || wait $N; kill $N 2>/dev/null; done
+  while kill -0 $CHILD 2>/dev/null; do kill -0 $SERVER 2>/dev/null || serve; sleep 5 9>&- & N=$!; wait -n $CHILD $N 2>/dev/null || wait $N; kill $N 2>/dev/null; done
   CHILD=""
   # 열리자마자 닫히기를 되풀이하면 점점 천천히 연다
   if [ $((SECONDS - T0)) -lt 10 ]; then NAP=$((NAP * 2 > 60 ? 60 : NAP * 2)); else NAP=3; fi
-  [ -f "$STATE/stop" ] || { echo "브라우저가 닫혀 ${NAP}초 뒤 다시 엽니다."; sleep "$NAP" & wait $!; }
+  [ -f "$STATE/stop" ] || { echo "브라우저가 닫혀 ${NAP}초 뒤 다시 엽니다."; sleep "$NAP" 9>&- & N=$!; wait $N; }
 done

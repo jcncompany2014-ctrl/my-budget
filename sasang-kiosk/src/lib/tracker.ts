@@ -47,7 +47,7 @@ export function cameraMessage(e: unknown) {
   if (n === 'NotFoundError' || n === 'OverconstrainedError') return '연결된 카메라가 없습니다'
   if (n === 'Timeout') return '카메라가 응답하지 않습니다'
   if (n === 'NotReadableError') return '다른 프로그램이 카메라를 쓰고 있습니다'
-  return '형상 판독기를 준비하지 못했습니다'
+  return '얼굴을 재는 기능을 준비하지 못했습니다'
 }
 
 /** 두 광대를 잇는 선의 기울기. 거울상이면 좌우가 바뀌므로 ±90° 안으로 접는다 */

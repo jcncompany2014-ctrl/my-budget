@@ -82,11 +82,11 @@ export function Survey({ answers, setAnswers, hasFace, onDone, onBack }: {
   const sel = pick ?? answers[q.id] ?? null
   // 숫자판·점자 키패드: 1~4로 답한다
   const keys = useRef((_: KeyboardEvent) => {})
-  useEffect(() => { keys.current = (e) => { const n = Number(e.key) - 1; if (n >= 0 && n < q.options.length) choose(n); else if (e.key === 'Backspace') prev() } })
+  useEffect(() => { keys.current = (e) => { if (e.repeat || document.querySelector('.modal')) return; const n = Number(e.key) - 1; if (n >= 0 && n < q.options.length) choose(n); else if (e.key === 'Backspace') prev() } })
   const opts = useRef<HTMLDivElement>(null)
   useEffect(() => { const f = (e: KeyboardEvent) => keys.current(e); window.addEventListener('keydown', f); return () => window.removeEventListener('keydown', f) }, [])
   // 물음이 바뀌면 초점이 사라지지 않게 보기 묶음으로 옮긴다
-  useEffect(() => { if (document.activeElement === document.body) opts.current?.focus({ preventScroll: true }) }, [idx])
+  useEffect(() => { if (document.activeElement === document.body) opts.current?.focus({ preventScroll: true }) }, [idx, gap])
 
   return (
     <section className={`screen survey ${gap ? 'gap' : ''} ${out ? 'out' : ''} ${closed ? 'done' : ''}`} aria-label="문진">

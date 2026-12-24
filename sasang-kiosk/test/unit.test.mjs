@@ -126,13 +126,46 @@ test('가져가기: 판 번호가 없는 옛 주소도 펴지고, 이상한 값�
   const old = H.unpack('e~000000000000~F~14~4l~go~~'); assert.equal(old.rules, 1); assert.equal(old.profile.age, 40)
   assert.equal(H.unpack(H.pack({ engine: 'classic', profile: who(), answers: {}, metrics: null, date: new Date() })).rules, H.RULES)
   assert.ok(Math.abs(H.unpack('e2~000000000000~F~14~4l~go~~zzzzzzzzzz').date - Date.now()) < 6e4, '말이 안 되는 날짜는 오늘로')
-  assert.equal(H.unpack('e2~900000000000~F~14~4l~go~~').answers.sweat, undefined); assert.equal(H.unpack('e2~000000000000~F~14~4l~go~1.2.3~').metrics, null)
+  assert.equal(H.unpack('e2~900000000000~F~14~4l~go~~').answers.sweat, undefined); assert.equal(H.unpack('e2~000000000000~F~14~4l~go~1.2.3~'), null, '얼굴 값이 모자라면 얼굴만 빼지 않고 거절한다')
   assert.ok(H.unpack(encodeURIComponent('e2~000000000000~F~14~4l~go~~')), '메신저가 주소를 다시 적어도')
+})
+
+test('가져가기: 어디서 잘려도 다른 판독으로 펴지지 않는다', () => {
+  for (const engine of ['evidence', 'classic']) for (const metrics of [face, null]) {
+    const s = H.pack({ engine, profile: who(), answers: lean(engine, 'soeum'), metrics, date: new Date(Date.UTC(2026, 0, 2)) })
+    for (let i = 0; i < s.length; i++) assert.equal(H.unpack(s.slice(0, i)), null, `${i}/${s.length}`)
+    assert.ok(H.unpack(s + ').'), '메신저가 끝에 문장부호를 붙여도'); assert.ok(H.unpack(encodeURIComponent(s)))
+    const k = s.indexOf('~') + 1; assert.equal(H.unpack(s.slice(0, k) + (s[k] === '0' ? '1' : '0') + s.slice(k + 1)), null, '답 하나가 바뀌면')
+  }
 })
 
 /** 같은 답, 같은 사람의 판독 한 벌 */
 const read = (engine, answers, p = who(), m = null) => ({ result: S.computeResult(answers, p, m, engine), answers, metrics: m })
 const every = (engine, i) => Object.fromEntries(Q.questionsFor(engine).map((q) => [q.id, Math.min(i, q.options.length - 1)]))
+
+test('기존 4체질: 앞선 둘이 거의 같으면 하나로 말하지 않고, 대소변 답은 옮기지 않는다', () => {
+  let near = 0, rnd = 7
+  const rand = () => (rnd = (rnd * 48271) % 2147483647) / 2147483647
+  for (let n = 0; n < 1500; n++) {
+    const a = Object.fromEntries(Q.questionsFor('classic').map((q) => [q.id, Math.floor(rand() * q.options.length)])), r = S.computeResult(a, who(), null, 'classic')
+    const lead = r.final[r.primary] - r.final[r.secondary], t = T.story(r, a)
+    if (lead < 0.02) { near++; assert.ok(r.mixed || T.flat(r)); assert.ok(!/중묵|농묵/.test(T.tone(r).name) || T.flat(r) || T.lineOf(r).startsWith('답보다'), `${T.tone(r).name}`) }
+    for (const id of T.PRIVATE) { const q = Q.questionsFor('classic').find((q) => q.id === id); assert.ok(!t.includes(q.text) && !t.includes(q.options[a[id]].label), t) }
+    assert.ok(!/편’라|다’이라/.test(t), t); assert.ok(T.lineOf(r).length > 3)
+  }
+  assert.ok(near > 20, `${near}`)
+})
+
+test('첫 문단은 언제나 앞말부터 시작한다', () => {
+  let rnd = 11
+  const rand = () => (rnd = (rnd * 48271) % 2147483647) / 2147483647
+  for (const engine of ['evidence', 'classic']) for (let n = 0; n < 2500; n++) {
+    const a = Object.fromEntries(Q.questionsFor(engine).map((q) => [q.id, Math.floor(rand() * q.options.length)])), p = who({ weight: 42 + rand() * 60 }), r = S.computeResult(a, p, null, engine), t = T.story(r, a)
+    assert.ok(!/^(그래서|그런데|다만)/.test(t) && !/^[^.]*고도 하셨/.test(t), t); assert.ok(!/undefined|NaN/.test(t))
+    assert.ok(!/(소음|태음|소양|태양)(?!인)/.test(t.replace(/‘[^’]*’/g, '')), t)
+  }
+  for (const w of [50, 60, 68, 95]) { const a = every('evidence', 3), r = S.computeResult(a, who({ weight: w }), null, 'evidence'); assert.ok(T.flat(r) || /고르신 답만으로는/.test(T.story(r, a)), T.story(r, a)) }
+})
 
 test('형상도: 별은 답마다 하나, 결과 체질과 같은 답일수록 가운데에 온다', () => {
   for (const [e, n] of [['evidence', 12], ['classic', 18]]) for (const t of E3) {

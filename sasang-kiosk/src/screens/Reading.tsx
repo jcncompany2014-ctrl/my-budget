@@ -26,7 +26,7 @@ export function Reading({ scan, result, answers, profile, onDone }: { scan: Scan
   // 빛을 받는 왼쪽 눈을 짚는다
   const [eo, ei] = at(33).x < at(263).x ? [at(33), at(133)] : [at(263), at(362)]
   const jaw = at(172).x < at(397).x ? JAW : [...JAW].reverse()
-  const note = (v: number, k: 'faceRatio' | 'jawRatio') => { const z = (v - METRIC_INFO[k].mean) / METRIC_INFO[k].sd; return Math.abs(z) < 0.6 ? '기준과 비슷합니다' : k === 'faceRatio' ? (z > 0 ? '갸름한 편' : '둥근 편') : z > 0 ? '각진 편' : '갸름한 편' }
+  const note = (v: number, k: 'faceRatio' | 'jawRatio') => { const z = (v - METRIC_INFO[k].mean) / METRIC_INFO[k].sd; return Math.abs(z) < 0.6 ? '기준과 비슷함' : k === 'faceRatio' ? (z > 0 ? '갸름한 편' : '둥근 편') : z > 0 ? '넓은 편' : '좁은 편' }
   const stops = m ? [
     { h: '額', t: '이마와 삼정', v: `${m.upper.toFixed(2)} · ${m.middle.toFixed(2)} · ${m.lower.toFixed(2)}`, d: '위·가운데·아래의 비율', p: { x: 540, y: at(9).y - 62 }, r: 176, z: 1.5, dur: 2.1 },
     { h: '目', t: '눈꼬리 각', v: `${m.canthus >= 0 ? '+' : '−'}${Math.abs(m.canthus).toFixed(1)}°`, d: m.canthus > 10.5 ? '올라간 편' : m.canthus < 3.5 ? '내려간 편' : '보통', p: mid(eo, ei), r: 168, z: 2.4, dur: 1.9 },
@@ -39,7 +39,7 @@ export function Reading({ scan, result, answers, profile, onDone }: { scan: Scan
     w.lampsOff(0.3)
     // 초상이 있으면 그 초상이 그대로 진주 가루가 된다. 흉상은 초상이 없을 때만 빚는다
     cue(0.05, () => { if (!w.photo) w.buildBust(scan?.unit ?? NEUTRAL_UNIT) })
-    say('형상과 응답을 함께 읽고 있습니다.')
+    say(`${scan ? '얼굴' : '몸'}과 답을 함께 읽고 있습니다.`)
     // 윤도에 앉았던 얼굴이 다시 한 장의 창으로 다가온다
     w.to({ px: 540, py: 800, pw: 400, ph: 560, pr: 3, silk: 0, roll: 0, glow: 0.9, floor: 0.8, floorY: 1500, beam: 0.8, beamDrop: 0.2, beamW: 0.2 }, 1.5, ease.inOut)
     if (scan) w.setFace(scan.pose)
@@ -99,9 +99,9 @@ export function Reading({ scan, result, answers, profile, onDone }: { scan: Scan
           <div><span>{stops[stop].t}</span><b>{stops[stop].v}</b><p>{stops[stop].d}</p></div>
         </div>
       )}
-      {stop < 0 && !weave && <Rise as="p" className="say rd-say" text="형상과 응답을 함께 읽고 있습니다" delay={0.4} step={0.03} />}
+      {stop < 0 && !weave && <Rise as="p" className="say rd-say" text={`${scan ? '얼굴' : '몸'}과 답을 함께 읽고 있습니다`} delay={0.4} step={0.03} />}
       {weave && (
-        <div className="weave" role="status" aria-label="답과 몸과 얼굴의 근거를 합치는 중입니다">
+        <div className="weave" role="status" aria-label={`답과 몸${scan ? '과 얼굴' : ''}의 근거를 합치는 중입니다`}>
           <Gist engine={result.engine} answers={answers} profile={profile} metrics={m ?? null} />
           {(scan ? [[250, n === 12 ? '열두 답' : '열여덟 답'], [540, '몸'], [830, '얼굴']] as const : [[250, n === 12 ? '열두 답' : '열여덟 답'], [830, '몸']] as const).map(([x, t], i) => <b key={t} className="wv-l" style={{ left: x, animationDelay: `${0.1 + i * 0.12}s` }}>{t}</b>)}
           <Rise as="p" className="say wv-say" text={scan ? '세 가닥의 근거를 하나로 모읍니다' : '두 가닥의 근거를 하나로 모읍니다'} delay={0.5} step={0.03} />

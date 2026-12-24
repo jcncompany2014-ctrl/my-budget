@@ -8,9 +8,9 @@ import { cameraMessage } from '../lib/tracker'
 import { MODELS } from '../lib/models'
 
 const ARCH = [
-  { h: '太陰', k: '태음', d: '넓고 듬직한 형상', m: [1.1, -0.05, 1.01], p: 'a' },
-  { h: '少陽', k: '소양', d: '위가 넓고 날렵한 형상', m: [1.02, 0.12, 0.99], p: 'b' },
-  { h: '少陰', k: '소음', d: '좁고 단정한 형상', m: [0.89, 0.0, 1.0], p: 'c' },
+  { h: '太陰', k: '태음인', d: '이론에서는 넓고 듬직한 형상', m: [1.1, -0.05, 1.01], p: 'a' },
+  { h: '少陽', k: '소양인', d: '이론에서는 위가 넓고 날렵한 형상', m: [1.02, 0.12, 0.99], p: 'b' },
+  { h: '少陰', k: '소음인', d: '이론에서는 좁고 단정한 형상', m: [0.89, 0.0, 1.0], p: 'c' },
 ] as const
 /** 한 바퀴(초): 먹 한 방울 → 얼굴 → 세 형상 → 다시 한지 */
 const LOOP = 27
@@ -121,7 +121,7 @@ export function Attract({ onStart }: { onStart: () => void }) {
         {!SHOWCASE && <p className="at-meta">약 3분 · 동의 전에는 카메라가 켜지지 않습니다</p>}
       </div>
     </button>
-    {SHOWCASE && !out && <div className="at-cam"><button type="button" onClick={() => void tryCamera()}>내 카메라로 해 보기</button><p role="status">{cam || '그냥 터치하면 준비된 초상으로 시연합니다'}</p></div>}
+    {SHOWCASE && !out && <div className="at-cam" role="status"><button type="button" onClick={() => void tryCamera()}>{cam || '내 카메라로 해 보기'}</button></div>}
     </>
   )
 }

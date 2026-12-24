@@ -26,7 +26,7 @@ export function ProfileScreen({ profile, setProfile, face, onNext, onBack }: { p
     w.to({ swallow: 0 }, 1.4, ease.inOut)
     w.to({ glow: 0.92, wood: 1 }, 0.4, ease.sine)
     w.to({ beam: 0.75, beamX: 232, beamW: 0.15, beamDrop: 0.26, floor: 0.9, floorY: 1492, bokeh: 0.8 }, 1.2, ease.sine)
-    say('성별과 나이, 키, 몸무게를 맞춰 주세요.')
+    say('성별과 나이, 키, 몸무게를 넣어 주세요.')
   })
 
   const next = () => {
@@ -55,8 +55,8 @@ export function ProfileScreen({ profile, setProfile, face, onNext, onBack }: { p
 
   return (
     <section className={`screen profile ${out ? 'out' : ''}`} aria-label="기본 정보">
-      <Head step={1} title="신상" />
-      <Rise as="h2" className="q" text="몸을 재어 보겠습니다" delay={0.5} />
+      <Head step={1} title="기본 정보" />
+      <Rise as="h2" className="q" text="기본 정보를 알려 주세요" delay={0.5} />
       <Figure profile={profile} bmi={bmi} />
       <div className="controls">
         <div className="field" style={{ animationDelay: '.7s' }}>
@@ -155,7 +155,7 @@ function Pad({ label, unit, min, max, onClose }: { label: string; unit: string; 
   const put = (k: string) => { sound.tick(); setT((x) => (k === '←' ? x.slice(0, -1) : (x + k).replace(/^0+/, '').slice(0, 3))) }
   const key = useRef((_: KeyboardEvent) => {})
   useEffect(() => { key.current = (e) => { if (/^\d$/.test(e.key)) put(e.key); else if (e.key === 'Backspace') put('←'); else if (e.key === 'Enter' && ok) onClose(n); else if (e.key === 'Escape') onClose() } })
-  useEffect(() => { const f = (e: KeyboardEvent) => { if (/^\d$|Backspace|Enter|Escape/.test(e.key)) { e.preventDefault(); key.current(e) } }; window.addEventListener('keydown', f); return () => window.removeEventListener('keydown', f) }, [])
+  useEffect(() => { const f = (e: KeyboardEvent) => { if (/^\d$|Backspace|Enter|Escape/.test(e.key)) { e.preventDefault(); if ((!e.repeat || e.key === 'Backspace') && !document.querySelector('[role=alertdialog]')) key.current(e) } }; window.addEventListener('keydown', f); return () => window.removeEventListener('keydown', f) }, [])
   return createPortal(
     <div className="modal" role="dialog" aria-modal="true" aria-label={`${label} 숫자로 넣기`} onClick={() => onClose()}>
       <div className="card pad" onClick={(e) => e.stopPropagation()}>
@@ -172,7 +172,7 @@ function Figure({ profile, bmi }: { profile: Profile; bmi: number }) {
   // 몸무게만큼 넓어지되 한지 자를 벗어나지 않는다(반폭 110 × 0.95)
   const h = profile.height * 4.72, wide = Math.max(0.7, Math.min(0.95, (0.84 + (bmi - 22) * 0.017) * (0.62 + 0.38 * (profile.height / 165))))
   const y = yOf(profile.height)
-  const label = bmi < 18.5 ? '적은 편' : bmi < 23 ? '보통' : bmi < 25 ? '조금 많은 편' : '많은 편'
+  const label = bmi < 18.5 ? '낮은 편' : bmi < 23 ? '보통' : bmi < 25 ? '조금 높은 편' : '높은 편'
   return (
     <div className="figure" aria-hidden="true">
       <svg viewBox="0 0 1080 1920" width="1080" height="1920">

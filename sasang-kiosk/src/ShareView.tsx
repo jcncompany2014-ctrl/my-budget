@@ -37,11 +37,11 @@ export default function ShareView({ data }: { data: Packed }) {
           <button type="button" disabled={!card} onClick={save}>그림 저장</button>
           {canShare && <button type="button" onClick={share}>보내기</button>}
         </div>
-        <p role="status">{note || '그림에는 체질 경향과 날짜, 답을 별로 옮긴 형상도가 담깁니다. 사진은 들어가지 않습니다'}</p>
+        <p role="status">{note || `그림에는 체질 경향과 날짜, 답을 별로 옮긴 형상도가 담깁니다. ${data.metrics ? '얼굴은 비율로 그린 선만 들어가고 ' : ''}사진은 들어가지 않습니다`}</p>
       </section>
-      {data.rules !== RULES && <p className="fine">키오스크와 이 페이지의 판정 규칙이 서로 다른 판이라, 키오스크에서 본 숫자와 조금 다를 수 있습니다.</p>}
+      {data.rules !== RULES && <p className="fine">키오스크와 이 페이지의 계산 방식이 달라, 키오스크에서 본 숫자와 조금 다를 수 있습니다.</p>}
       <ReportBody result={result} metrics={data.metrics} profile={data.profile} answers={data.answers} portrait="" play={play} date={data.date} />
-      <p className="fine">이 판독서는 주소 안에만 담겨 있고 서버에 저장되지 않습니다. 주소에는 나이와 키, 몸무게, 고르신 답이 들어 있으니 다른 분께는 주소 대신 그림을 보내 주세요.</p>
+      <p className="fine">이 판독서는 주소 안에만 담겨 있고 서버에 저장되지 않습니다. 주소에는 성별과 나이, 키, 몸무게, 고르신 답{data.metrics ? '과 얼굴 비율' : ''}이 들어 있고, 휴대폰의 방문 기록에도 이 주소가 남습니다. 다른 분께는 주소 대신 그림을 보내 주세요.</p>
     </main>
   )
 }

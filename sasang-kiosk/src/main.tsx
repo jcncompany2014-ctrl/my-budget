@@ -12,6 +12,8 @@ const link = location.hash.startsWith('#r-'), shared = link ? unpack(location.ha
 if (link) {
   document.documentElement.classList.add('is-share')
   document.getElementById('boot')?.remove()
+  // 같은 창에 새 주소를 붙여 넣으면 # 뒤만 바뀌어 저절로 새로 열리지 않는다
+  window.addEventListener('hashchange', () => location.reload())
   root.render(shared ? <ShareView data={shared} /> : <ShareBroken />)
 } else {
   slowPress()

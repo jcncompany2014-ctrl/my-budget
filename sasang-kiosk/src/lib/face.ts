@@ -245,11 +245,11 @@ export function classifyFiveShape(m: FaceMetrics): FiveShape {
   }
   const key = (Object.keys(s) as FiveShape['key'][]).reduce((a, b) => (s[a] >= s[b] ? a : b))
   const info: Record<FiveShape['key'], { name: string; desc: string }> = {
-    木: { name: '목형 (木形)', desc: '길고 곧은 얼굴. 위아래로 뻗는 기운, 사고형' },
-    火: { name: '화형 (火形)', desc: '이마가 넓고 턱이 뾰족한 역삼각. 발산하는 기운, 열정형' },
-    土: { name: '토형 (土形)', desc: '아래가 넓고 두툼한 얼굴. 받치고 모으는 기운, 안정형' },
-    金: { name: '금형 (金形)', desc: '이마와 턱이 반듯한 사각. 단단하고 맺는 기운, 결단형' },
-    水: { name: '수형 (水形)', desc: '둥글고 부드러운 얼굴. 스며들고 저장하는 기운, 유연형' },
+    木: { name: '목형(木形)', desc: '길고 곧은 얼굴로, 위아래로 뻗는 기운의 사고형' },
+    火: { name: '화형(火形)', desc: '이마가 넓고 턱이 좁은 얼굴로, 발산하는 기운의 열정형' },
+    土: { name: '토형(土形)', desc: '아래가 넓고 두툼한 얼굴로, 받치고 모으는 기운의 안정형' },
+    金: { name: '금형(金形)', desc: '이마와 턱이 반듯한 얼굴로, 단단하고 맺는 기운의 결단형' },
+    水: { name: '수형(水形)', desc: '둥글고 부드러운 얼굴로, 스며들고 저장하는 기운의 유연형' },
   }
   return { key, ...info[key], scores: s }
 }

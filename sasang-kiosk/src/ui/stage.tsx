@@ -104,15 +104,15 @@ export function Lamp({ i, glow = 0.8, delay = 0, children, onPress, className = 
   )
 }
 
-export function Ghost({ children, onPress, className = '', label }: { children: ReactNode; onPress: () => void; className?: string; label?: string }) {
+export function Ghost({ children, onPress, className = '', label, disabled }: { children: ReactNode; onPress: () => void; className?: string; label?: string; disabled?: boolean }) {
   return (
-    <button type="button" className={`ghost ${className}`} aria-label={label} onClick={(e) => { const p = pointAt(e); if (e.detail) world.ripple(p.x, p.y, 0.5); sound.tap(); onPress() }}>
+    <button type="button" className={`ghost ${className}`} aria-label={label} disabled={disabled} onClick={(e) => { const p = pointAt(e); if (e.detail) world.ripple(p.x, p.y, 0.5); sound.tap(); onPress() }}>
       {children}
     </button>
   )
 }
 
-export const STEPS = ['동의', '신상', '형상', '문진', '판독'] as const
+export const STEPS = ['동의', '정보', '형상', '문진', '판독'] as const
 /** 상단: 표제와 다섯 단계 */
 export function Head({ step, title, hanja }: { step?: number; title?: string; hanja?: string }) {
   return (

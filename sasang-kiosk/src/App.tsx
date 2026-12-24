@@ -17,7 +17,7 @@ import { NEUTRAL_UNIT } from './world/facekit'
 import { lineOf } from './lib/story'
 import { loadModels } from './lib/models'
 import { SHOWCASE, config, params } from './config'
-import { hasVoice, hush, say, sayAgain, setVoice, sound } from './audio/sound'
+import { hasVoice, hush, notice, say, sayAgain, setVoice, sound, unsay } from './audio/sound'
 
 type Step = 'attract' | 'consent' | 'profile' | 'scan' | 'survey' | 'reading' | 'reveal' | 'report' | 'farewell'
 const WARN = 25
@@ -64,12 +64,23 @@ export default function App() {
     setEasy(on); setVoice(on)
     if (!on) return
     sound.unlock()
-    say(step === 'attract' ? '큰 글씨와 음성 안내를 켰습니다. 판독 결과도 소리로 읽으니 곁에 있는 분께 들릴 수 있습니다. 화면을 누르면 시작합니다.' : '큰 글씨와 음성 안내를 켰습니다. 판독 결과도 소리로 읽으니 곁에 있는 분께 들릴 수 있습니다.')
+    const on1 = '큰 글씨와 음성 안내를 켰습니다. 판독 결과도 소리로 읽으니 곁에 있는 분께 들릴 수 있습니다.'
+    // 켜기 전에 지나간 안내(지금 물음 등)를 이어서 읽는다
+    if (step === 'attract') say(`${on1} 화면을 누르면 시작합니다.`)
+    else notice(on1, step !== 'report')
   }
   useEffect(() => { if (step !== 'attract' || !easy) return; const t = setTimeout(() => { setEasy(false); setVoice(false) }, 45_000); return () => clearTimeout(t) }, [step, easy])
   const louder = (d: number) => { sound.setLevel(level + d); setLevel(sound.level); sound.bell(440, 0.6) }
   const warned = idle != null
-  useEffect(() => { if (warned) say('계속하시겠어요? 화면을 누르면 이어집니다.') }, [warned])
+  // 안내 창이 닫히면 끊긴 물음을 다시 읽는다
+  useEffect(() => {
+    if (!warned) return
+    notice('계속하시겠습니까? 화면을 누르면 이어집니다.')
+    // 숫자판으로 답하던 분은 아무 글쇠나 눌러 이어 간다. 그 글쇠가 뒤의 물음에 답이 되지 않게 손을 뗄 때 닫는다
+    const up = () => setIdle(null)
+    window.addEventListener('keyup', up)
+    return () => { window.removeEventListener('keyup', up); sayAgain() }
+  }, [warned])
 
   // 개발 중에만: ?at=report&a=0,0,1,…&f=1 로 원하는 화면을 바로 연다(배포판에는 들어가지 않는다)
   useEffect(() => {
@@ -81,7 +92,7 @@ export default function App() {
 
   const reset = useCallback(() => {
     world.forget()
-    sound.hush(); hush(); sound.setLevel(1); setLevel(1)
+    sound.hush(); hush(); unsay(); sound.setLevel(1); setLevel(1)
     setProfile(START); setScan(null); setAnswers({}); setResult(null); setPortrait(''); setIdle(null); setEasy(false); setVoice(false); setFace(true)
     setRun((n) => n + 1)
     setStep('attract')
@@ -139,13 +150,13 @@ export default function App() {
             <footer className={`foot at-${step}`}>
               <button type="button" aria-pressed={easy} onClick={turnEasy}>{easy ? '큰 글씨 끄기' : hasVoice() ? '큰 글씨 · 음성 안내' : '큰 글씨'}</button>
               {easy && hasVoice() && <>{step !== 'report' && <button type="button" onClick={sayAgain}>다시 듣기</button>}<button type="button" className="vol" disabled={level === 0} onClick={() => louder(-1)} aria-label="소리 작게">소리 −</button><button type="button" className="vol" disabled={level === 2} onClick={() => louder(1)} aria-label="소리 크게">소리 +</button></>}
-              {step !== 'attract' && step !== 'report' && <span>참고용이며 의학적 진단이 아닙니다</span>}
+              {step === 'attract' ? !easy && <span>{SHOWCASE ? '화면을 터치하면 가상 인물의 초상으로 시연합니다' : '화면 속 얼굴은 가상 인물입니다 · 의학적 진단이 아닙니다'}</span> : step !== 'report' && <span>참고용이며 의학적 진단이 아닙니다</span>}
             </footer>
           )}
           <Corner onOpen={() => setAdmin(true)} />
           {idle != null && (
-            <div className="modal" role="alertdialog" aria-modal="true" aria-label="계속하시겠어요?" onClick={() => setIdle(null)}>
-              <div className="card idle"><b>{idle}</b><h3>계속하시겠어요?</h3><p>곧 처음으로 돌아가고, 입력한 내용은 지워집니다.</p><button type="button" className="solid" autoFocus onClick={() => setIdle(null)}>계속하기</button></div>
+            <div className="modal tap" role="alertdialog" aria-modal="true" aria-label="계속하시겠습니까?" onClick={() => setIdle(null)}>
+              <div className="card idle"><b>{idle}</b><h3>계속하시겠습니까?</h3><p>곧 처음으로 돌아가고, 입력한 내용은 지워집니다.</p><button type="button" className="solid" autoFocus onClick={() => setIdle(null)}>계속하기</button></div>
             </div>
           )}
           {admin && <Admin onClose={() => { setAdmin(false); reset() }} />}

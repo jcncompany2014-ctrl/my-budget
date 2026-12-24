@@ -246,7 +246,7 @@ export const QUESTIONS_CLASSIC: Question[] = [
 const NEUTRAL: Option = { label: '어느 쪽도 뚜렷하지 않다', score: {} }
 export const QUESTIONS_EVIDENCE: Question[] = ([
   { id: 'sweat', category: '땀', categoryHanja: '汗', text: '땀은 어떻게 나나요?', options: [
-    { label: '많이 흘리고, 나면 개운하다', score: { taeeum: 3 }, dim: { sweat: 2 }, seen: ['taeeum'] },
+    { label: '많이 나고, 흘린 뒤에 개운하다', score: { taeeum: 3 }, dim: { sweat: 2 }, seen: ['taeeum'] },
     { label: '얼굴·가슴에 열과 함께 난다', score: { soyang: 2 }, dim: { heat: 1 } },
     { label: '흘리고 나면 기운이 빠진다', score: { soeum: 2 }, dim: { sweat: -2 } }] },
   { id: 'temp', category: '한열', categoryHanja: '寒熱', text: '더위와 추위, 무엇이 더 힘든가요?', options: [
@@ -269,15 +269,15 @@ export const QUESTIONS_EVIDENCE: Question[] = ([
     { label: '양이 많고 규칙적이다', score: { taeeum: 1 }, dim: { digest: 1 } },
     { label: '단단하고, 거르는 날이 있다', score: { soyang: 1 }, dim: { heat: 1 } },
     { label: '무르거나 설사가 잦다', score: { soeum: 1 }, dim: { heat: -1, digest: -1 } }] },
-  { id: 'first', category: '어울림', categoryHanja: '交遊', text: '처음 만난 사람들 사이에서 나는?', options: [
+  { id: 'first', category: '어울림', categoryHanja: '交遊', text: '처음 만난 사람들과는 어떤 편인가요?', options: [
     { label: '먼저 말을 걸고 금방 친해진다', score: { soyang: 2 }, dim: { extro: 2 }, seen: ['soyang'] },
     { label: '분위기를 보며 천천히 어울린다', score: { taeeum: 2 } },
     { label: '듣는 편이고 소수와 깊게 사귄다', score: { soeum: 2 }, dim: { extro: -2 }, seen: ['soeum'] }] },
-  { id: 'work', category: '일', categoryHanja: '行事', text: '일을 할 때 나는?', options: [
+  { id: 'work', category: '일', categoryHanja: '行事', text: '일은 어떻게 하는 편인가요?', options: [
     { label: '빨리 정하고 빨리 시작한다', score: { soyang: 2 }, dim: { extro: 1 }, seen: ['soyang'] },
-    { label: '느긋해도 잡으면 끝까지 간다', score: { taeeum: 2 } },
+    { label: '느긋해도 한번 잡으면 끝까지 한다', score: { taeeum: 2 } },
     { label: '계획을 세우고 꼼꼼히 확인한다', score: { soeum: 2 }, dim: { extro: -1 }, seen: ['soeum'] }] },
-  { id: 'stress', category: '스트레스', categoryHanja: '鬱', text: '스트레스를 받으면?', options: [
+  { id: 'stress', category: '스트레스', categoryHanja: '鬱', text: '스트레스를 받으면 어떻게 하나요?', options: [
     { label: '욱하지만 금방 털어낸다', score: { soyang: 2 }, dim: { heat: 1, extro: 1 } },
     { label: '먹거나 쉬면서 넘긴다', score: { taeeum: 2 } },
     { label: '속으로 삭이며 오래 생각한다', score: { soeum: 2 }, dim: { extro: -1 } }] },
@@ -287,9 +287,9 @@ export const QUESTIONS_EVIDENCE: Question[] = ([
     { label: '예민해서 자주 깬다', score: { soeum: 1 } }] },
   { id: 'voice', category: '목소리', categoryHanja: '音聲', text: '목소리는 어떤 편인가요?', options: [
     { label: '굵고 낮으며 무게가 있다', score: { taeeum: 1 } },
-    { label: '빠르고 높으며 또렷하다', score: { soyang: 1 }, dim: { extro: 1 } },
+    { label: '말이 빠르고, 소리가 높고 또렷하다', score: { soyang: 1 }, dim: { extro: 1 } },
     { label: '작고 부드러우며 차분하다', score: { soeum: 1 }, dim: { extro: -1 } }] },
-  { id: 'build', category: '체형', categoryHanja: '體形', text: '내 체형과 가장 가까운 것은?', options: [
+  { id: 'build', category: '체형', categoryHanja: '體形', text: '체형은 어디에 가장 가까운가요?', options: [
     { label: '골격이 크고 허리가 굵다', score: { taeeum: 2 } },
     { label: '어깨·가슴이 넓고 하체가 가볍다', score: { soyang: 2 } },
     { label: '아담하고 하체가 더 발달했다', score: { soeum: 2 } }] },

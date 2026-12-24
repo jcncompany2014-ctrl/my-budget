@@ -204,19 +204,30 @@ const voice = () => { try { return speechSynthesis.getVoices().find((x) => x.loc
 export const hasVoice = () => !!voice()
 let voiceOn = false, turn = 0
 let heard: string[] = []
+/** 읽기가 끝나거나 끊겼을 때 부를 일 */
+let ended: (() => void) | undefined
 export const setVoice = (on: boolean) => { voiceOn = on; if (!on) hush() }
 /** 말을 멈춘다 */
-export function hush() { turn++; try { speechSynthesis.cancel() } catch { /* 음성 합성이 없는 기기 */ } }
-/** 차례로 읽는다. 한 대목이 시작될 때마다 at(i)를 부른다 */
+export function hush() {
+  turn++
+  try { speechSynthesis.cancel() } catch { /* 음성 합성이 없는 기기 */ }
+  const e = ended
+  ended = undefined; e?.()
+}
+/** 차례로 읽는다. 한 대목이 시작될 때마다 at(i)를, 끝나거나 끊기면 done을 부른다 */
 export function read(parts: string[], at?: (i: number) => void, done?: () => void) {
   heard = parts
+  speak(parts, at, done)
+}
+function speak(parts: string[], at?: (i: number) => void, done?: () => void) {
   const v = voiceOn ? voice() : undefined
   if (!v) return
   hush()
+  ended = done
   const mine = turn
   const next = (i: number) => {
     if (mine !== turn) return
-    if (i >= parts.length) { done?.(); return }
+    if (i >= parts.length) { ended = undefined; done?.(); return }
     try {
       const u = new SpeechSynthesisUtterance(parts[i])
       u.lang = 'ko-KR'; u.rate = 0.92; u.voice = v
@@ -229,5 +240,9 @@ export function read(parts: string[], at?: (i: number) => void, done?: () => voi
   next(0)
 }
 export const say = (text: string) => read([text])
+/** 기기가 하는 말: 다시 듣기의 차례를 차지하지 않는다. again이면 끊은 안내를 이어서 다시 읽는다 */
+export const notice = (text: string, again = false) => speak(again ? [text, ...heard] : [text])
 /** 방금 한 안내를 다시 들려준다 */
-export const sayAgain = () => { if (heard.length) read(heard) }
+export const sayAgain = () => { if (heard.length) speak(heard) }
+/** 새 방문자: 앞사람이 들은 말을 지운다 */
+export const unsay = () => { heard = [] }

@@ -12,25 +12,26 @@ import { questionsFor } from '../data/questions'
 import { CARE, fit } from '../lib/care'
 import { classifyFiveShape, type FaceMetrics } from '../lib/face'
 import { PRIOR_E, percents, type Factor, type Profile, type Result } from '../lib/scoring'
-import { flat, lineOf, reasons, story } from '../lib/story'
+import { flat, lineOf, PRIVATE, reasons, story, titleOf } from '../lib/story'
 import { pack } from '../lib/share'
 
-const kor = (k: TypeKey) => CONSTITUTIONS[k].name.replace('인', '')
-const titleOf = (r: Result) => (flat(r) ? '치우침 없음' : r.mixed ? `${kor(r.primary)}·${kor(r.secondary)} 혼합 경향` : `${CONSTITUTIONS[r.primary].name} 경향`)
-const heatOf = (v: number) => (v > 0.25 ? '열이 많은 편입니다' : v < -0.25 ? '몸이 찬 편입니다' : '한쪽으로 치우치지 않습니다')
-const digestOf = (v: number) => (v > 0.25 ? '소화가 잘되는 편입니다' : v < -0.25 ? '소화가 약한 편이라고 답하셨습니다' : '무난한 편입니다')
-const sweatOf = (v: number) => (v > 0.25 ? '땀을 흘리면 개운한 편입니다' : v < -0.25 ? '땀을 흘리면 지치는 편입니다' : '한쪽으로 치우치지 않습니다')
+const kor = (k: TypeKey) => CONSTITUTIONS[k].name
+const heatOf = (v: number) => (v > 0.25 ? '열이 많은 쪽으로 답하셨습니다' : v < -0.25 ? '몸이 찬 쪽으로 답하셨습니다' : '한쪽으로 치우치지 않았습니다')
+const digestOf = (v: number) => (v > 0.25 ? '잘 먹고 소화도 무난한 쪽으로 답하셨습니다' : v < -0.25 ? '적게 먹거나 소화가 약한 쪽으로 답하셨습니다' : '한쪽으로 치우치지 않았습니다')
+const sweatOf = (v: number) => (v > 0.25 ? '땀을 흘리면 개운하다고 답하셨습니다' : v < -0.25 ? '땀을 흘리면 지친다고 답하셨습니다' : '한쪽으로 치우치지 않았습니다')
 
+/** 눈으로 보는 분께 적어 둔 주의는 듣는 분께도 들려준다 */
+const WARN = '체질에 따른 효과가 연구로 확인된 것은 아닙니다. 알레르기가 있는 음식은 피하고, 드시는 약이나 앓는 병이 있으면 의료진의 말을 먼저 따르세요.'
 /** 소리로 읽을 대목: 화면의 구역(data-s)과 짝을 이룬다 */
 function speech(r: Result, answers: Record<string, number>, m: FaceMetrics | null, profile: Profile): [string, string][] {
   const pc = percents(r), order = [...r.types].sort((x, y) => pc[y] - pc[x]), c = CARE[r.primary], w = reasons(r, answers, m)
-  const names = (f: Factor[]) => [...new Set(f.map((x) => x.label).filter((x) => x !== '배변'))].join(', ')
+  const names = (f: Factor[]) => [...new Set(f.filter((x) => !PRIVATE.has(x.id ?? '')).map((x) => x.label))].join(', ')
   return [
     ['top', `판독서입니다. ${titleOf(r)}. ${lineOf(r)}. ${story(r, answers)}`],
-    ['dist', `체질마다의 경향은 ${order.map((k) => `${kor(k)} ${pc[k]}`).join(', ')}입니다. 정확도가 아니라, 답과 측정이 어느 쪽에 가까운지를 나타냅니다.`],
-    ['why', flat(r) ? '한쪽으로 뚜렷하게 기울인 답은 없었습니다.' : `${kor(r.primary)} 쪽으로 기울인 것은 ${names(w.pro) || '뚜렷하지 않습니다'}.${w.con.length ? ` 다른 쪽을 가리킨 것은 ${names(w.con)}입니다.` : ''}`],
+    ['dist', `체질별 경향은 ${order.map((k) => `${kor(k)} ${pc[k]}`).join(', ')}입니다. 정확도가 아니라, 답과 측정이 어느 쪽에 가까운지를 나타냅니다.`],
+    ['why', flat(r) ? '어느 한쪽을 뚜렷하게 가리킨 것은 없었습니다.' : `${w.pro.length ? `${kor(r.primary)} 쪽을 가리킨 것은 ${names(w.pro)}입니다.` : ''}${w.con.length ? ` 다른 쪽을 가리킨 것은 ${names(w.con)}입니다.` : ''}`],
     ['grain', `몸의 결입니다. ${heatOf(r.dims.heat)}. ${digestOf(r.dims.digest)}. ${sweatOf(r.dims.sweat)}.`],
-    ['care', flat(r) ? `전통 양생에서 권하는 것은 체질마다 화면에 나누어 적었습니다. ${fit(r.primary, answers, profile, r.engine).join(' ')}` : `전통 양생에서 권하는 것입니다. 가까이할 음식은 ${c.eat}. 줄일 음식은 ${c.less}. 움직임은 ${c.move}. ${fit(r.primary, answers, profile, r.engine).join(' ')}`],
+    ['care', flat(r) ? `전통 양생에 바탕을 둔 제안은 체질별로 화면에 나누어 적었습니다. ${WARN}` : `전통 양생에서 ${kor(r.primary)}에게 권하는 것입니다. 가까이할 음식은 ${c.eat}. 줄일 음식은 ${c.less}. 움직임은 ${c.move}. ${fit(r.primary, answers, profile, r.engine).join(' ')} ${WARN}`],
     ['end', '이 판독서는 참고용 건강 정보이며 의학적 진단이 아닙니다. 몸이 불편하면 진료를 받으세요.'],
   ]
 }
@@ -71,12 +72,12 @@ export function Report({ result, metrics, profile, answers, portrait, easy, onCl
   /** 대목을 읽는 동안 그 자리가 화면에 온다. 손으로 밀고 있으면 따라가지 않는다 */
   const aloud = () => {
     const parts = speech(result, answers, metrics, profile)
-    setTalk(true)
     read(parts.map((p) => p[1]), (i) => {
       setLeft(limit)
       const e = box.current?.querySelector<HTMLElement>(`[data-s=${parts[i][0]}]`)
       if (e && performance.now() - touched.current > 8000) go(i ? topOf(e) - 10 : 0)
     }, () => setTalk(false))
+    setTalk(true)
   }
   const quiet = () => { hush(); setTalk(false) }
   const wind = () => { const b = box.current; if (!b) return; const k = b.scrollTop / Math.max(1, b.scrollHeight - b.clientHeight); world.set({ wind: b.scrollTop, wound: Math.max(0, Math.min(1, k)) }); setEnd(k > 0.985) }
@@ -119,16 +120,16 @@ export function Report({ result, metrics, profile, answers, portrait, easy, onCl
       {easy && hasVoice() && open && <button type="button" className="talk" onClick={talk ? quiet : aloud}>{talk ? '읽기 멈추기' : '소리로 읽어 주기'}</button>}
       <div className={`row bottom ${open ? '' : 'wait'}`}>
         <Ghost onPress={close}>마치기</Ghost>
-        <Lamp i={1} glow={open ? 0.8 : 0} className="cta more" onPress={more}>{end ? '처음으로 감기' : '더 읽기'}</Lamp>
-        {url && <Lamp i={2} glow={open ? 0.95 : 0} className="cta" onPress={() => { sound.bell(440, 0.5); say('휴대폰 카메라로 화면의 무늬를 비춰 주세요. 이 주소에는 나이와 몸무게, 고르신 답이 들어 있습니다.'); setQr(true) }}>휴대폰으로</Lamp>}
+        <Lamp i={1} glow={open ? 0.8 : 0} className="cta more" onPress={more}>{end ? '맨 위로' : '더 읽기'}</Lamp>
+        {url && <Lamp i={2} glow={open ? 0.95 : 0} className="cta" onPress={() => { sound.bell(440, 0.5); say('휴대폰 카메라로 화면의 큐알 코드를 비춰 주세요. 이 주소에는 성별과 나이, 키, 몸무게, 고르신 답과 얼굴 비율이 들어 있습니다. 사진은 없습니다.'); setQr(true) }}>휴대폰으로</Lamp>}
       </div>
       {left <= 20 && <p className="left" role="status">{left}초 뒤 기록이 지워집니다. 더 보시려면 화면을 터치하세요</p>}
       {qr && (
         <div className="modal" role="dialog" aria-modal="true" aria-label="휴대폰으로 가져가기" onClick={() => setQr(false)}>
           <div className="card" onClick={(e) => e.stopPropagation()}>
-            <h3>휴대폰으로 비춰 주세요</h3>
+            <h3>휴대폰 카메라로 비춰 주세요</h3>
             <Qr text={url} />
-            <p>이 주소에는 나이와 키, 몸무게, 고르신 답이 들어 있습니다.<br />다른 분께는 휴대폰에서 그림을 저장해 보내 주세요.</p>
+            <p>이 주소에는 성별과 나이, 키, 몸무게, 고르신 답{metrics ? '과 얼굴 비율' : ''}이 들어 있습니다. 사진은 없습니다.<br />다른 분께는 휴대폰에서 그림을 저장해 보내 주세요.</p>
             <button type="button" className="solid" onClick={() => setQr(false)}>닫기</button>
           </div>
         </div>
@@ -158,7 +159,7 @@ const REFS = [
 export function ReportBody({ result: r, metrics: m, profile, answers, portrait, play, date: day, kiosk = false }: { result: Result; metrics: FaceMetrics | null; profile: Profile; answers: Record<string, number>; portrait: string; play: boolean; date: Date; /** 여럿이 볼 수 있는 큰 화면 */ kiosk?: boolean }) {
   const a = CONSTITUTIONS[r.primary], b = CONSTITUTIONS[r.secondary], pc = percents(r), ev = r.engine === 'evidence'
   const none = flat(r), mixed = r.mixed && !none
-  const why = useMemo(() => { const w = reasons(r, answers, m), ok = (f: Factor) => !kiosk || f.label !== '배변'; return { pro: w.pro.filter(ok), con: w.con.filter(ok) } }, [r, answers, m, kiosk])
+  const why = useMemo(() => { const w = reasons(r, answers, m), ok = (f: Factor) => !kiosk || !PRIVATE.has(f.id ?? ''); return { pro: w.pro.filter(ok), con: w.con.filter(ok) } }, [r, answers, m, kiosk])
   const chart = useMemo(() => ({ result: r, answers, metrics: m }), [r, answers, m])
   const mx = Math.max(...[...why.pro, ...why.con].map((f) => Math.abs(f.value)), 0.01)
   const shape = m ? classifyFiveShape(m) : null
@@ -183,9 +184,9 @@ export function ReportBody({ result: r, metrics: m, profile, answers, portrait, 
   return (
     <article className={`rp ${play ? 'play' : ''}`} style={{ ['--c' as string]: a.color }}>
       <svg width="0" height="0" aria-hidden="true" style={{ position: 'absolute' }}><defs><filter id="pig" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency=".55" numOctaves="2" seed="8" result="n" /><feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -2.1 1.75" result="m" /><feComposite in="SourceGraphic" in2="m" operator="in" result="g" /><feTurbulence type="fractalNoise" baseFrequency=".04" numOctaves="2" seed="3" result="w" /><feDisplacementMap in="g" in2="w" scale="5" /></filter></defs></svg>
-      <header className={`rp-h ${portrait ? 'pic' : ''} ${mixed ? 'two' : ''}`} data-s="top">
+      <header className={`rp-h ${portrait ? 'pic' : ''} ${mixed ? 'mix' : ''}`} data-s="top">
         {portrait && <img className="rp-pic" src={portrait} alt="방문자의 먹 초상" />}
-        <div className={`rp-name ${mixed ? 'two' : ''}`} lang="zh-Hant">{(none ? ['餘白'] : mixed ? [a.hanja.slice(0, 2), b.hanja.slice(0, 2)] : [a.hanja]).map((h) => <span key={h}>{h}</span>)}</div>
+        <div className={`rp-name ${mixed ? 'mix' : ''}`} lang="zh-Hant">{(none ? ['餘白'] : mixed ? [a.hanja.slice(0, 2), b.hanja.slice(0, 2)] : [a.hanja]).map((h) => <span key={h}>{h}</span>)}</div>
         <Seal chars="觀形" size={108} className="rp-seal" />
         <div className="rp-t">
           <p className="kick">판독서 · {date}</p>
@@ -201,21 +202,21 @@ export function ReportBody({ result: r, metrics: m, profile, answers, portrait, 
         <h2>{r.types.length === 3 ? '세 체질' : '네 체질'}의 경향</h2>
         <Strokes r={r} pc={pc} />
         <p className="body">이 숫자는 정확도가 아니라, 답과 측정이 어느 쪽에 가까운지를 나타냅니다.</p>
-        <p className="fine">{ev ? '세로 눈금은 아무것도 묻기 전의 자리입니다. 연구에서 추정한 체질 분포(태음 39, 소양 34, 소음 27)에서 출발합니다. 70은 이 기기가 적는 가장 큰 값이라, 더 뚜렷해도 70으로 적습니다.' : '기존 4체질 배점으로 계산했습니다.'}</p>
+        <p className="fine">{ev ? '세로선은 답을 듣기 전의 출발점입니다. 연구에서 추정한 체질 분포(태음인 39, 소양인 34, 소음인 27)를 썼습니다. 숫자는 70까지만 적습니다.' : '네 체질을 모두 견주는 배점으로 계산했습니다. 연구로 뒷받침된 배점은 아닙니다.'}</p>
       </section>
 
       <section className="rp-chart" data-s="chart">
         <h2>나의 형상도 <em lang="zh-Hant">形象圖</em></h2>
         <Chart data={chart} play={play} />
-        <p className="body">구역 하나가 물음 하나, 별 하나가 고르신 답입니다. 별이 가운데에 가까울수록 {kor(r.primary)} 쪽 답이고, 빈 별은 어느 쪽도 아니라고 하신 자리입니다. 붉은 고리는 몸의 결을 따라 비켜 앉습니다. 오른쪽일수록 덥고, 위일수록 소화가 튼튼합니다.</p>
-        <p className="fine">{m ? '가운데 얼굴은 사진이 아니라, 잰 비율에 맞춰 그린 선입니다. ' : ''}그림의 짜임은 조선의 천문도인 천상열차분야지도에서 빌렸습니다. 같은 답이면 언제나 같은 그림이 됩니다.</p>
+        <p className="body">별 하나가 고르신 답 하나입니다. {none ? '' : `가운데에 가까울수록 ${kor(r.primary)} 쪽 답이고, `}빈 별은 뚜렷하지 않다고 하신 답입니다. 붉은 고리는 더위를 탈수록 오른쪽으로, 소화가 튼튼할수록 위로 옮겨 갑니다.</p>
+        <p className="fine">{m ? '가운데 얼굴은 사진이 아니라, 잰 비율에 맞춰 그린 선입니다. ' : ''}그림의 짜임은 조선의 천문도인 천상열차분야지도에서 빌렸습니다. 답과 몸{m ? ', 얼굴 비율' : ''}이 같으면 언제나 같은 그림이 됩니다.</p>
       </section>
 
       <section data-s="why">
-        <h2>무엇을 보고 그렇게 읽었나</h2>
-        <p className="body">설문 {Math.round(r.weights.survey * 100)}, 체격 {Math.round(r.weights.body * 100)}{m ? `, 안면 ${Math.round(r.weights.face * 100)}` : ''}의 비중으로 합쳤습니다. 먹점이 클수록 크게 기울인 답입니다.</p>
-        {none ? group('조금씩 기울인 것', [...why.pro, ...why.con]) : <>{group(`${kor(r.primary)} 쪽으로 기울인 것`, why.pro)}{group('다른 쪽을 가리킨 것', why.con)}</>}
-        {ev && <p className="fine">‘연구에 보고됨’은 체질별로 차이가 있었다는 뜻이며, 그 답만으로 체질을 가릴 수 있다는 뜻은 아닙니다.</p>}
+        <h2>이렇게 읽은 까닭</h2>
+        <p className="body">문진 {Math.round(r.weights.survey * 100)}, 체격 {Math.round(r.weights.body * 100)}{m ? `, 얼굴 ${Math.round(r.weights.face * 100)}` : ''}의 비중으로 합쳤습니다. 먹점이 클수록 결과에 더 크게 작용했습니다.</p>
+        {none ? group('조금씩 영향을 준 것', [...why.pro, ...why.con]) : <>{group(`${kor(r.primary)} 쪽을 가리킨 것`, why.pro)}{group('다른 쪽을 가리킨 것', why.con)}</>}
+        {ev && <p className="fine">‘연구에 보고됨’은 체질별로 차이가 있었다는 뜻이며, 그 답만으로 체질을 가릴 수 있다는 뜻은 아닙니다. 땀 뒤의 개운함은 체질 사이에 차이가 없었다는 연구도 있습니다.</p>}
       </section>
 
       <section data-s="grain">
@@ -229,7 +230,7 @@ export function ReportBody({ result: r, metrics: m, profile, answers, portrait, 
       </section>
 
       <section data-s="care">
-        <h2>전통 양생에서 권하는 것</h2>
+        <h2>전통 양생에 바탕을 둔 제안</h2>
         {none && <p className="body">어느 쪽도 뚜렷하지 않아, 체질마다 권하는 것을 나누어 적습니다. 어느 하나를 따르실 필요는 없습니다.</p>}
         {(mixed || none) && <div className="tabs" role="tablist">{(none ? r.types : [r.primary, r.secondary]).map((k) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{CONSTITUTIONS[k].name}</button>)}</div>}
         <div className="care">
@@ -245,7 +246,7 @@ export function ReportBody({ result: r, metrics: m, profile, answers, portrait, 
 
       <section data-s="tune">
         <h2>{n === 12 ? '열두 줄의 가락' : '답으로 엮은 가락'}</h2>
-        <p className="body">답을 고를 때마다 가야금 한 음이 울렸습니다. 줄 하나가 물음 하나이고, 고르신 답이 안족의 자리입니다. 차례로 이으면 이 가락이 됩니다.{ev && ' 나올 수 있는 가락은 모두 1,677만\u00a07,216가지입니다.'}</p>
+        <p className="body">답을 고를 때마다 가야금 한 음이 울렸습니다. 줄 하나가 물음 하나입니다. 고르신 답에 따라 줄을 받치는 기러기발의 자리가 달라지고, 차례로 이으면 이 가락이 됩니다.{ev && ' 나올 수 있는 가락은 모두 1,677만\u00a07,216가지입니다.'}</p>
         <Strings engine={r.engine} answers={answers} />
       </section>
 
@@ -264,7 +265,7 @@ export function ReportBody({ result: r, metrics: m, profile, answers, portrait, 
           <h2>얼굴 형상</h2>
           <dl>
             <Mark t="얼굴 길이비" v={m.faceRatio.toFixed(2)} d="길이 ÷ 광대 폭" k={(m.faceRatio - 1.18) / 0.07} lo="둥글다" hi="갸름하다" />
-            <Mark t="턱 폭" v={m.jawRatio.toFixed(2)} d="턱 폭 ÷ 광대 폭" k={(m.jawRatio - 0.78) / 0.04} lo="갸름하다" hi="각지다" />
+            <Mark t="턱 폭" v={m.jawRatio.toFixed(2)} d="턱 폭 ÷ 광대 폭" k={(m.jawRatio - 0.78) / 0.04} lo="좁다" hi="넓다" />
             <Mark t="눈꼬리" v={`${m.canthus >= 0 ? '+' : '−'}${Math.abs(m.canthus).toFixed(1)}°`} d="눈머리에서 눈꼬리까지의 기울기" k={(m.canthus - 7) / 3.5} lo="내려감" hi="올라감" />
             <div className="mk3"><dt>삼정 비율</dt><dd><div className="three">{([['上', m.upper], ['中', m.middle], ['下', m.lower]] as const).map(([h, v]) => <i key={h} style={{ flex: v }}><b lang="zh-Hant">{h}</b>{v.toFixed(2)}</i>)}</div></dd></div>
           </dl>
@@ -283,15 +284,15 @@ export function ReportBody({ result: r, metrics: m, profile, answers, portrait, 
       )}
 
       <section className="rp-end" data-s="end">
-        <h2>읽기 전에 알아 둘 것</h2>
+        <h2>이 판독서의 한계</h2>
         <ul>
-          <li>비슷한 연구에서 여러 정보를 합친 도구와 전문가 진단이 일치한 비율은 대체로 55~69%였습니다. 이 기기는 아직 그 수준으로도 검증되지 않았습니다.</li>
+          <li>설문과 얼굴, 체형을 합친 연구용 도구도 전문가 진단과 일치한 비율이 대체로 55~69%였습니다. 이 기기는 아직 그만큼도 검증되지 않았습니다.</li>
           <li>체질 판정은 바뀔 수 있습니다. 설문 판정은 2년 뒤 약 24%가 달라졌다는 보고가 있습니다.</li>
-          {ev && <li>태양인은 인구의 0.1% 미만으로 추정되어 이 기기는 판별하지 않습니다. 해당한다고 느끼면 사상체질 전문의의 진찰을 받아 보세요.</li>}
+          {ev && <li>태양인은 인구의 0.1% 미만으로 추정되어 이 기기는 판별하지 않습니다. 확인하고 싶으시면 한방병원 사상체질과나 한의원에 문의하세요.</li>}
           {!ev && r.primary === 'taeyang' && <li>태양인은 인구의 0.1% 미만으로 추정될 만큼 드뭅니다. 태양인으로 나온 결과는 특히 조심해서 보세요.</li>}
-          {profile.age >= 70 && <li>일흔이 넘으면 설문 판정과 전문가 진단이 잘 맞지 않는 경향이 있습니다. 참고로만 보세요.</li>}
+          {profile.age >= 70 && <li>70세 이상에서는 설문 판정과 전문가 진단이 잘 맞지 않았다는 보고가 있습니다.</li>}
           <li>참고한 연구는 대부분 한국 한의원 내원자를 대상으로 했고, 얼굴 기준값은 한국인 평균이 아니라 표준 얼굴 모형에서 잡은 잠정값입니다. 다른 인종이나 연령대에는 맞지 않을 수 있습니다.</li>
-          <li>이 기기의 문항은 KS-15가 아니라 따로 만든 것이며, 배점과 비중도 연구에서 학습한 값이 아니라 결과를 참고해 손으로 정한 값입니다.</li>
+          <li>이 기기의 문항은 연구에서 쓰는 진단 설문(KS-15)이 아니라 따로 만든 것이며, 배점과 비중도 사람이 정한 잠정값입니다.</li>
         </ul>
         <button type="button" className="fold" aria-expanded={refs} onClick={() => setRefs(!refs)}>참고한 연구 {REFS.length}편 {refs ? '접기' : '보기'}</button>
         {refs && <ol>{REFS.map(([w, t, j]) => <li key={w}><b>{w}</b> {t}. <i>{j}</i></li>)}</ol>}

@@ -3,7 +3,7 @@ import { Ghost, Lamp, Rise, Seal, useLeave, useScene, world } from '../ui/stage'
 import { say, sound } from '../audio/sound'
 import { ease } from '../world/math'
 import { CONSTITUTIONS } from '../data/constitutions'
-import { flat, lineOf, tone } from '../lib/story'
+import { flat, lineOf, titleOf, tone } from '../lib/story'
 import type { Result } from '../lib/scoring'
 
 /** 현시: 불티가 바닥에 떨어지고 → 어둠 속에서 눈이 먼저 이쪽을 보고 → 얼굴이 서고 → 이름과 낙관 */
@@ -11,7 +11,9 @@ export function Reveal({ result, calm, onNext }: { result: Result; calm: boolean
   const [n, setN] = useState(0)
   /** 사진으로 담는 동안: 단추를 걷는다 */
   const [frame, setFrame] = useState(false)
-  const wait = useRef<(() => void) | null>(null)
+  /** 단추가 걷힌 직후 잠깐, 어떻게 돌아오는지 적는다 */
+  const [hint, setHint] = useState(false)
+  const wait = useRef<(() => void) | null>(null), hintOff = useRef<(() => void) | null>(null)
   const { out, leave, busy } = useLeave()
   const a = CONSTITUTIONS[result.primary], b = CONSTITUTIONS[result.secondary]
   const line = lineOf(result), mark = tone(result), none = flat(result), mixed = result.mixed && !none
@@ -44,12 +46,12 @@ export function Reveal({ result, calm, onNext }: { result: Result; calm: boolean
     cue(t + 2.3, () => setN(2))
     cue(t + 3.4, () => { setN(3); sound.seal(); w.set({ camy: 6 }); w.to({ camy: 0 }, 0.45, ease.back) })
     cue(t + 5.4, () => setN(4))
-    cue(t + 1.2, () => say(`${none ? '어느 쪽으로도 뚜렷하게 기울지 않았습니다.' : mixed ? `${a.name}과 ${b.name}, 두 경향이 함께 보입니다.` : `${a.name} 경향이 ${mark.name === '농묵' ? '뚜렷합니다' : '보입니다'}.`} ${line}. ${calm ? '판독서를 펼치려면 아래 단추를 눌러 주세요.' : ''}`))
+    cue(t + 1.2, () => say(`${none ? '어느 쪽으로도 뚜렷하게 기울지 않았습니다.' : mixed ? `${a.name}과 ${b.name}, 두 경향이 함께 보입니다.` : `${a.name} 경향에 가장 가깝습니다.`} ${none ? '' : `${line}.`} ${calm ? '판독서를 펼치려면 아래 단추를 눌러 주세요.' : ''}`))
     // 흉상은 아주 천천히 숨 쉰다
     let s = 1
     let stop = w.at(t + 2.4, function sway() { w.to({ byaw: s > 0 ? 0.08 : 0.32 }, 6, ease.sine); s = -s; stop = w.at(6.1, sway) })
     cue(t + (calm ? 75 : 26), () => { if (!wait.current) go() })
-    return () => { stop(); wait.current?.() }
+    return () => { stop(); wait.current?.(); hintOff.current?.() }
   })
   const go = () => {
     if (busy.current) return
@@ -68,9 +70,10 @@ export function Reveal({ result, calm, onNext }: { result: Result; calm: boolean
   const shoot = () => {
     if (busy.current) return
     sound.tap(); setFrame(true)
-    say('휴대폰으로 이 화면을 찍으시면 됩니다.')
+    say('휴대폰으로 이 화면을 찍으세요. 아래 글을 누르면 단추가 다시 나옵니다.')
+    setHint(true); hintOff.current?.(); hintOff.current = world.at(3.6, () => setHint(false))
     wait.current?.()
-    wait.current = world.at(14, () => { setFrame(false); wait.current = world.at(calm ? 60 : 16, go) })
+    wait.current = world.at(17, () => { setFrame(false); wait.current = world.at(calm ? 60 : 16, go) })
   }
 
   return (
@@ -87,13 +90,14 @@ export function Reveal({ result, calm, onNext }: { result: Result; calm: boolean
       )}
       {n >= 2 && (
         <div className="rv-foot">
-          <Rise as="h1" text={names.map((c) => c.name).join('·')} step={0.09} />
+          <Rise as="h1" text={none ? '치우침 없음' : mixed ? titleOf(result).replace(' 혼합', '') : titleOf(result)} step={0.09} />
           <p className="rv-line">{line}</p>
           <p className="rv-sub">{mark.name}<em lang="zh-Hant">{mark.hanja}</em>{mark.ko}</p>
+          {!frame && <p className="rv-note">사상의학 이론으로 본 경향이며 진단이 아닙니다</p>}
         </div>
       )}
-      {n >= 4 && !frame && <div className="row bottom"><Ghost onPress={shoot}>사진으로 담기</Ghost><Lamp i={2} glow={0.95} className="cta" onPress={go}>판독서 펼치기</Lamp></div>}
-      {frame && <button type="button" className="rv-date" onClick={() => setFrame(false)}>{new Intl.DateTimeFormat('ko-KR', { dateStyle: 'long' }).format(new Date())}, 묵광에서<br />사상의학 이론으로 본 경향이며 진단이 아닙니다</button>}
+      {n >= 4 && !frame && <div className="row bottom"><Ghost onPress={shoot}>휴대폰으로 찍기</Ghost><Lamp i={2} glow={0.95} className="cta" onPress={go}>판독서 펼치기</Lamp></div>}
+      {frame && <button type="button" className="rv-date" onClick={() => setFrame(false)}>{hint ? <>휴대폰으로 이 화면을 찍으세요<br />이 글을 누르면 단추가 다시 나옵니다</> : <>{new Intl.DateTimeFormat('ko-KR', { dateStyle: 'long' }).format(new Date())}, 묵광에서<br />사상의학 이론으로 본 경향이며 진단이 아닙니다</>}</button>}
     </section>
   )
 }

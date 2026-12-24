@@ -183,7 +183,8 @@ export function computeResult(answers: Record<string, number>, profile: Profile,
     final = normalize(mix)
   }
   const [primary, secondary] = [...types].sort((a, z) => final[z] - final[a])
-  const mixed = engine === 'evidence' && (final[primary] < 0.5 || final[primary] - final[secondary] < 0.1)
+  const lead = final[primary] - final[secondary]
+  const mixed = engine === 'evidence' ? final[primary] < 0.5 || lead < 0.1 : lead < 0.06
   const shown = { ...final }
   if (engine === 'evidence' && final[primary] > SHOW_CAP) {
     const rest = 1 - final[primary]
@@ -210,7 +211,9 @@ export function clamp(v: number, lo: number, hi: number) {
 /* ───────────── 판정 근거 (설명 가능성) ───────────── */
 
 export interface Factor {
-  source: '안면' | '설문' | '체격'
+  /** 문진에서 온 근거면 그 물음 */
+  id?: string
+  source: '얼굴' | '문진' | '체격'
   label: string
   detail: string
   /** 판정 체질 방향 기여도(+ 지지, − 반대) */
@@ -231,7 +234,7 @@ export function explain(r: Result, answers: Record<string, number>, face: FaceMe
     for (const [k, w] of Object.entries((ev ? FACE_EVIDENCE : FACE_CLASSIC)[t])) {
       const key = k as keyof FaceMetrics, z = metricZ(face, key)
       if (Math.abs(z) < 0.35) continue
-      out.push({ source: '안면', label: FACE_LABEL[key] ?? k, detail: `${face[key].toFixed(2)} · 기준보다 ${Math.abs(z) < 1 ? '조금 ' : ''}${z >= 0 ? '큼' : '작음'}`, value: w! * z * r.weights.face * 2.2, backed: ev })
+      out.push({ source: '얼굴', label: FACE_LABEL[key] ?? k, detail: `${face[key].toFixed(2)} · 기준보다 ${Math.abs(z) < 1 ? '조금 ' : ''}${z >= 0 ? '큼' : '작음'}`, value: w! * z * r.weights.face * 2.2, backed: ev })
     }
   }
   for (const q of questionsFor(r.engine)) {
@@ -239,7 +242,7 @@ export function explain(r: Result, answers: Record<string, number>, face: FaceMe
     if (i == null || !q.options[i]) continue
     const o = q.options[i], mine = o.score[t] ?? 0, other = Math.max(0, ...others.map((k) => o.score[k] ?? 0))
     const v = (mine - other * 0.6) * r.weights.survey * 0.55
-    if (v !== 0) out.push({ source: '설문', label: q.category, detail: o.label, value: v, backed: ev && !!o.seen && (v > 0 ? o.seen.includes(t) : !o.seen.includes(t)) })
+    if (v !== 0) out.push({ id: q.id, source: '문진', label: q.category, detail: o.label, value: v, backed: ev && !!o.seen && (v > 0 ? o.seen.includes(t) : !o.seen.includes(t)) })
   }
   out.push({ source: '체격', label: '체질량지수', detail: `BMI ${r.bmi.toFixed(1)}`, value: (r.components.body[t] - 1 / r.types.length) * r.weights.body * 4, backed: ev && t !== 'soyang' })
   return out.sort((a, z) => Math.abs(z.value) - Math.abs(a.value))

@@ -89,7 +89,7 @@ export function Scan({ sex, onNext, onBack, onSkip }: { sex: 'M' | 'F'; onNext: 
         if (!gone) dropModels()
         w.setVideo(null)
         w.to({ apOpen: 0, scan: 0, past: 0, amber: 0, lat: 0, video: 0, ink: 0 }, 0.5)
-        setErr(gone ? '카메라 연결이 끊겼습니다' : '형상 판독기가 잠시 멈췄습니다'); go('error')
+        setErr(gone ? '카메라 연결이 끊겼습니다' : '얼굴을 재는 기능이 잠시 멈췄습니다'); go('error')
         return
       }
       // 재는 동안 얼굴이 훌쩍 건너뛰면 다른 사람이 들어온 것이다. 두 사람의 얼굴이 섞이지 않게 처음부터 잰다
@@ -161,14 +161,14 @@ export function Scan({ sex, onNext, onBack, onSkip }: { sex: 'M' | 'F'; onNext: 
       if (ph === 'search' || ph === 'align') {
         if (seekT < 0) seekT = t
         // 오래 맞지 않으면 얼굴 없이 가는 길을 먼저 권한다
-        if (t - seekT > 22) { seekT = Infinity; setSlow(true); say('잘 맞지 않으면 얼굴 없이 문진만 하셔도 됩니다. 아래 단추를 눌러 주세요.'); saidAt = t + 6 }
+        if (t - seekT > 22) { seekT = Infinity; setSlow(true); say('잘 맞지 않으면 문진만 하셔도 됩니다. 아래 단추를 눌러 주세요.'); saidAt = t + 6 }
         const m = ph === 'align' && q && !q.ok ? q.message : ''
         if (m && t > saidAt && (m !== saidMsg || t > saidAt + 5)) { say(m); saidMsg = m; saidAt = t + 4 }
       }
       if (t > hudAt) {
         hudAt = t + 0.09
         setHud({
-          msg: ph === 'search' ? '렌즈 가운데에 얼굴을 비춰 주세요' : ph === 'align' ? (offFor > 5 ? '한 분만 렌즈 앞에 서 주세요' : q?.message ?? '얼굴을 찾고 있습니다') : ph === 'scan' ? (good ? '빛이 얼굴을 지나갑니다' : q?.message ?? '얼굴이 보이지 않습니다') : ph === 'lock' ? '그대로 계세요' : '형상을 재고 있습니다',
+          msg: ph === 'search' ? '렌즈 가운데에 얼굴을 비춰 주세요' : ph === 'align' ? (offFor > 5 ? '한 분만 렌즈 앞으로 와 주세요' : q?.message ?? '얼굴을 찾고 있습니다') : ph === 'scan' ? (good ? '빛이 얼굴을 지나갑니다' : q?.message ?? '얼굴이 보이지 않습니다') : ph === 'lock' ? '그대로 계세요' : '형상을 재고 있습니다',
           size: q?.size ?? 0, off: q?.off ?? 1.6, turn: q ? Math.max(Math.abs(q.yaw) / 0.14, q.tilt / 9) : 1.6, found: !!p,
           points: Math.round(478 * (ph === 'scan' ? scanned : ph === 'measure' ? 1 : 0)), pct: scanned,
         })
@@ -201,15 +201,15 @@ export function Scan({ sex, onNext, onBack, onSkip }: { sex: 'M' | 'F'; onNext: 
         {phase !== 'open' && phase !== 'error' && phase !== 'done' && <p className="say" key={hud.msg} role="status">{hud.msg}</p>}
         {(phase === 'search' || phase === 'align') && (
           <div className="gauges" aria-hidden="true">
-            <Gauge label="거리" v={hud.found ? clamp((hud.size - 0.16) / 0.74) : 0} lo={0.16} hi={0.84} ok={hud.found && hud.size >= 0.28 && hud.size <= 0.78} text={hud.found ? (hud.size < 0.28 ? '멉니다' : hud.size > 0.78 ? '가깝습니다' : '알맞음') : '—'} />
+            <Gauge label="거리" v={hud.found ? clamp((hud.size - 0.16) / 0.74) : 0} lo={0.16} hi={0.84} ok={hud.found && hud.size >= 0.28 && hud.size <= 0.78} text={hud.found ? (hud.size < 0.28 ? '너무 멂' : hud.size > 0.78 ? '너무 가까움' : '알맞음') : '—'} />
             <Gauge label="가운데" v={hud.found ? 1 - clamp(hud.off / 2.4) : 0} lo={0.58} hi={1} ok={hud.found && hud.off < 1} text={hud.found ? (hud.off < 1 ? '알맞음' : '벗어남') : '—'} />
             <Gauge label="정면" v={hud.found ? 1 - clamp(hud.turn / 2.4) : 0} lo={0.58} hi={1} ok={hud.found && hud.turn < 1} text={hud.found ? (hud.turn < 1 ? '알맞음' : '돌아감') : '—'} />
           </div>
         )}
-        {phase === 'search' && <p className="sub">{slow ? '잘 맞지 않으면 얼굴 없이 문진만 하셔도 됩니다' : '마스크와 모자는 잠시 벗어 주세요'}</p>}
+        {phase === 'search' && <p className="sub">{slow ? '잘 맞지 않으면 문진만 하셔도 됩니다' : '마스크와 모자는 잠시 벗어 주세요'}</p>}
         {phase === 'lock' && <p className="big" key="l"><em>고정</em></p>}
         {(phase === 'scan' || phase === 'measure') && (
-          <div className="count" aria-hidden="true"><b>{hud.points}</b><span>/ 478점 판독</span><i><s style={{ transform: `scaleX(${phase === 'measure' ? 1 : hud.pct})` }} /></i></div>
+          <div className="count" aria-hidden="true"><b>{hud.points}</b><span>/ 478곳 읽음</span><i><s style={{ transform: `scaleX(${phase === 'measure' ? 1 : hud.pct})` }} /></i></div>
         )}
         {phase === 'done' && m && (
           <>
@@ -221,7 +221,7 @@ export function Scan({ sex, onNext, onBack, onSkip }: { sex: 'M' | 'F'; onNext: 
             </dl>
           </>
         )}
-        {phase === 'error' && <><p className="say" key="e" role="alert">{err}</p><p className="sub">문진과 신상만으로도 판독할 수 있습니다</p></>}
+        {phase === 'error' && <><p className="say" key="e" role="alert">{err}</p><p className="sub">문진과 기본 정보만으로도 판독할 수 있습니다</p></>}
       </div>
 
       <div className="row bottom">
@@ -230,7 +230,7 @@ export function Scan({ sex, onNext, onBack, onSkip }: { sex: 'M' | 'F'; onNext: 
         ) : phase === 'error' ? (
           <><Ghost onPress={() => { setTry((n) => n + 1) }}>다시 시도</Ghost>{SHOWCASE && <Ghost onPress={() => { config.demo = true; setForceDemo(true) }}>시연 얼굴로 보기</Ghost>}<Lamp i={2} glow={0.95} className="cta" onPress={() => leave(1, onSkip, toDial)}>문진만 하기</Lamp></>
         ) : (
-          <><Ghost onPress={() => leave(0.6, onBack)}>이전</Ghost>{slow && (phase === 'search' || phase === 'align') ? <Lamp i={2} glow={0.95} className="cta" onPress={() => leave(1, onSkip, toDial)}>얼굴 없이 하기</Lamp> : <Ghost onPress={() => leave(1, onSkip, toDial)}>얼굴 없이 하기</Ghost>}</>
+          <><Ghost onPress={() => leave(0.6, onBack)}>이전</Ghost>{slow && (phase === 'search' || phase === 'align') ? <Lamp i={2} glow={0.95} className="cta" onPress={() => leave(1, onSkip, toDial)}>문진만 하기</Lamp> : <Ghost onPress={() => leave(1, onSkip, toDial)}>문진만 하기</Ghost>}</>
         )}
       </div>
     </section>

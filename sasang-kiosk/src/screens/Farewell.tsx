@@ -14,14 +14,14 @@ export function Farewell({ line, onDone }: { line: string; onDone: () => void })
     w.to({ spark: 0.55 }, 1.2, ease.sine, 0.3); w.to({ sy: 770, sk: 4 }, 1.5, ease.inOut, 3.9) // 남은 불씨가 다음 손님의 먹 한 방울 자리로 내려앉는다
     cue(0.5, () => sound.bell(220, 0.9))
     w.to({ glow: 0.16, floor: 0.6, floorY: 1462 }, 1.8, ease.sine, 3.6)
-    say('이 기기에는 결과와 영상이 남지 않았습니다. 찾아 주셔서 감사합니다.')
+    say('기록을 지웁니다. 결과와 영상은 이 기기에 남지 않습니다. 찾아 주셔서 감사합니다.')
     cue(5.4, onDone)
   })
   return (
     <section className="screen farewell" role="status">
-      <Rise as="h2" text="기록은 먹으로 덮었습니다" delay={0.9} step={0.06} />
+      <Rise as="h2" text="기록을 먹으로 지웁니다" delay={0.9} step={0.06} />
       {line && <p className="fw-line">{line}</p>}
-      <p>이 기기에는 결과와 영상이 남지 않았습니다</p>
+      <p>결과와 영상은 이 기기에 남지 않습니다</p>
     </section>
   )
 }
