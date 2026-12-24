@@ -38,6 +38,7 @@ export default function App() {
   useEffect(() => {
     const stop = mountWorld(canvas.current!)
     setGl(world.ok)
+    world.onGl = setGl
     sound.volume = config.volume
     setReady(true)
     const boot = document.getElementById('boot')
@@ -58,14 +59,15 @@ export default function App() {
   // 무입력 초기화(대기·연출·결과 화면은 스스로 넘어간다)
   useEffect(() => {
     last.current = Date.now()
-    const touch = () => { last.current = Date.now(); setIdle(null) }
+    // 안내 창은 누르는 순간이 아니라 손을 뗄 때 닫는다(아래 있던 버튼이 눌리지 않게)
+    const touch = () => { last.current = Date.now() }
     window.addEventListener('pointerdown', touch)
     window.addEventListener('keydown', touch)
     const t = setInterval(() => {
       if (!['consent', 'profile', 'scan', 'survey'].includes(step) || admin) return
       const s = (Date.now() - last.current) / 1000, lim = config.idle * (easy ? 2 : 1)
       if (s > lim + WARN) reset()
-      else if (s > lim) setIdle(Math.ceil(lim + WARN - s))
+      else setIdle(s > lim ? Math.ceil(lim + WARN - s) : null)
     }, 500)
     return () => { clearInterval(t); window.removeEventListener('pointerdown', touch); window.removeEventListener('keydown', touch) }
   }, [step, reset, admin, easy])
@@ -83,7 +85,7 @@ export default function App() {
       <canvas ref={canvas} className="world" aria-hidden="true" />
       {!gl && <div className="nogl" aria-hidden="true" />}
       {ready && (
-        <Stage className={easy ? 'easy' : ''}>
+        <Stage className={`${easy ? 'easy' : ''} ${gl ? '' : 'flat'}`}>
           <Safe key={run} onFail={reset}>
             {step === 'attract' && <Attract onStart={start} />}
             {step === 'consent' && <Consent onBack={reset} onNext={() => setStep('profile')} />}
@@ -103,7 +105,7 @@ export default function App() {
           )}
           <Corner onOpen={() => setAdmin(true)} />
           {idle != null && (
-            <div className="modal" role="alertdialog" aria-modal="true" aria-label="계속하시겠어요?">
+            <div className="modal" role="alertdialog" aria-modal="true" aria-label="계속하시겠어요?" onClick={() => setIdle(null)}>
               <div className="card idle"><b>{idle}</b><h3>계속하시겠어요?</h3><p>곧 처음으로 돌아가고, 입력한 내용은 지워집니다.</p><button type="button" className="solid" autoFocus onClick={() => setIdle(null)}>계속하기</button></div>
             </div>
           )}

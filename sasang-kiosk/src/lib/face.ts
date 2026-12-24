@@ -27,6 +27,13 @@ export function getLandmarker(): Promise<FaceLandmarker> {
   return landmarkerPromise
 }
 
+/** 추적기가 고장 났을 때 다음 시도에서 새로 만들게 한다 */
+export function dropLandmarker() {
+  const p = landmarkerPromise
+  landmarkerPromise = null
+  void p?.then((l) => l.close()).catch(() => {})
+}
+
 export { FaceLandmarker }
 
 type P = { x: number; y: number }

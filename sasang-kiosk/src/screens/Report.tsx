@@ -21,6 +21,7 @@ export function Report({ result, metrics, profile, answers, portrait, onClose }:
   const [left, setLeft] = useState(config.resultIdle)
   const [open, setOpen] = useState(false)
   const [qr, setQr] = useState(false)
+  const [date] = useState(() => new Date())
   const box = useRef<HTMLDivElement>(null)
 
   useScene((cue) => {
@@ -51,17 +52,18 @@ export function Report({ result, metrics, profile, answers, portrait, onClose }:
   useEffect(() => { closeR.current = close })
   useEffect(() => {
     const touch = () => setLeft(config.resultIdle)
-    window.addEventListener('pointerdown', touch)
+    const on = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const
+    on.forEach((e) => window.addEventListener(e, touch, { passive: true }))
     const t = setInterval(() => setLeft((l) => l - 1), 1000)
-    return () => { clearInterval(t); window.removeEventListener('pointerdown', touch) }
+    return () => { clearInterval(t); on.forEach((e) => window.removeEventListener(e, touch)) }
   }, [])
   useEffect(() => { if (left <= 0) closeR.current() }, [left])
 
-  const url = config.shareBase ? `${config.shareBase.replace(/#.*$/, '')}#r-${pack({ engine: result.engine, profile, answers, metrics })}` : ''
+  const url = config.shareBase ? `${config.shareBase.replace(/#.*$/, '')}#r-${pack({ engine: result.engine, profile, answers, metrics, date })}` : ''
   return (
     <section className={`screen report ${out ? 'out' : ''}`} aria-label="판독서">
       <div className={`sheet ${open ? 'open' : ''}`} ref={box} tabIndex={0}>
-        <ReportBody result={result} metrics={metrics} profile={profile} answers={answers} portrait={portrait} play={open} />
+        <ReportBody result={result} metrics={metrics} profile={profile} answers={answers} portrait={portrait} play={open} date={date} />
       </div>
       <div className={`row bottom ${open ? '' : 'wait'}`}>
         <Ghost onPress={close}>마치기</Ghost>
@@ -101,7 +103,7 @@ const REFS = [
 ]
 
 /** 판독서 본문 — 키오스크와 휴대폰이 함께 쓴다 */
-export function ReportBody({ result: r, metrics: m, profile, answers, portrait, play }: { result: Result; metrics: FaceMetrics | null; profile: Profile; answers: Record<string, number>; portrait: string; play: boolean }) {
+export function ReportBody({ result: r, metrics: m, profile, answers, portrait, play, date: day }: { result: Result; metrics: FaceMetrics | null; profile: Profile; answers: Record<string, number>; portrait: string; play: boolean; date: Date }) {
   const a = CONSTITUTIONS[r.primary], b = CONSTITUTIONS[r.secondary], pc = percents(r), ev = r.engine === 'evidence'
   const factors = useMemo(() => explain(r, answers, m), [r, answers, m])
   const top = factors.slice(0, 6), mx = Math.max(...top.map((f) => Math.abs(f.value)), 0.01)
@@ -109,7 +111,7 @@ export function ReportBody({ result: r, metrics: m, profile, answers, portrait, 
   const shape = m ? classifyFiveShape(m) : null
   const [tab, setTab] = useState<TypeKey>(r.primary)
   const c = CONSTITUTIONS[tab]
-  const date = useMemo(() => new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' }).format(new Date()), [])
+  const date = useMemo(() => new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' }).format(day), [day])
   return (
     <article className={`rp ${play ? 'play' : ''}`} style={{ ['--c' as string]: a.color }}>
       <header className="rp-h">
@@ -151,7 +153,7 @@ export function ReportBody({ result: r, metrics: m, profile, answers, portrait, 
         <section className="rp-face">
           <h2>얼굴 형상</h2>
           <div className="fc">
-            <figure>{portrait ? <img src={portrait} alt="방문자의 먹 초상" /> : <span className="noimg" lang="zh-Hant">形</span>}<figcaption>렌즈에 비친 모습을 먹으로 옮긴 초상입니다. 마치면 지워집니다</figcaption></figure>
+            <figure>{portrait ? <img src={portrait} alt="방문자의 먹 초상" /> : <span className="noimg" lang="zh-Hant">形</span>}<figcaption>{config.demo ? '시연용 표준 얼굴로 그린 초상입니다' : '렌즈에 비친 모습을 먹으로 옮긴 초상입니다. 마치면 지워집니다'}</figcaption></figure>
             <dl>
               <Mark t="얼굴 길이비" v={m.faceRatio.toFixed(2)} d="길이 ÷ 광대 폭" k={(m.faceRatio - 1.18) / 0.07} lo="둥글다" hi="갸름하다" />
               <Mark t="턱 폭" v={m.jawRatio.toFixed(2)} d="턱 폭 ÷ 광대 폭" k={(m.jawRatio - 0.78) / 0.04} lo="갸름하다" hi="각지다" />

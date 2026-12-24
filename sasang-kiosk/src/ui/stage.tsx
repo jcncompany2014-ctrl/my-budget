@@ -12,7 +12,12 @@ export function mountWorld(canvas: HTMLCanvasElement) {
   if (q > 0) world.fixed = q
   if (import.meta.env.DEV || params.has('debug')) (window as unknown as { world: World }).world = world
   let raf = 0
-  const loop = (ms: number) => { world.frame(ms / 1000); raf = requestAnimationFrame(loop) }
+  let bad = 0
+  const loop = (ms: number) => {
+    // 다음 프레임을 먼저 예약한다: 한 프레임이 실패해도 무인 키오스크가 멈추지 않게
+    raf = requestAnimationFrame(loop)
+    try { world.frame(ms / 1000) } catch (e) { if (bad++ < 5) console.error('[world]', e) }
+  }
   if (!params.has('manual')) raf = requestAnimationFrame(loop)
   return () => cancelAnimationFrame(raf)
 }
@@ -33,12 +38,14 @@ export function Stage({ children, className = '' }: { children: ReactNode; class
 export function useLeave() {
   const [out, setOut] = useState(false)
   const busy = useRef(false)
+  const cancels = useRef<(() => void)[]>([])
+  useEffect(() => () => { cancels.current.forEach((c) => c()) }, [])
   const leave = useCallback((seconds: number, next: () => void, move?: () => void, hold = 0) => {
     if (busy.current) return
     busy.current = true
-    if (hold > 0) world.at(hold, () => setOut(true)); else setOut(true)
+    if (hold > 0) cancels.current.push(world.at(hold, () => setOut(true))); else setOut(true)
     move?.()
-    world.at(seconds, next)
+    cancels.current.push(world.at(seconds, next))
   }, [])
   return { out, leave, busy }
 }

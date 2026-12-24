@@ -14,7 +14,8 @@ export function ProfileScreen({ profile, setProfile, onNext, onBack }: { profile
 
   useScene(() => {
     const w = world
-    w.set({ glow: 0, px: 232, py: 890, pw: 160, ph: 560, pr: 2, branch: 0, wood: 0, lattice: 0, flat: 0.25, beam: 0, floor: 0 })
+    w.set({ glow: 0, px: 232, py: 890, pw: 160, ph: 560, pr: 2, branch: 0, wood: 0, lattice: 0, flat: 0.25, beam: 0, floor: 0, ring: 0, ap: 0, glass: 0, tick: 0, ink: 0, video: 0, amber: 0, lat: 0, scan: 0, past: 0, zoom: 1 })
+    w.forget()
     w.clearInk(0.01)
     // 먹이 걷히며 왼쪽에 긴 한지 자(尺)가 선다
     w.to({ swallow: 0 }, 1.5, ease.inOut, 0.1)
@@ -115,7 +116,7 @@ function Dial({ label, unit, min, max, value, onChange, delay }: { label: string
             d.x = e.clientX; d.t = now
             move(posR.current - dx / PX)
           }}
-          onPointerUp={() => { const d = drag.current; drag.current = null; if (d) set(Math.round(posR.current - (d.vx / PX) * 6)) }}
+          onPointerUp={() => { const d = drag.current; drag.current = null; if (d) set(Math.round(posR.current - ((performance.now() - d.t > 80 ? 0 : d.vx) / PX) * 6)) }}
           onPointerCancel={() => { drag.current = null; set(Math.round(posR.current)) }}>
           {ticks.map(({ n, x }) => <i key={n} className={n % 10 === 0 ? 'x' : n % 5 === 0 ? 'm' : ''} style={{ transform: `translateX(${x}px)`, opacity: 1 - Math.min(1, Math.abs(x) / 290) ** 2 }}>{n % 10 === 0 && <em>{n}</em>}</i>)}
           <s />

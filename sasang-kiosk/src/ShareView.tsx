@@ -9,7 +9,7 @@ export default function ShareView({ data }: { data: Packed }) {
   useEffect(() => { const t = setTimeout(() => setPlay(true), 150); return () => clearTimeout(t) }, [])
   return (
     <main className="share">
-      <ReportBody result={computeResult(data.answers, data.profile, data.metrics, data.engine)} metrics={data.metrics} profile={data.profile} answers={data.answers} portrait="" play={play} />
+      <ReportBody result={computeResult(data.answers, data.profile, data.metrics, data.engine)} metrics={data.metrics} profile={data.profile} answers={data.answers} portrait="" play={play} date={data.date} />
       <p className="fine">이 주소 안에만 담긴 판독서입니다. 서버에 저장되지 않으며, 주소를 아는 사람은 누구나 볼 수 있습니다.</p>
     </main>
   )

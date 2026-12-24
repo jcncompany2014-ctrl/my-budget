@@ -54,12 +54,11 @@ function toUnit(px: Float32Array, zpx: Float32Array, out: Float32Array) {
 
 export async function openCamera(): Promise<Tracker> {
   if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no camera api'), { name: 'NotFoundError' })
-  const [lmk, stream] = await Promise.all([
-    getLandmarker(),
-    navigator.mediaDevices.getUserMedia({
-      video: { ...(config.cameraId ? { deviceId: { exact: config.cameraId } } : { facingMode: 'user' }), width: { ideal: 1280 }, height: { ideal: 960 }, frameRate: { ideal: 30 } }, audio: false,
-    }),
-  ])
+  // 모델을 먼저 받는다: 모델이 실패했는데 카메라만 켜진 채 남는 일이 없게
+  const lmk = await getLandmarker()
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { ...(config.cameraId ? { deviceId: { exact: config.cameraId } } : { facingMode: 'user' }), width: { ideal: 1280 }, height: { ideal: 960 }, frameRate: { ideal: 30 } }, audio: false,
+  })
   const v = document.createElement('video')
   v.muted = true
   v.playsInline = true

@@ -13,6 +13,17 @@ export function Admin({ onClose }: { onClose: () => void }) {
     navigator.mediaDevices?.enumerateDevices?.().then((d) => setCams(d.filter((x) => x.kind === 'videoinput'))).catch(() => {})
     box.current?.focus()
   }, [])
+  // 열어 둔 채 자리를 떠도 2분 뒤 닫힌다
+  const close = useRef(onClose)
+  useEffect(() => { close.current = onClose })
+  useEffect(() => {
+    let t = 0
+    const again = () => { window.clearTimeout(t); t = window.setTimeout(() => close.current(), 120_000) }
+    again()
+    const on = ['pointerdown', 'keydown', 'input'] as const
+    on.forEach((e) => window.addEventListener(e, again))
+    return () => { window.clearTimeout(t); on.forEach((e) => window.removeEventListener(e, again)) }
+  }, [])
   return (
     <div className="modal" role="dialog" aria-modal="true" aria-label="운영자 설정">
       <div className="card admin" ref={box} tabIndex={-1}>

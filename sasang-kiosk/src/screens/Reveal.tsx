@@ -68,7 +68,7 @@ export function Reveal({ result, onNext }: { result: Result; onNext: () => void 
       {n >= 2 && (
         <div className="rv-foot">
           <Rise as="h1" text={result.mixed ? `${a.name}·${b.name}` : a.name} step={0.09} />
-          <p className="rv-sub">{result.mixed ? '두 경향이 함께 보입니다' : '경향이 가장 뚜렷합니다'}</p>
+          <p className="rv-sub">{result.mixed ? '두 경향이 함께 보입니다' : pc[a.key] - pc[b.key] < 10 ? '경향이 조금 더 보입니다' : '경향이 가장 뚜렷합니다'}</p>
           <ul>{[...result.types].sort((x, y) => pc[y] - pc[x]).map((k) => <li key={k} className={k === result.primary ? 'on' : ''}><span>{CONSTITUTIONS[k].name.replace('인', '')}</span><b>{pc[k]}</b><i><s style={{ transform: `scaleX(${pc[k] / 100})`, background: CONSTITUTIONS[k].color }} /></i></li>)}</ul>
         </div>
       )}

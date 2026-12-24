@@ -27,7 +27,8 @@ export function Attract({ onStart }: { onStart: () => void }) {
     w.setVideo(null)
     config.demo = SHOWCASE || config.demo
     // 한지 창이 켜지고 빛기둥이 창 위에 닿는다
-    w.to({ px: 540, py: 770, pw: 390, ph: 600, pr: 3, wood: 1, branch: 1, silk: 0, roll: 0, ring: 0, ap: 0, mag: 0, pearl: 0, gather: 0, pool: 0, spark: 0, scan: 0, past: 0, video: 0, amber: 0, lat: 0, tick: 0, glass: 0, lattice: 1, flat: 0 }, 1.6, ease.inOut)
+    w.to({ px: 540, py: 770, pw: 390, ph: 600, pr: 3, wood: 1, branch: 1, silk: 0, roll: 0, ring: 0, ap: 0, mag: 0, pearl: 0, gather: 0, pool: 0, spark: 0, scan: 0, past: 0, video: 0, amber: 0, lat: 0, tick: 0, glass: 0, lattice: 1, flat: 0, persp: 0.07 }, 1.6, ease.inOut)
+    w.fresh()
     w.to({ floor: 1, floorY: 1462, room: 1, beamX: 540, beamW: 0.2, expo: 1, vig: 0.62, blur: 0, black: 0, bokeh: 1, dust: 1, bloom: 0.16 }, 1.8)
     w.to({ beam: 1, beamDrop: 0.25 }, 2.4, ease.inOut, 0.2)
     w.to({ glow: 1, swallow: 0 }, 2.8, ease.sine, 0.5)
@@ -77,7 +78,7 @@ export function Attract({ onStart }: { onStart: () => void }) {
   }
 
   /** 시연판: 내 카메라로 해 보기. 권한만 먼저 확인하고 바로 끈다 */
-  const useCam = async () => {
+  const tryCamera = async () => {
     setCam('카메라를 확인하고 있습니다')
     try {
       const s = await navigator.mediaDevices.getUserMedia({ video: true })
@@ -104,7 +105,7 @@ export function Attract({ onStart }: { onStart: () => void }) {
         {!SHOWCASE && <p className="at-meta">약 3분 · 동의 전에는 카메라가 켜지지 않습니다</p>}
       </div>
     </button>
-    {SHOWCASE && !out && <div className="at-cam"><button type="button" onClick={() => void useCam()}>내 카메라로 해 보기</button><p role="status">{cam || '그냥 터치하면 표준 얼굴로 시연합니다'}</p></div>}
+    {SHOWCASE && !out && <div className="at-cam"><button type="button" onClick={() => void tryCamera()}>내 카메라로 해 보기</button><p role="status">{cam || '그냥 터치하면 표준 얼굴로 시연합니다'}</p></div>}
     </>
   )
 }

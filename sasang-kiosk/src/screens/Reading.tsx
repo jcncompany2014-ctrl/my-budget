@@ -18,7 +18,7 @@ export function Reading({ scan, result, onDone }: { scan: ScanResult | null; res
   const at = (i: number) => ({ x: 540 + u[i * 3] * fs, y: fy + u[i * 3 + 1] * fs })
   // 빛을 받는 왼쪽 면을 짚는다
   const leftOf = (a: number, b: number) => (at(a).x < at(b).x ? at(a) : at(b))
-  const note = (v: number, k: 'faceRatio' | 'jawRatio') => { const z = (v - METRIC_INFO[k].mean) / METRIC_INFO[k].sd; return Math.abs(z) < 0.6 ? '기준과 비슷합니다' : z > 0 ? `${METRIC_INFO[k].high} 편` : `${METRIC_INFO[k].low} 편` }
+  const note = (v: number, k: 'faceRatio' | 'jawRatio') => { const z = (v - METRIC_INFO[k].mean) / METRIC_INFO[k].sd; return Math.abs(z) < 0.6 ? '기준과 비슷합니다' : k === 'faceRatio' ? (z > 0 ? '갸름한 편' : '둥근 편') : z > 0 ? '각진 편' : '갸름한 편' }
   const stops = m ? [
     { h: '額', t: '이마와 삼정', v: `${m.upper.toFixed(2)} · ${m.middle.toFixed(2)} · ${m.lower.toFixed(2)}`, d: '위·가운데·아래의 비율', p: { x: 540, y: at(9).y + 24 } },
     { h: '目', t: '눈꼬리 각', v: `${m.canthus >= 0 ? '+' : '−'}${Math.abs(m.canthus).toFixed(1)}°`, d: m.canthus > 3 ? '올라간 편' : m.canthus < 0 ? '내려간 편' : '거의 수평', p: leftOf(33, 263) },

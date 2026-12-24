@@ -32,7 +32,8 @@ function load(): Config {
   return c
 }
 export const config: Config = load()
+/** 바꾼 항목만 저장한다(이번 실행에 URL로 준 값은 저장하지 않는다) */
 export function saveConfig(p: Partial<Config>) {
   Object.assign(config, p)
-  try { localStorage.setItem(KEY, JSON.stringify(config)) } catch { /* 저장소를 못 쓰는 환경 */ }
+  try { localStorage.setItem(KEY, JSON.stringify({ ...(JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Config>), ...p })) } catch { /* 저장소를 못 쓰는 환경 */ }
 }

@@ -140,3 +140,7 @@ ol,ul{list-style:none}em{font-style:normal}
 .easy{--dim:#eadcc0;--faint:#d8c8a8;--gold:#ffd9a0}
 .easy .lamp,.easy .doc li p,.easy .stamp{font-weight:700;color:#0d0a07}.easy .two .dim{color:#fff0d2}.easy .opt{font-size:48px}.easy .opt.neutral{font-size:40px}.easy .q{font-weight:500;font-size:68px}.easy .ghost{font-size:38px;color:var(--hanji)}.easy .foot button{font-size:28px}
 @media (prefers-reduced-motion:reduce){.rise i,.touch i{animation-duration:.01s}.at-cta,.at-meta{animation-duration:.01s}}
+
+/* ── WebGL이 없거나 끊겼을 때: 한지를 CSS로 대신한다 ── */
+.flat .lamp{background:linear-gradient(#f1e3c6,#d9c096);box-shadow:0 0 40px rgba(255,190,110,.25)}.flat .two .dim{background:#3a281a}
+.flat .doc::before{content:"";position:absolute;inset:-50px -60px -30px;background:linear-gradient(#f3e8d2,#dcc69e);z-index:-1}.flat .sheet{background:linear-gradient(#f3e8d2,#e2cfaa)}.flat .figure svg{background:linear-gradient(#f3e8d2,#d9c096) 72px 330px/320px 1120px no-repeat}

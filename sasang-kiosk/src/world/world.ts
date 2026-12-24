@@ -90,13 +90,15 @@ export class World {
   private ceil = 1
   private raised = -99
   canvas: HTMLCanvasElement
+  /** 그래픽이 끊기거나 돌아왔을 때 */
+  onGl: (ok: boolean) => void = () => {}
   /** 고정 화질(캡처·점검용) */
   fixed = 0
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
-    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.ok = false })
-    canvas.addEventListener('webglcontextrestored', () => { this.base = null; this.ds = []; this.us = []; this.init() })
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.ok = false; this.onGl(false) })
+    canvas.addEventListener('webglcontextrestored', () => { this.base = null; this.ds = []; this.us = []; this.bustVao = null; this.bustB = null; this.init(); this.onGl(this.ok) })
     this.init()
   }
 
@@ -197,6 +199,7 @@ export class World {
   }
   setVideo(v: HTMLVideoElement | null, map?: VideoMap) {
     this.still = null
+    if (!v && this.video && this.gl && !this.gl.isContextLost()) this.blankVideo()
     this.video = v
     if (map) this.vmap = map
   }
@@ -212,8 +215,24 @@ export class World {
     this.still = { au: m.ax * s.fs, bu: m.ax * s.fx + m.bx, cv: m.cy * s.fs, dv: m.cy * s.fy + m.dy, fs: s.fs, expo: m.expo }
     return true
   }
-  /** 채록한 장면을 메모리에서 지운다 */
-  forget() { if (this.still) { this.still = null; this.video = null } }
+  /** 방문자의 얼굴을 메모리와 그래픽 메모리에서 모두 지운다 */
+  forget() {
+    this.still = null
+    this.video = null
+    this.bustData = null
+    this.nBust = 0
+    if (!this.gl || this.gl.isContextLost()) return
+    this.blankVideo()
+    if (this.bustB) { this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.bustB); this.gl.bufferData(this.gl.ARRAY_BUFFER, 4, this.gl.STATIC_DRAW) }
+    this.setFace(NEUTRAL_UNIT)
+  }
+  private blankVideo() {
+    const gl = this.gl
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, this.T.video)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([200, 200, 200, 255]))
+    gl.generateMipmap(gl.TEXTURE_2D)
+  }
   still: { au: number; bu: number; cv: number; dv: number; fs: number; expo: number } | null = null
   private dirty = true
   /** 초상 농도: 카메라 초상이 있으면 그것을, 없으면 메시 초상을 */
@@ -264,6 +283,9 @@ export class World {
   }
   lamp(i: number, g: number, dur = 0.6, delay = 0, e: Ease = ease.sine) { this.to({ [`l${i}g`]: g } as Patch, dur, e, delay) }
   lampsOff(dur = 0.4) { for (let i = 0; i < 8; i++) this.lamp(i, 0, dur) }
+
+  /** 새 방문자: 한때의 끊김으로 낮아진 화질 천장을 풀어 준다 */
+  fresh() { this.ceil = 1; this.raised = -99 }
 
   toLogical(cx: number, cy: number) { return { x: this.view.x0 + cx * this.view.k, y: this.view.y0 + cy * this.view.k } }
 
@@ -349,7 +371,7 @@ export class World {
     if (this.time < this.hold) return
     if (this.ema > 24 && this.quality > 0.42) {
       // 올려 본 직후에 밀리면 그 화질은 이 기기의 천장이다
-      if (this.time - this.raised < 4) this.ceil = this.quality * 0.9
+      if (this.time - this.raised < 8) this.ceil = this.quality * 0.9
       this.quality = Math.max(0.42, this.quality * 0.86); this.hold = this.time + 1.2; this.ema = 17
     } else if (this.ema < 17.8 && this.quality < this.ceil - 0.01) {
       this.quality = Math.min(this.ceil, this.quality * 1.1); this.raised = this.time; this.hold = this.time + 6
@@ -368,7 +390,7 @@ export class World {
     gl.uniform3f(p.u('uRot'), yaw, pitch, roll)
     gl.uniform2f(p.u('uExt'), EXT[0], EXT[1])
     gl.uniform3f(p.u('uMorph'), sx, tp, sy)
-    gl.uniform1f(p.u('uT'), this.time); gl.uniform1f(p.u('uTwinkle'), 1); gl.uniform1f(p.u('uPersp'), this.s.persp)
+    gl.uniform1f(p.u('uT'), this.time % 3600); gl.uniform1f(p.u('uTwinkle'), 1); gl.uniform1f(p.u('uPersp'), this.s.persp)
     gl.bindVertexArray(this.faceVao)
     gl.drawElements(gl.TRIANGLES, this.nIdx, gl.UNSIGNED_SHORT, 0)
     gl.disable(gl.DEPTH_TEST)
@@ -376,7 +398,7 @@ export class World {
   }
 
   render() {
-    const gl = this.gl, s = this.s, P = this.P, T = this.T, t = this.time
+    const gl = this.gl, s = this.s, P = this.P, T = this.T, t = this.time, uT = t % 3600
     const { ss, w, h } = this.resize()
     // 카메라 이동·줌은 화면→논리 변환에 녹인다
     const z = 1 / s.zoom, k = z / ss
@@ -414,7 +436,7 @@ export class World {
     bindTex(gl, 0, T.noise, p.u('uNoise')); bindTex(gl, 1, T.fiber, p.u('uFiber')); bindTex(gl, 2, T.lattice, p.u('uLattice'))
     bindTex(gl, 3, T.branch, p.u('uBranch')); bindTex(gl, 4, this.faceT.tex, p.u('uFace')); bindTex(gl, 5, T.video, p.u('uVideo'))
     f4('uView', vx, vy, k, h)
-    gl.uniform1f(p.u('uT'), t)
+    gl.uniform1f(p.u('uT'), uT)
     gl.uniform2f(p.u('uExt'), EXT[0], EXT[1])
     f4('uPaper', s.px, s.py, s.pw, s.ph); f4('uPaperB', Math.min(s.pr, s.pw, s.ph), s.glow, s.wood, s.branch)
     f4('uRoom', s.room, s.floor, s.pool, s.floorY); f4('uBeam', s.beam, s.beamW, s.beamX, s.beamDrop)
@@ -461,7 +483,7 @@ export class World {
       gl.uniform4f(p.u('uView2'), c2[0], c2[1], c2[2], c2[3])
       f4('uB', s.bx, s.by, s.bs, ps * 1.12); f4('uC', s.byaw, s.bpitch, s.gather, s.pearl)
       gl.uniform3f(p.u('uTint'), this.tint[0], this.tint[1], this.tint[2])
-      gl.uniform1f(p.u('uT'), t); gl.uniform1f(p.u('uBeamX'), s.beamX)
+      gl.uniform1f(p.u('uT'), uT); gl.uniform1f(p.u('uBeamX'), s.beamX)
       gl.bindVertexArray(this.bustVao)
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       f4('uD', s.rim, s.foc, s.dof, 1)
@@ -476,7 +498,7 @@ export class World {
       gl.blendFunc(gl.ONE, gl.ONE)
       gl.uniform4f(p.u('uView2'), c2[0], c2[1], c2[2], c2[3])
       f4('uBeam', s.beam, s.beamW, s.beamX, s.beamDrop); f4('uP', ps * 2, s.dust * (1 - s.swallow), s.bokeh, s.glow); f4('uPaper', s.px, s.py, s.pw, s.ph)
-      gl.uniform1f(p.u('uT'), t)
+      gl.uniform1f(p.u('uT'), uT)
       gl.bindVertexArray(this.dustVao)
       gl.drawArrays(gl.POINTS, 0, this.nDust)
     }

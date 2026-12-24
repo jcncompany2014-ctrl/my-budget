@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Ghost, Head, Lamp, useLeave, useScene, world } from '../ui/stage'
 import { say, sound } from '../audio/sound'
-import { config } from '../config'
+import { SHOWCASE, config } from '../config'
 import { LENS, cameraMessage, openCamera, openDemo, type Pose, type Tracker } from '../lib/tracker'
-import { medianMetrics, type FaceMetrics } from '../lib/face'
+import { dropLandmarker, medianMetrics, type FaceMetrics } from '../lib/face'
 import { clamp, ease, lerp, smooth } from '../world/math'
 
 export interface ScanResult { metrics: FaceMetrics; unit: Float32Array; portrait: string }
@@ -21,13 +21,13 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
   const [tryN, setTry] = useState(0)
   const [forceDemo, setForceDemo] = useState(false)
   const over = useRef<HTMLCanvasElement>(null)
-  const { out, leave } = useLeave()
+  const { out, leave, busy } = useLeave()
   const demo = config.demo || forceDemo
 
   useScene(() => { world.lampsOff(0.3); lensStage() })
 
   useEffect(() => {
-    const w = world
+    const w = world, cv = over.current
     let tr: Tracker | null = null, dead = false
     let ph: Phase = 'open'
     let okFor = 0, softFor = 0, t0 = 0, prev = w.time, scanned = 0, lostFor = 0, hudAt = 0, nSum = 0
@@ -61,8 +61,18 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
     const tick = (t: number) => {
       const dt = Math.min(0.1, t - prev)
       prev = t
+      // 화면을 떠나는 중이면 다음 장면의 상태를 건드리지 않는다
+      if (busy.current) return
       if (!tr || ph === 'open' || ph === 'error' || ph === 'done') { if (ph === 'done') overlay(over.current, pose, ph, 1, t - t0); return }
-      const p = ph === 'measure' && pose && t - t0 > 0.05 && tr.demo === false ? tr.read(t) ?? pose : tr.read(t)
+      let p: Pose | null
+      try { p = tr.read(t) ?? (ph === 'measure' ? pose : null) } catch (e) {
+        console.error('[tracker]', e)
+        tr.stop(); tr = null
+        dropLandmarker(); w.setVideo(null)
+        w.to({ apOpen: 0, scan: 0, past: 0, amber: 0, lat: 0, video: 0, ink: 0 }, 0.5)
+        setErr('형상 판독기가 잠시 멈췄습니다'); go('error')
+        return
+      }
       if (p) {
         pose = p
         w.setFace(p.unit)
@@ -130,8 +140,8 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
       overlay(over.current, pose, ph, scanned, t - t0)
     }
     w.ticks.add(tick)
-    return () => { dead = true; w.ticks.delete(tick); cancels.forEach((c) => c()); tr?.stop(); if (!w.still) w.setVideo(null); overlay(over.current, null, 'open', 0, 0) }
-  }, [tryN, demo])
+    return () => { dead = true; w.ticks.delete(tick); cancels.forEach((c) => c()); tr?.stop(); if (!w.still) w.setVideo(null); w.to({ scan: 0, past: 0, amber: 0, lat: 0, tick: 0 }, 0.3); overlay(cv, null, 'open', 0, 0) }
+  }, [tryN, demo, busy])
 
   const next = () => result && (sound.paper(), leave(1.2, () => onNext(result), () => {
     result.portrait = world.capture(LENS.x, LENS.y, LENS.r - 14)
@@ -182,7 +192,7 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
         {phase === 'done' ? (
           <><Ghost onPress={() => setTry((n) => n + 1)}>다시 담기</Ghost><Lamp i={2} glow={0.95} className="cta" onPress={next}>문진으로</Lamp></>
         ) : phase === 'error' ? (
-          <><Ghost onPress={() => { setTry((n) => n + 1) }}>다시 시도</Ghost><Ghost onPress={() => setForceDemo(true)}>시연 얼굴로 보기</Ghost><Lamp i={2} glow={0.95} className="cta" onPress={() => leave(1, onSkip, toScroll)}>문진만 하기</Lamp></>
+          <><Ghost onPress={() => { setTry((n) => n + 1) }}>다시 시도</Ghost>{SHOWCASE && <Ghost onPress={() => { config.demo = true; setForceDemo(true) }}>시연 얼굴로 보기</Ghost>}<Lamp i={2} glow={0.95} className="cta" onPress={() => leave(1, onSkip, toScroll)}>문진만 하기</Lamp></>
         ) : (
           <><Ghost onPress={() => leave(0.6, onBack)}>이전</Ghost><Ghost onPress={() => leave(1, onSkip, toScroll)}>촬영 건너뛰기</Ghost></>
         )}
