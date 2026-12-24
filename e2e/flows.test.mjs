@@ -4,7 +4,7 @@
 //   npm run build && npm run e2e
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { ACC, clean, inWorker, newPhone, open, TX } from './app.mjs';
+import { ACC, clean, newPhone, open, TX } from './app.mjs';
 import { sleep } from './browser.mjs';
 import { NOW, seed } from './seed.mjs';
 
@@ -233,7 +233,7 @@ describe('아침 알림', () => {
     assert.deepEqual(await shown(), [['내일 84만원 나가요', '카드값 84만', '/holds']]);
 
     // What the worker does on a tap.
-    await inWorker((href) => self.openScreen(href), '/holds');
+    await p.inWorker((href) => self.openScreen(href), '/holds');
     await p.waitFor('올해 참은 돈');
     assert.equal(await p.path(), '/holds');
     // Moved inside the open app, not loaded anew.

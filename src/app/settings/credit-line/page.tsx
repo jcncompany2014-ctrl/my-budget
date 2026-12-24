@@ -9,6 +9,7 @@ import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import DecimalInput from '@/components/ui/DecimalInput';
 import EmptyState from '@/components/ui/EmptyState';
+import Field from '@/components/ui/Field';
 import Hero from '@/components/ui/Hero';
 import { IconDisplay, IconPicker } from '@/components/ui/IconPicker';
 import Sheet from '@/components/ui/Sheet';
@@ -332,7 +333,7 @@ function Editor({
         />
       </Field>
 
-      <Field label="이름 *">
+      <Field label="이름" required>
         <input
           value={draft.name}
           onChange={(e) => setDraft({ ...draft, name: e.target.value })}
@@ -363,7 +364,7 @@ function Editor({
       </Field>
 
       <div className="grid grid-cols-2 gap-2">
-        <Field label="한도 *">
+        <Field label="한도" required>
           <WonInput
             value={draft.limit || ''}
             onValue={(v) => setDraft({ ...draft, limit: Number(v) })}
@@ -574,24 +575,6 @@ function Editor({
         </button>
       </div>
     </Sheet>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="mb-3">
-      <label
-        className="mb-1.5 block"
-        style={{
-          color: 'var(--color-text-2)',
-          fontSize: 'var(--text-sm)',
-          fontWeight: 500,
-        }}
-      >
-        {label}
-      </label>
-      {children}
-    </div>
   );
 }
 

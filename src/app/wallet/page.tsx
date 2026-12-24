@@ -819,7 +819,7 @@ function CardRow({
   const note = waiting
     ? '결제 계좌를 다시 골라 주세요'
     : bill
-      ? `${md(bill.payDate)} 결제${bill.closed ? ' ' : ' · 지금 '}${fmt(bill.amount)}원${
+      ? `${md(bill.payDate)} ${bill.closed ? '결제' : '지금까지'} ${fmt(bill.amount)}원${
           bill.installmentLeft > 0 ? ` · 남은 할부 ${fmtShort(bill.installmentLeft)}` : ''
         }`
       : undefined;
@@ -918,8 +918,11 @@ function CreditLineRow({ line, waiting }: { line: LineOfCredit; waiting: boolean
           {missing && <Chip>조건 미입력</Chip>}
         </p>
         <p className="tnum break-keep" style={subStyle}>
-          {line.bank ? `${line.bank} · ` : ''}한도 {fmtShort(line.limit)}
-          {!missing && interest > 0 ? ` · 월 이자 ${approx(interest)}` : ''}
+          <Dotted
+            text={`${line.bank ? `${line.bank} · ` : ''}한도 ${fmtShort(line.limit)}${
+              !missing && interest > 0 ? ` · 월 이자 ${approx(interest)}` : ''
+            }`}
+          />
         </p>
         {waiting && (
           <p className="truncate" style={warnStyle}>

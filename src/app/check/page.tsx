@@ -12,6 +12,7 @@ import Money from '@/components/Money';
 import { SkeletonHome } from '@/components/Skeleton';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
+import Dotted from '@/components/ui/Dotted';
 import FactRows from '@/components/ui/FactRows';
 import WonInput from '@/components/ui/WonInput';
 import { useAllAccounts } from '@/lib/accounts';
@@ -642,7 +643,7 @@ function StepHead({ n, title, right }: { n: number; title: string; right?: strin
       <span
         className="tnum flex h-5 w-5 items-center justify-center rounded-full"
         style={{
-          background: 'var(--color-gray-100)',
+          background: 'var(--color-card)',
           color: 'var(--color-text-2)',
           fontSize: 'var(--text-xxs)',
           fontWeight: 700,
@@ -1102,10 +1103,10 @@ function Review({
                 {lines[item.key].map((line, j) => (
                   <p
                     key={j}
-                    className="tnum truncate"
+                    className="tnum break-keep"
                     style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
                   >
-                    {line}
+                    <Dotted text={line} />
                   </p>
                 ))}
               </div>

@@ -20,6 +20,7 @@ import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import EmptyState from '@/components/ui/EmptyState';
+import Field from '@/components/ui/Field';
 import Sheet from '@/components/ui/Sheet';
 import WonInput from '@/components/ui/WonInput';
 import { isLocked, offersTarget } from '@/lib/account-kinds';
@@ -1069,26 +1070,6 @@ function QuickPick({
           );
         })}
       </div>
-    </div>
-  );
-}
-
-function Field({
-  label,
-  required,
-  children,
-}: {
-  label: string;
-  required?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="mb-3">
-      <label className="mb-1.5 block text-sm font-medium" style={{ color: 'var(--color-text-2)' }}>
-        {label}
-        {required && <span style={{ color: 'var(--color-danger-ink)' }}> *</span>}
-      </label>
-      {children}
     </div>
   );
 }

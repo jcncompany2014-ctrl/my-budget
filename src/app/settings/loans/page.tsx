@@ -8,6 +8,7 @@ import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import DecimalInput from '@/components/ui/DecimalInput';
 import EmptyState from '@/components/ui/EmptyState';
+import Field from '@/components/ui/Field';
 import Hero from '@/components/ui/Hero';
 import { IconDisplay, IconPicker } from '@/components/ui/IconPicker';
 import Sheet from '@/components/ui/Sheet';
@@ -362,7 +363,7 @@ function LoanEditor({
         />
       </Field>
 
-      <Field label="이름 *">
+      <Field label="이름" required>
         <input
           value={draft.name}
           onChange={(e) => setDraft({ ...draft, name: e.target.value })}
@@ -410,7 +411,7 @@ function LoanEditor({
       )}
 
       <div className="grid grid-cols-2 gap-2">
-        <Field label="원금 *">
+        <Field label="원금" required>
           <NumInput
             value={draft.principal}
             // 잔액 follows 원금 until it is given its own value.
@@ -848,24 +849,6 @@ function ScheduleTable({ loan }: { loan: Loan }) {
           {all ? '접기' : `전체 ${rows.length}회`}
         </button>
       )}
-    </div>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="mb-3">
-      <label
-        className="mb-1.5 block"
-        style={{
-          color: 'var(--color-text-2)',
-          fontSize: 'var(--text-sm)',
-          fontWeight: 500,
-        }}
-      >
-        {label}
-      </label>
-      {children}
     </div>
   );
 }

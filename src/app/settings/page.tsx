@@ -401,11 +401,15 @@ export default function SettingsPage() {
               icon={Bell}
               label="아침 알림"
               subtitle={
-                !push.on
-                  ? '꺼짐'
-                  : push.next
-                    ? `다음 ${slashDay(push.next.day)} · ${push.next.title}`
-                    : '예정된 알림 없음'
+                pushBusy
+                  ? push.on
+                    ? '끄는 중'
+                    : '켜는 중'
+                  : !push.on
+                    ? '꺼짐'
+                    : push.next
+                      ? `다음 ${slashDay(push.next.day)} · ${push.next.title}`
+                      : '예정된 알림 없음'
               }
               right={<MiniSwitch on={!!push.on} />}
               onClick={() => void togglePush()}

@@ -7,6 +7,7 @@ import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import EmptyState from '@/components/ui/EmptyState';
+import Field from '@/components/ui/Field';
 import Hero from '@/components/ui/Hero';
 import InitialAvatar from '@/components/ui/InitialAvatar';
 import Sheet from '@/components/ui/Sheet';
@@ -187,7 +188,7 @@ function Editor({
         {isNew ? '직원 추가' : '직원 편집'}
       </h2>
 
-      <Field label="이름 *">
+      <Field label="이름" required>
         <Text
           value={draft.name}
           onChange={(v) => setDraft({ ...draft, name: v })}
@@ -259,19 +260,6 @@ function Editor({
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="mb-3">
-      <label
-        className="mb-1.5 block"
-        style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
-      >
-        {label}
-      </label>
-      {children}
-    </div>
-  );
-}
 function Text({
   value,
   onChange,

@@ -68,7 +68,7 @@ export default function CashflowPage() {
     <>
       <TopBar back title="현금흐름" />
 
-      <Section topGap={4} bottomGap={4}>
+      <Section topGap={4} bottomGap={12}>
         <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
           <BufferSummary forecast={forecast} buffer={buffer} />
           {forecast.accounts.length > 0 && (

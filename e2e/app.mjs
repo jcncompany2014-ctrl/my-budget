@@ -55,9 +55,6 @@ export const TX = 'asset/transactions/v2';
 /** A phone with nothing in the app yet. */
 export const newPhone = (opts) => browser.newPage({ origin, now: NOW, ...opts });
 
-/** Runs `fn` in the app's service worker. */
-export const inWorker = (fn, ...args) => browser.inWorker(origin, fn, ...args);
-
 /** The app opened at `path` with the seed (and `more`) saved. */
 export async function open(path, { more = {}, now = NOW, ...opts } = {}) {
   const page = await newPhone({ now, ...opts });

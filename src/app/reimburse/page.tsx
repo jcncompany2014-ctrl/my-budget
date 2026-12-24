@@ -12,6 +12,7 @@ import Hero from '@/components/ui/Hero';
 import Sheet from '@/components/ui/Sheet';
 import WonInput from '@/components/ui/WonInput';
 import { useAllAccounts } from '@/lib/accounts';
+import { slashDay } from '@/lib/dates';
 import { fmt, fmtShort } from '@/lib/format';
 import { useLoans } from '@/lib/loans';
 import {
@@ -96,9 +97,7 @@ export default function ReimbursePage() {
   // What is lent, by the business screens' rule: the 사업자 대여금 — or, with no
   // such account at all, the 대표 차입금 itself (its repayment makes the account).
   const lentOnLoan = !receivable && !!ownerLoan && !accounts.some(isOwnerLoanReceivable);
-  const dueLabel = ownerLoan?.dueDate
-    ? `만기 ${ownerLoan.dueDate.slice(0, 10).replace(/-/g, '/')}`
-    : '';
+  const dueLabel = ownerLoan?.dueDate ? `만기 ${slashDay(ownerLoan.dueDate.slice(0, 10))}` : '';
   const loanLine = receivable
     ? ownerLoan
       ? [`${ownerLoan.name} 남은 ${fmtShort(ownerLoan.remaining)}`, dueLabel]

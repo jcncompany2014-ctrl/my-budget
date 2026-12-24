@@ -11,6 +11,7 @@ import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import DecimalInput from '@/components/ui/DecimalInput';
 import EmptyState from '@/components/ui/EmptyState';
+import Field from '@/components/ui/Field';
 import Sheet from '@/components/ui/Sheet';
 import WonInput from '@/components/ui/WonInput';
 import { updateAccount, useAccounts } from '@/lib/accounts';
@@ -47,15 +48,6 @@ const KIND_LABEL: Record<Investment['kind'], string> = {
 /** Offered for a new holding; any other currency only once a holding already uses it. */
 const BASE_CURRENCIES: Currency[] = ['KRW', 'USD', 'JPY'];
 const ALL_CURRENCIES: Currency[] = ['KRW', 'USD', 'JPY', 'USDT', 'EUR', 'CNY', 'HKD'];
-const CURRENCY_LABEL: Record<Currency, string> = {
-  KRW: '원 (KRW)',
-  USD: '달러 (USD)',
-  JPY: '엔 (JPY)',
-  USDT: '테더 (USDT)',
-  EUR: '유로 (EUR)',
-  CNY: '위안 (CNY)',
-  HKD: '홍콩달러 (HKD)',
-};
 
 /** Fund and other holdings have no live quote: their value is typed. */
 const isManualKind = (kind: Investment['kind']) => kind === 'fund' || kind === 'other';
@@ -581,7 +573,7 @@ function Editor({
         {isNew ? '투자 추가' : '투자 편집'}
       </h2>
 
-      <Field label="종목명 *">
+      <Field label="종목명" required>
         <input
           value={draft.name}
           onChange={(e) => setDraft({ ...draft, name: e.target.value })}
@@ -652,18 +644,16 @@ function Editor({
             );
           })}
         </div>
-        <p className="mt-1.5" style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}>
-          {CURRENCY_LABEL[productCcy]}
-          {productCcy !== 'KRW' && (
-            <span className="tnum">
-              {' '}
-              ·{' '}
-              {fxRate
-                ? `1 ${productCcy} ≈ ${Math.round(fxRate).toLocaleString('ko-KR')}원`
-                : '환율 대기'}
-            </span>
-          )}
-        </p>
+        {productCcy !== 'KRW' && (
+          <p
+            className="tnum mt-1.5"
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
+          >
+            {fxRate
+              ? `1 ${productCcy} ≈ ${Math.round(fxRate).toLocaleString('ko-KR')}원`
+              : '환율 대기'}
+          </p>
+        )}
       </Field>
 
       <Field
@@ -884,7 +874,7 @@ function Editor({
       )}
 
       {!auto && (
-        <Field label="현재 평가액 (KRW) *">
+        <Field label="현재 평가액 (KRW)" required>
           <WonInput
             value={draft.currentValue}
             onValue={(v) => setDraft({ ...draft, currentValue: Number(v) })}
@@ -999,20 +989,6 @@ function Editor({
         </button>
       </div>
     </Sheet>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="mb-3">
-      <label
-        className="mb-1.5 block"
-        style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
-      >
-        {label}
-      </label>
-      {children}
-    </div>
   );
 }
 

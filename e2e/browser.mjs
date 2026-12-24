@@ -99,33 +99,39 @@ export async function launch() {
         (fn) => listeners.set(sessionId, fn),
         opts,
       );
+      /** Runs `fn` in this page's own service worker: every other page has one too. */
+      page.inWorker = async (fn, ...args) => {
+        const { targetInfos } = await send('Target.getTargets');
+        const mine = targetInfos.find((t) => t.targetId === targetId);
+        const worker = targetInfos.find(
+          (t) =>
+            t.type === 'service_worker' &&
+            t.url.startsWith(opts.origin) &&
+            t.browserContextId === mine.browserContextId,
+        );
+        if (!worker) throw new Error('No service worker is running');
+        const at = await send('Target.attachToTarget', {
+          targetId: worker.targetId,
+          flatten: true,
+        });
+        const r = await send(
+          'Runtime.evaluate',
+          {
+            expression: `(${fn})(...${JSON.stringify(args)})`,
+            awaitPromise: true,
+            returnByValue: true,
+          },
+          at.sessionId,
+        );
+        await send('Target.detachFromTarget', { sessionId: at.sessionId });
+        if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description);
+        return r.result.value;
+      };
       page.close = () => {
         listeners.delete(sessionId);
         return send('Target.closeTarget', { targetId });
       };
       return page;
-    },
-    /** Runs `fn` inside the app's service worker. */
-    async inWorker(origin, fn, ...args) {
-      const { targetInfos } = await send('Target.getTargets');
-      const t = targetInfos.find((x) => x.type === 'service_worker' && x.url.startsWith(origin));
-      if (!t) throw new Error('No service worker is running');
-      const { sessionId } = await send('Target.attachToTarget', {
-        targetId: t.targetId,
-        flatten: true,
-      });
-      const r = await send(
-        'Runtime.evaluate',
-        {
-          expression: `(${fn})(...${JSON.stringify(args)})`,
-          awaitPromise: true,
-          returnByValue: true,
-        },
-        sessionId,
-      );
-      await send('Target.detachFromTarget', { sessionId });
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description);
-      return r.result.value;
     },
     async close() {
       const gone = new Promise((r) => child.once('exit', r));

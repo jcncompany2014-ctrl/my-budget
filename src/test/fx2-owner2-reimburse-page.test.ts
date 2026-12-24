@@ -76,7 +76,7 @@ describe('/reimburse — the 대표 차입금', () => {
     const html = await render();
     expect(html).toContain('3,000,000원');
     expect(html).toMatch(/>대여금<\/p><p[^>]*>3,000,000원</);
-    expect(html).toContain('만기 2027/06/30');
+    expect(html).toContain('만기 27/6/30');
     expect(html).toContain('대여금 돌려받기');
   });
 
@@ -92,7 +92,7 @@ describe('/reimburse — the 대표 차입금', () => {
     data.loans = [ownerLoan];
     const html = await render();
     expect(html).toContain('2,000,000원');
-    expect(html).toContain('대표 차입금 남은 300만 · 만기 2027/06/30');
+    expect(html).toContain('대표 차입금 남은 300만 · 만기 27/6/30');
   });
 
   it('a 사업자 대여금 paid off keeps the loan out of the count — one sum, never both', async () => {
