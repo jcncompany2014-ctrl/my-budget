@@ -11,6 +11,9 @@ const SCALE = [146.83, 164.81, 196, 220, 246.94, 293.66, 329.63, 392, 440, 493.8
 /** 문항마다 머무는 줄(열두 번 답하면 한 장단이 맺힌다). 고른 답이 한두 줄 위아래로 비킨다 */
 const TUNE = [3, 5, 4, 2, 3, 6, 5, 7, 5, 4, 3, 1, 2, 4, 5, 3, 2, 0]
 
+/** 답을 음으로: 문진에서 울린 것과 같은 줄이다(답하지 않은 자리는 null) */
+export const tuneOf = (ids: string[], answers: Record<string, number>) => ids.map((id, q) => (answers[id] == null ? null : TUNE[q % TUNE.length] + [0, 2, -1, 1][answers[id] % 4]))
+
 export class Sound {
   private c: BaseAudioContext | null = null
   /** 미리 굽는 악보(영상 제작·점검용)에서 지금 시각을 옮긴다 */
@@ -23,6 +26,10 @@ export class Sound {
   private drone: GainNode | null = null
   private noise!: AudioBuffer
   volume = 0.7
+  /** 방문자가 고른 크기(0 작게 · 1 보통 · 2 크게). 다음 사람에게는 이어지지 않는다 */
+  level = 1
+  get gain() { return Math.min(1, this.volume * [0.45, 1, 1.6][this.level]) }
+  setLevel(n: number) { this.level = Math.max(0, Math.min(2, n)); this.setVolume(this.volume) }
 
   /** 소리 장치가 열려 있다 */
   get running() { return this.c?.state === 'running' }
@@ -32,7 +39,7 @@ export class Sound {
       const c = offline ?? new AudioContext()
       this.c = c
       this.out = c.createGain()
-      this.out.gain.value = this.volume
+      this.out.gain.value = this.gain
       const lim = c.createDynamicsCompressor()
       lim.threshold.value = -14; lim.ratio.value = 5; lim.knee.value = 12; lim.attack.value = 0.004; lim.release.value = 0.22
       this.out.connect(lim).connect(c.destination)
@@ -52,7 +59,7 @@ export class Sound {
       }
     } catch { this.c = null }
   }
-  setVolume(v: number) { this.volume = v; if (this.c) this.out.gain.setTargetAtTime(v, this.c.currentTime, 0.1) }
+  setVolume(v: number) { this.volume = v; if (this.c) this.out.gain.setTargetAtTime(this.gain, this.c.currentTime, 0.1) }
 
   private env(g0: number, at: number, dec: number, delay = 0, send = 0.5) {
     const c = this.c!, g = c.createGain(), t = this.now + delay
@@ -151,6 +158,18 @@ export class Sound {
     const n = this.tune.filter((x) => x != null)
     n.forEach((i, q) => { const u = q / Math.max(1, n.length - 1); this.pluck(i, 0.5 + 0.3 * u, span * (1 - (1 - u) ** 1.35), 0.3) })
   }
+  /** 판독서와 휴대폰에서 그 가락을 다시 뜯는다. 누르는 순간에만 부른다(자동재생 정책) */
+  replay(notes: (number | null)[], onNote: (q: number) => void, step = 0.42): () => void {
+    this.unlock()
+    const ids: number[] = []
+    let k = 0
+    notes.forEach((i, q) => {
+      if (i == null) return
+      ids.push(window.setTimeout(() => { this.pluck(i, 0.8, 0, q === notes.length - 1 ? 1 : 0.35); onNote(q) }, 120 + k++ * step * 1000))
+    })
+    ids.push(window.setTimeout(() => onNote(-1), 120 + (k * step + 1.2) * 1000))
+    return () => ids.forEach((x) => window.clearTimeout(x))
+  }
   /** 징: 낮게 울리며 천천히 부풀었다 가라앉는다 */
   gong(k = 1, delay = 0) {
     for (const [r, a, at, d] of [[1, 0.2, 0.05, 6], [1.005, 0.13, 0.12, 5.4], [1.52, 0.085, 0.2, 4.2], [2.03, 0.07, 0.3, 3.6], [2.71, 0.045, 0.24, 2.6], [3.6, 0.03, 0.16, 1.8], [5.1, 0.016, 0.06, 1]]) this.osc(98 * r * 1.02, a * k, at, d, { to: 98 * r, delay, send: 0.7 })
@@ -159,6 +178,8 @@ export class Sound {
   /** 먹방울 */
   drop(k = 1) { this.osc(1150, 0.34 * k, 0.004, 0.16, { to: 330, send: 0.9 }); this.osc(520, 0.2 * k, 0.006, 0.3, { to: 210, delay: 0.035, send: 1 }); this.hiss(0.05 * k, 0.003, 0.1, 2400, 1.2) }
   tap() { this.osc(760, 0.17, 0.003, 0.1, { to: 420, send: 0.5 }); this.hiss(0.06, 0.002, 0.045, 3200, 1) }
+  /** 윤도가 한 칸 돌아가는 소리 */
+  ratchet() { for (const [t, g] of [[0, 0.5], [0.09, 0.75], [0.2, 1]] as const) { this.hiss(0.1 * g, 0.001, 0.018, 3100, 4, { delay: t, send: 0.08 }); this.osc(760, 0.05 * g, 0.001, 0.03, { delay: t, to: 520, send: 0.1 }) } this.osc(98, 0.09, 0.004, 0.16, { delay: 0.2, send: 0.2 }) }
   tick() { this.hiss(0.12, 0.001, 0.02, 4200, 3, { send: 0.1 }); this.osc(1900, 0.045, 0.001, 0.025, { send: 0.1 }) }
   /** 낙관 */
   seal() { this.osc(96, 0.7, 0.004, 0.34, { to: 44, send: 0.6 }); this.osc(190, 0.22, 0.002, 0.12, { to: 90 }); this.hiss(0.2, 0.002, 0.09, 900, 0.7, { type: 'lowpass' }); this.hiss(0.05, 0.02, 0.3, 2600, 0.8, { delay: 0.16 }) }
@@ -181,16 +202,32 @@ export const sound = new Sound()
  */
 const voice = () => { try { return speechSynthesis.getVoices().find((x) => x.localService && x.lang.startsWith('ko')) } catch { return undefined } }
 export const hasVoice = () => !!voice()
-let voiceOn = false
-export const setVoice = (on: boolean) => { voiceOn = on; if (!on) try { speechSynthesis.cancel() } catch { /* 음성 합성이 없는 기기 */ } }
-export function say(text: string) {
+let voiceOn = false, turn = 0
+let heard: string[] = []
+export const setVoice = (on: boolean) => { voiceOn = on; if (!on) hush() }
+/** 말을 멈춘다 */
+export function hush() { turn++; try { speechSynthesis.cancel() } catch { /* 음성 합성이 없는 기기 */ } }
+/** 차례로 읽는다. 한 대목이 시작될 때마다 at(i)를 부른다 */
+export function read(parts: string[], at?: (i: number) => void, done?: () => void) {
+  heard = parts
   const v = voiceOn ? voice() : undefined
   if (!v) return
-  try {
-    speechSynthesis.cancel()
-    const u = new SpeechSynthesisUtterance(text)
-    u.lang = 'ko-KR'; u.rate = 0.95
-    u.voice = v
-    speechSynthesis.speak(u)
-  } catch { /* 음성 합성이 없는 기기 */ }
+  hush()
+  const mine = turn
+  const next = (i: number) => {
+    if (mine !== turn) return
+    if (i >= parts.length) { done?.(); return }
+    try {
+      const u = new SpeechSynthesisUtterance(parts[i])
+      u.lang = 'ko-KR'; u.rate = 0.92; u.voice = v
+      u.volume = sound.volume < 0.05 ? 0 : Math.min(1, (0.45 + 0.55 * sound.volume) * [0.5, 0.85, 1.25][sound.level])
+      u.onstart = () => { if (mine === turn) at?.(i) }
+      u.onend = u.onerror = () => next(i + 1)
+      speechSynthesis.speak(u)
+    } catch { /* 음성 합성이 없는 기기 */ }
+  }
+  next(0)
 }
+export const say = (text: string) => read([text])
+/** 방금 한 안내를 다시 들려준다 */
+export const sayAgain = () => { if (heard.length) read(heard) }

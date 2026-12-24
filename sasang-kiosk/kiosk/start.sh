@@ -22,6 +22,7 @@ case "$BROWSER" in *chromium*) [ -x /snap/bin/chromium ] && PROFILE="$HOME/snap/
 mkdir -p "$PROFILE"
 pkill -f -- "--user-data-dir=$PROFILE " 2>/dev/null && sleep 1
 
+serve() {
 if command -v node >/dev/null; then node serve.mjs "$PORT" "$ROOT" 9>&- & else
   python3 - "$PORT" "$ROOT" 9>&- <<'P' &
 import http.server, sys
@@ -30,7 +31,9 @@ H.extensions_map.update({'.wasm': 'application/wasm', '.js': 'text/javascript', 
 http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), lambda *a: H(*a, directory=sys.argv[2])).serve_forever()
 P
 fi
-SERVER=$!; CHILD=""; echo $SERVER > "$STATE/server"
+  SERVER=$!; echo $SERVER > "$STATE/server"
+}
+serve; CHILD=""
 trap 'kill $SERVER ${CHILD:+$CHILD} 2>/dev/null; rm -rf "$STATE"' EXIT
 trap 'exit 0' INT TERM
 for _ in $(seq 40); do curl -fs -o /dev/null "http://127.0.0.1:$PORT/" && break; sleep 0.25; done
@@ -41,10 +44,13 @@ command -v xset >/dev/null && [ -n "${DISPLAY:-}" ] && xset s off -dpms s noblan
 NAP=3
 while [ ! -f "$STATE/stop" ]; do
   T0=$SECONDS
-  "$BROWSER" --kiosk --user-data-dir="$PROFILE" --no-first-run --no-default-browser-check --noerrdialogs --disable-session-crashed-bubble \
+  "$BROWSER" --kiosk --user-data-dir="$PROFILE" --no-first-run --no-default-browser-check --noerrdialogs --disable-session-crashed-bubble --hide-crash-restore-bubble \
     --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required --disable-pinch --overscroll-history-navigation=0 --disable-background-networking --disable-component-update --disable-sync \
     --disable-features=Translate --password-store=basic --ignore-gpu-blocklist ${EXTRA_FLAGS:-} "http://localhost:$PORT/${QUERY:-}" 9>&- &
-  CHILD=$!; wait $CHILD; CHILD=""
+  CHILD=$!
+  # 브라우저를 지켜보며, 서버가 죽었으면 되살린다
+  while kill -0 $CHILD 2>/dev/null; do kill -0 $SERVER 2>/dev/null || serve; sleep 5 & N=$!; wait -n $CHILD $N 2>/dev/null || wait $N; kill $N 2>/dev/null; done
+  CHILD=""
   # 열리자마자 닫히기를 되풀이하면 점점 천천히 연다
   if [ $((SECONDS - T0)) -lt 10 ]; then NAP=$((NAP * 2 > 60 ? 60 : NAP * 2)); else NAP=3; fi
   [ -f "$STATE/stop" ] || { echo "브라우저가 닫혀 ${NAP}초 뒤 다시 엽니다."; sleep "$NAP" & wait $!; }

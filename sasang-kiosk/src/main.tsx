@@ -3,16 +3,18 @@ import './fonts.ts'
 import './styles/app.css'
 import './styles/report.css'
 import App from './App.tsx'
-import ShareView from './ShareView.tsx'
+import ShareView, { ShareBroken } from './ShareView.tsx'
+import { slowPress } from './ui/press.ts'
 import { unpack } from './lib/share.ts'
 
 const root = createRoot(document.getElementById('root')!)
-const shared = location.hash.startsWith('#r-') ? unpack(decodeURIComponent(location.hash.slice(3))) : null
-if (shared) {
+const link = location.hash.startsWith('#r-'), shared = link ? unpack(location.hash.slice(3)) : null
+if (link) {
   document.documentElement.classList.add('is-share')
   document.getElementById('boot')?.remove()
-  root.render(<ShareView data={shared} />)
+  root.render(shared ? <ShareView data={shared} /> : <ShareBroken />)
 } else {
+  slowPress()
   // 키오스크: 우클릭·핀치줌·끌어 새로고침 방지
   window.addEventListener('contextmenu', (e) => e.preventDefault())
   document.addEventListener('gesturestart', (e) => e.preventDefault())

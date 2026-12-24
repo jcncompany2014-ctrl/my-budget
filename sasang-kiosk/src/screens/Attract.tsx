@@ -17,7 +17,9 @@ const LOOP = 27
 
 export function Attract({ onStart }: { onStart: () => void }) {
   const [arch, setArch] = useState(-1)
-  const { out, leave } = useLeave()
+  /** 첫 먹 방울 속에서 이름이 켜진다 */
+  const [title, setTitle] = useState(false)
+  const { out, leave, busy } = useLeave()
   const loops = useRef(0)
   const [cam, setCam] = useState('')
 
@@ -33,17 +35,21 @@ export function Attract({ onStart }: { onStart: () => void }) {
     w.to({ floor: 1, floorY: 1462, room: 1, beamX: 540, beamW: 0.2, expo: 1, vig: 0.62, blur: 0, black: 0, bokeh: 1, dust: 1, bloom: 0.16 }, 1.8)
     w.to({ beam: 1, beamDrop: 0.25 }, 2.4, ease.inOut, 0.2)
     w.to({ glow: 1, swallow: 0 }, 2.8, ease.sine, 0.5)
+    const ember = w.s.spark > 0.1 // 작별 장면에서 불씨가 넘어왔다
+    if (ember) w.set({ sx: 540, sy: 770 })
     let name = () => {}
     const run = () => {
+      if (busy.current) return // 떠나는 중에는 새 바퀴를 시작하지 않는다
       const first = loops.current++ === 0
-      const s = first ? 2.6 : 0.4
+      const s = !first ? 0.4 : ember ? 1.5 : 2.6
       // 준비된 초상이 있으면 그 사람이, 없으면 메시 얼굴이 먹에서 맺힌다
       const pic = !!MODELS.m
       if (MODELS.m) w.hang(MODELS.m)
       w.set({ rev: 0, ink: 0, video: 0, fx: 540, fy: pic ? 776 : 792, fs: pic ? 196 : 236, fblur: 0, yaw: -0.24, pitch: 0, mSx: 1, mTp: 0, mSy: 1, zoom: 1 })
       w.to({ zoom: 1.035 }, LOOP - 2, ease.sine, s)
       cue(s, () => sound.drop(0.8))
-      w.bloomInk(540, 770, 245, { delay: s, dur: 3.6, dens: 1.05, out: 3.3, outDur: 2.0 })
+      w.bloomInk(540, 770, 330, { delay: s, dur: 3.2, dens: 2.3, core: 0.42, out: 3.3, outDur: 1.7 })
+      cue(s + 1.25, () => setTitle(true)); cue(s + 3.05, () => setTitle(false))
       // 번진 먹이 얼굴로 거두어진다
       w.portrait(1, 1.4, ease.sine, s + 2.5)
       w.to({ rev: 1 }, 3.2, ease.sine, s + 2.4)
@@ -102,6 +108,7 @@ export function Attract({ onStart }: { onStart: () => void }) {
     <button type="button" className={`screen attract ${out ? 'out' : ''}`} aria-label="화면을 터치하면 시작합니다"
       onClick={(e) => { const p = e.detail ? pointAt(e) : { x: 540, y: 1700 }; start(p.x, p.y) }}>
       <div className="at-top"><Seal chars="墨光" size={64} /><b>묵광</b><span>墨光</span></div>
+      {!out && <div className={`at-title ${title ? 'on' : ''}`} lang="zh-Hant" aria-hidden="true"><b>墨</b><b>光</b></div>}
       {arch >= 0 && !out && (
         <div className="at-arch" key={arch}>
           <Rise text={ARCH[arch].h} step={0.22} className="v" />

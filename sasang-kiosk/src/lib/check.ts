@@ -3,13 +3,12 @@ import { config } from '../config'
 import { hasVoice, sound } from '../audio/sound'
 import type { World } from '../world/world'
 import { cameraMessage } from './tracker'
+import { limit, openStream, shut, upright, wait } from './camera'
 import { getLandmarker } from './face'
 
 export type Level = 'ok' | 'warn' | 'bad'
 export interface Check { name: string; level: Level; value: string; tip?: string }
 
-const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
-const limit = <T,>(p: Promise<T>, ms: number) => Promise.race([p, wait(ms).then(() => { throw Object.assign(new Error('timeout'), { name: 'Timeout' }) })])
 
 /** 화면이 실제로 새로 그려지는 빠르기(Hz) */
 async function refresh(ms = 1200) {
@@ -34,18 +33,14 @@ async function speed(w: World): Promise<Check[]> {
   out.push({ name: '화면', level: innerHeight > innerWidth ? (hz >= 45 ? 'ok' : 'warn') : 'warn', value: `${Math.round(innerWidth * devicePixelRatio)}×${Math.round(innerHeight * devicePixelRatio)} · ${Math.round(hz)}Hz`, tip: innerHeight <= innerWidth ? '세로로 세운 화면(9:16)에 맞춰 만들었습니다. 화면 회전을 확인하세요.' : hz < 45 ? '화면 주사율이 낮거나 그리기가 밀리고 있습니다. 화면 설정에서 60Hz를 고르세요.' : undefined })
   return out
 }
-async function camera(): Promise<Check[]> {
+async function camera(alive: () => boolean): Promise<Check[]> {
   if (!isSecureContext || !navigator.mediaDevices?.getUserMedia) return [{ name: '카메라', level: 'bad', value: '이 주소에서는 카메라를 쓸 수 없습니다', tip: 'http://localhost 또는 https 주소로 열어야 합니다.' }]
   let s: MediaStream | null = null
   try {
-    const ask = navigator.mediaDevices.getUserMedia({ video: { ...(config.cameraId ? { deviceId: { exact: config.cameraId } } : { facingMode: 'user' }), width: { ideal: 1280 }, height: { ideal: 960 }, frameRate: { ideal: 30 } }, audio: false })
-    // 늦게 열린 카메라가 켜진 채 남지 않게 한다
-    let late = false
-    void ask.then((x) => { if (late) x.getTracks().forEach((t) => t.stop()) }, () => {})
-    s = await limit(ask, 12_000).catch((e) => { late = true; throw e })
-    const t = s.getVideoTracks()[0], v = document.createElement('video'), i = t.getSettings()
-    v.muted = true; v.playsInline = true; v.srcObject = s
-    await limit(v.play(), 6000)
+    const got = await openStream()
+    s = got.stream
+    if (!alive()) return []
+    const v = got.video, t = s.getVideoTracks()[0], i = t.getSettings()
     await wait(1200) // 노출이 자리 잡을 때까지
     const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true })!
     c.width = 48; c.height = 36; g.drawImage(v, 0, 0, 48, 36)
@@ -55,22 +50,31 @@ async function camera(): Promise<Check[]> {
     const small = v.videoWidth * v.videoHeight < 640 * 480, dark = lum < 45, glare = lum > 215
     const out: Check[] = [{ name: '카메라', level: small || dark || glare ? 'warn' : 'ok', value: `${v.videoWidth}×${v.videoHeight}${i.frameRate ? ` · 초당 ${Math.round(i.frameRate)}장` : ''}${t.label ? ` · ${t.label}` : ''}`, tip: dark ? '화면이 어둡습니다. 얼굴 앞쪽에 조명을 두세요.' : glare ? '빛이 너무 셉니다. 창을 등지지 않게 놓으세요.' : small ? '해상도가 낮습니다. HD 이상 카메라를 권합니다.' : undefined }]
     try {
-      const l = await limit(getLandmarker(), 25_000), t0 = performance.now(), n = 6
+      const l = await limit(getLandmarker(), 25_000), flat = document.createElement('canvas')
+      if (!alive()) return []
+      const look = (turn: number) => { const f = l.detectForVideo(turn ? upright(v, turn, flat) : v, performance.now()).faceLandmarks?.[0]; if (!f) return null; const w = turn % 180 ? v.videoHeight : v.videoWidth, h = turn % 180 ? v.videoWidth : v.videoHeight; return Math.abs(Math.atan2((f[263].y - f[33].y) * h, (f[263].x - f[33].x) * w)) * (180 / Math.PI) }
+      const n = 6, t0 = performance.now(), up = (a: number | null) => a !== null && a < 35
       let seen = 0
-      for (let k = 0; k < n; k++) { if (l.detectForVideo(v, performance.now()).faceLandmarks?.length) seen++; await wait(40) }
+      for (let k = 0; k < n; k++) { if (up(look(config.turn))) seen++; await wait(40) }
       const ms = (performance.now() - t0) / n - 40
-      out.push({ name: '얼굴 찾기', level: ms > 90 ? 'warn' : 'ok', value: `${seen ? '얼굴이 보입니다' : '준비됨(지금은 얼굴이 없습니다)'} · 한 번에 ${Math.max(1, Math.round(ms))}ms`, tip: ms > 90 ? '얼굴을 따라가는 속도가 느립니다. 다른 프로그램을 닫아 보세요.' : undefined })
+      // 바로 선 얼굴이 없으면 카메라가 누워 있는지 돌려 가며 찾아본다
+      let turn = -1
+      if (!seen) for (const a of [0, 90, 270, 180]) { if (a === config.turn) continue; let c = 0; for (let k = 0; k < 4; k++) { if (up(look(a))) c++; await wait(40) } if (c > 1) { turn = a; break } }
+      out.push(turn >= 0
+        ? { name: '얼굴 찾기', level: 'bad', value: '얼굴이 돌아가 보입니다', tip: `위의 '카메라 방향'을 ${turn ? `${turn}°` : '그대로'}로 바꾸고 다시 점검하세요.` }
+        : { name: '얼굴 찾기', level: ms > 90 || !seen ? 'warn' : 'ok', value: `${seen ? '얼굴이 보입니다' : '얼굴이 보이지 않습니다'} · 한 번에 ${Math.max(1, Math.round(ms))}ms`, tip: !seen ? '카메라 앞에 서서 다시 점검하세요. 서 있는데도 보이지 않으면 높이와 조명을 살펴보세요.' : ms > 90 ? '얼굴을 따라가는 속도가 느립니다. 다른 프로그램을 닫아 보세요.' : undefined })
+      flat.width = flat.height = 1
     } catch { out.push({ name: '얼굴 찾기', level: 'bad', value: '판독 모델을 열지 못했습니다', tip: '설치 폴더의 models 와 wasm 폴더가 빠지지 않았는지 확인하세요.' }) }
     v.srcObject = null
     return out
   } catch (e) {
-    return [{ name: '카메라', level: 'bad', value: (e as Error).name === 'Timeout' ? '카메라가 응답하지 않습니다' : cameraMessage(e), tip: '연결선을 다시 꽂고, 브라우저의 카메라 권한과 위에서 고른 카메라를 확인하세요. 카메라 없이도 문진만으로 판독할 수 있습니다.' }]
-  } finally { s?.getTracks().forEach((t) => t.stop()) }
+    return [{ name: '카메라', level: 'bad', value: cameraMessage(e), tip: '연결선을 다시 꽂고, 브라우저의 카메라 권한과 위에서 고른 카메라를 확인하세요. 카메라 없이도 문진만으로 판독할 수 있습니다.' }]
+  } finally { shut(s) }
 }
 function audio(): Check {
   sound.unlock(); sound.bell(330, 1); sound.bell(494, 0.7, 0.5)
   const on = sound.running
-  return { name: '소리', level: !on ? 'bad' : sound.volume < 0.05 ? 'warn' : 'ok', value: !on ? '소리 장치가 없습니다' : sound.volume < 0.05 ? '소리 크기가 0입니다' : `방금 종소리가 두 번 났습니다${hasVoice() ? ' · 한국어 음성 있음' : ''}`, tip: on ? '들리지 않으면 기기의 소리 크기와 스피커를 확인하세요.' : '스피커를 연결하고 다시 점검하세요. 소리 없이도 쓸 수 있습니다.' }
+  return { name: '소리', level: !on ? 'bad' : sound.volume < 0.05 ? 'warn' : 'ok', value: !on ? '소리 장치가 없습니다' : sound.volume < 0.05 ? '소리 크기가 0입니다' : `방금 종소리가 두 번 났습니다${hasVoice() ? ' · 한국어 음성 있음' : ' · 한국어 음성 없음'}`, tip: on ? '들리지 않으면 기기의 소리 크기와 스피커를 확인하세요.' : '스피커를 연결하고 다시 점검하세요. 소리 없이도 쓸 수 있습니다.' }
 }
 function input(): Check[] {
   let keep = true
@@ -81,12 +85,9 @@ function input(): Check[] {
   ]
 }
 
-/** 차례로 살피며 하나씩 알려 준다 */
-export async function runChecks(w: World, on: (c: Check[]) => void) {
-  const all: Check[] = [], add = (...c: Check[]) => { all.push(...c); on([...all]) }
-  add(graphics(w))
-  add(...await speed(w))
-  add(...await camera())
-  add(audio(), ...input())
+/** 차례로 살피며 하나씩 알려 준다. 창을 닫으면(alive=false) 거기서 멈춘다: 대기 화면에서 카메라가 켜지지 않게 */
+export async function runChecks(w: World, on: (c: Check[]) => void, alive: () => boolean) {
+  const all: Check[] = [], add = (...c: Check[]) => { if (alive()) { all.push(...c); on([...all]) } }
+  for (const f of [() => [graphics(w)], () => speed(w), () => camera(alive), () => [audio(), ...input()]] as (() => Check[] | Promise<Check[]>)[]) { if (!alive()) return all; add(...await f()) }
   return all
 }

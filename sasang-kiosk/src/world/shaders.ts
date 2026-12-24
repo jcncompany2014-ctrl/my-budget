@@ -76,7 +76,9 @@ uniform vec4 uRing;    // 세기, 반지름, 눈금 진행, 유리
 uniform vec4 uAp;      // 열림(0..1), 있음, 회전, _
 uniform vec4 uMag;     // x,y,r,세기
 uniform vec4 uMagB;    // 확대, 앰버, 초점, _
-uniform vec4 uRoll;    // 족자 축, 비단, _, _
+uniform vec4 uRoll;    // 족자 축, 비단, 감긴 길이(px), 감긴 정도(0..1)
+uniform vec4 uWeave;   // 세 가닥의 먹 실: 설문, 몸, 얼굴의 진행(0..1), 농도
+uniform vec3 uWeaveW;  // 세 가닥의 굵기(비중)
 uniform vec4 uSpark;   // x,y,크기,세기
 uniform vec4 uBlm[10]; uniform vec4 uBlmB[10]; uniform int uNB; // x,y,r,농도 / 진행,시드,진한중심,_
 uniform vec4 uRip[4];  // x,y,진행,세기
@@ -131,12 +133,14 @@ float blooms(vec2 p,vec4 n1,vec4 n2,float fT){
     vec4 b=uBlm[i], c=uBlmB[i]; float R=b.z*max(.001,c.x);
     vec2 q=p-b.xy; float l0=length(q); if(l0>R*1.7+30.) continue;
     vec4 nn=ns(p*.0017+c.y*.37);
-    float ds=l0+(nn.r-.5)*R*.62+(nn.g-.5)*R*.30+(n2.g-.5)*R*.16+(fT-.2)*R*.16;
-    float e=1.-smoothstep(R*.70,R,ds);
+    // 닥 섬유를 따라 가늘게 스민다
+    float an=atan(q.y,q.x); float fe=ns(vec2(an*.55+c.y,l0*.0009+c.y*.21)).b;
+    float ds=l0+(nn.r-.5)*R*.40+(nn.g-.5)*R*.14+(n2.g-.5)*R*.05-(fe-.5)*R*.24*smoothstep(.35,1.,l0/R)+(fT-.2)*R*.08;
+    float e=1.-smoothstep(R*.60,R,ds);
     float core=exp(-pow(ds/(R*.46),2.)*c.z);
-    float rim=exp(-pow((ds-R*.86)/(R*.055+2.),2.));
-    float grain=.72+.56*n2.g;
-    D+=b.w*(e*(.20+.80*core)+rim*.17)*grain;
+    float dry=smoothstep(.55,1.,c.x), rim=exp(-pow((ds-R*.90)/(R*.030+1.5),2.))*dry;
+    float grain=.84+.32*n2.g;
+    D+=b.w*(e*e*(.12+.96*core)+rim*.17)*grain;
   }
   return D;
 }
@@ -215,8 +219,9 @@ void main(){
   }
 
   /* ── 한지 ── */
-  vec2 fuv=p/820.; vec3 fb=texture(uFiber,fuv).rgb;
+  vec2 fuv=(p+vec2(0.,uRoll.z))/820.; vec3 fb=texture(uFiber,fuv).rgb;
   float inP=smoothstep(.9,-.9,d);
+  if(uRoll.z!=0.&&inP>.001){ vec2 pw=p+vec2(0.,uRoll.z); n1=ns(pw*.00061); n2=ns(pw*.0047); }
   if(inP>.001){
     vec2 q=(p-pc)/ph;
     float lan=exp(-(pow(q.x*.86,2.)+pow((q.y+.10)*.88,2.))*1.05);
@@ -252,6 +257,15 @@ void main(){
       vec4 k=inkAt(p+(ns(p*.0031).rg-.5)*un*un*22.,un*5.6+uFaceB.w);
       fI+=k.r*1.6*uInkP.x*a*(1.+.4*un)*(.88+.30*n2.g)*(1.-.25*fb.r); amb=stipple(p,k.g,1.)*uFaceB.y;
     }
+    // 판독: 답과 몸과 얼굴에서 내려온 먹 실이 한 점에 모인다
+    float bead=0.;
+    if(uWeave.w>.001&&p.y>470.&&p.y<1000.){
+      for(int i=0;i<3;i++){ float pr=uWeave[i]; if(pr<=0.) continue;
+        float x0=i==0?250.:(i==1?540.:830.), yt=mix(505.,960.,pr), u=clamp((p.y-505.)/455.,0.,1.), s3=u*u*(3.-2.*u), dx=6.*u*(1.-u)*(540.-x0)/455.;
+        float X=x0+(540.-x0)*s3+(ns(vec2(p.y*.0021,float(i)*.37+.1)).r-.5)*16.*(1.-u)*u*4.; float w=1.6+uWeaveW[i]*9.; w*=.72+.75*ns(vec2(p.y*.006,float(i)*.7)).g;
+        float dl=abs(p.x-X)/sqrt(1.+dx*dx), on=smoothstep(yt+2.,yt-10.,p.y)*smoothstep(500.,512.,p.y);
+        D+=(1.35*smoothstep(w,w*.35,dl+(fb.b-.12)*3.)+.16*exp(-dl/(w*2.6)))*on*uWeave.w;
+        float bx=x0+(540.-x0)*pow(clamp((yt-505.)/455.,0.,1.),2.)*(3.-2.*clamp((yt-505.)/455.,0.,1.)); bead+=exp(-length(p-vec2(bx,yt))/7.)*step(pr,.999)*uWeave.w; } }
     // 스캔: 지난 자리는 한지 불이 꺼지고 빛 부조로 깨어난다
     float past=uScan.z*(1.-smoothstep(uScan.x-3.,uScan.x+3.,p.y));
     float dk=past;
@@ -260,6 +274,7 @@ void main(){
     pcx*=1.+.13*fb.r-.19*fb.g-.10*(fb.b-.12);
     pcx*=exp(-D*vec3(2.75,2.84,2.92));
     pcx+=amberCol(amb*max(dk,1.-uScan.z))+vec3(.50,.66,.58)*lat*.42*max(dk,.35);
+    pcx+=vec3(1.,.62,.22)*bead*1.5;
     if(uScan.y>.001){
       float sd=p.y-uScan.x; float ed=smoothstep(ph.x*1.02,ph.x*.80,abs(p.x-pc.x));
       pcx+=vec3(1.,.70,.34)*uScan.y*ed*(exp(-abs(sd)/2.0)*1.25+exp(-abs(sd)/16.)*.34+(sd<0.?exp(sd/130.)*.20:0.));
@@ -289,11 +304,13 @@ void main(){
   if(uRoll.x>.001){
     for(int i=0;i<2;i++){
       float sg=i==0?-1.:1.; vec2 q=p-vec2(pc.x,pc.y+sg*(ph.y+(uRoll.y>.5?74.:0.)+13.));
-      float hw=ph.x+(uRoll.y>.5?58.:36.); float rr=i==0?9.:15.;
+      float hw=ph.x+(uRoll.y>.5?58.:36.); float rr=i==0?mix(9.,17.,uRoll.w):mix(19.,11.,uRoll.w); float wd=(asin(clamp(q.y/rr,-1.,1.))+uRoll.z/rr);
       float a=sdRB(q,vec2(hw,rr),3.);
       if(a<1.5){
         float h=q.y/rr; float b=sqrt(max(0.,1.-h*h)); float cap=smoothstep(hw-34.,hw-32.,abs(q.x));
-        vec3 c=mix(vec3(.055,.020,.013)*(.4+b)+vec3(.85,.45,.22)*pow(max(0.,1.-abs(h+.42)*2.6),2.)*.30*(.3+lit),brass(q.x*.01+h,h),cap);
+        vec3 c=mix(vec3(.055,.020,.013)*(.4+b)+vec3(.85,.45,.22)*pow(max(0.,1.-abs(h+.42)*2.6),2.)*.30*(.3+lit),brass(q.x*.01+h+uRoll.z/rr,h),cap);
+        // 축에 감긴 종이의 결이 함께 돈다
+        c*=1.-(1.-cap)*.38*smoothstep(.45,.75,ns(vec2(p.x*.002,wd*.16)).g);
         col=mix(col,c,uRoll.x*smoothstep(1.,-1.,a));
       }
       col*=1.-uRoll.x*.45*exp(-max(0.,a)/12.)*step(0.,a)*step(0.,sg*q.y);
@@ -377,7 +394,7 @@ void main(){
 
   /* ── 진주 초상의 몸: 뒤의 빛을 가리고 살결을 옅게 받친다 ── */
   if(uMisc.z>.001){
-    vec2 q=(p-uFaceA.xy)/uFaceA.z; float up=smoothstep(.0,.22,uMisc.w-.54*clamp((1600.-p.y)/1300.,0.,1.)-.25);
+    vec2 q=(p-uFaceA.xy)/uFaceA.z; float de=min(length(q-vec2(-.46,-.42)),length(q-vec2(.46,-.42))); float up=smoothstep(.0,.22,uMisc.w-.62*clamp(smoothstep(0.,2.6,de)+(ns(q*.21).r-.5)*.16,0.,1.)-.20);
     if(up>.001&&abs(q.x)<2.5&&abs(q.y)<3.){ vec4 k=inkAt(p,2.); float v=smoothstep(.2,.9,k.b)*up*uMisc.z; col=mix(col,col*.05+vec3(.0065,.006,.0058),v*.94)+vec3(.22,.180,.138)*pow(k.g,1.5)*v*mix(.3,.95,smoothstep(1.5,-1.7,q.y)); }
   }
 
@@ -425,11 +442,12 @@ void main(){
   a+=rim*(.10+.62*uD.x)*mix(1.,.7,body);
   a*=smoothstep(-.12,.12,n.z)*aM.w;
   float tw=.82+.34*sin(uT*(1.2+r2*2.6)+r3*40.); a*=mix(1.,tw,.55);
-  // 바닥 가루에서 떠올라 모인다(어깨 → 목 → 얼굴 → 정수리)
+  // 바닥 가루에서 떠올라 모인다. 눈이 먼저 이쪽을 보고, 얼굴과 머리와 어깨가 뒤따른다
   float g=uC.z; float fly=0.;
   if(g<1.){
-    float ny=clamp((1600.-sc.y)/1250.,0.,1.);
-    float d=clamp((g-.54*ny-.17*r1)/.29,0.,1.);
+    vec2 qe=(sc-uB.xy)/uB.z; float de=min(length(qe-vec2(-.42,-.36)),length(qe-vec2(.42,-.36)));
+    float od=clamp(smoothstep(0.,2.6,de)+(texture(uNoise,qe*.21).r-.5)*.16,0.,1.);
+    float d=clamp((g-.62*od-.12*r1)/.26,0.,1.);
     float an=r2*6.2832, rd=pow(r3,.72)*(1.+.35*r1*r1); vec2 st=vec2(uBeamX+cos(an)*rd*420.,1600.+sin(an)*rd*34.);
     float e=d*d*(3.-2.*d); fly=sin(d*3.14159);
     vec2 sw=(texture(uNoise,vec2(s*7.,uT*.03+s)).rg-.5)*vec2(300.,120.)*fly;
@@ -485,10 +503,10 @@ void main(){
   float loose=(1.-smoothstep(.15,.95,m)); sc+=(texture(uNoise,uv*3.+vec2(uT*.012,-uT*.009)).rg-.5)*vec2(150.,210.)*loose*(.4+r1); a*=mix(1.,.55,loose);
   // 어깨 끝에서는 가루가 바닥으로 흘러내린다
   float drip=step(.80,r2)*smoothstep(.95,.35,m)*smoothstep(.6,1.4,q.y), fall=fract(uT*(.045+.05*r1)+r3); sc+=vec2((r1-.5)*60.,(1590.-sc.y)*fall*fall)*drip; a=mix(a,(.30+.5*r1)*(1.-fall)*smoothstep(.0,.12,fall),drip);
-  // 바닥 가루에서 떠올라 모인다(가슴 → 턱 → 눈 → 정수리)
+  // 바닥 가루에서 떠올라 모인다. 눈이 먼저 이쪽을 보고, 얼굴과 머리와 어깨가 뒤따른다
   float g=uC.z, fly=0.;
   if(g<1.){
-    float ny=clamp((1600.-sc.y)/1300.,0.,1.), d=clamp((g-.54*ny-.17*r1)/.29,0.,1.);
+    float de=min(length(q-vec2(-.46,-.42)),length(q-vec2(.46,-.42))), od=clamp(smoothstep(0.,2.6,de)+(texture(uNoise,q*.21).r-.5)*.16,0.,1.), d=clamp((g-.62*od-.12*r1)/.26,0.,1.);
     float an=r2*6.2832, rd=pow(r3,.72)*(1.+.35*r1*r1); vec2 st=vec2(uBeamX+cos(an)*rd*420.,1600.+sin(an)*rd*34.);
     float w=d*d*(3.-2.*d); fly=sin(d*3.14159);
     vec2 sw=(texture(uNoise,vec2(s*7.,uT*.03+s)).rg-.5)*vec2(320.,130.)*fly;
@@ -518,7 +536,7 @@ void main(){
     float dep=aS.z; sz=(1.+dep*dep*3.4); a=(in1*1.15+in2)*(.10+.75*s*s)/(1.+dep*1.4); a*=.7+.5*sin(uT*.9+s*70.); c=vec3(1.,.80,.52);
   } else {
     p=vec2(aS.x*1240.-80.+sin(uT*.05+aS.z*20.)*60.,aS.y*1900.+cos(uT*.043+aS.z*31.)*50.); sz=50.+aS.z*150.; a=uP.z*(.006+.020*s); a*=.7+.3*sin(uT*.23+aS.z*50.);
-    c=aS.z<.4?vec3(1.,.78,.48):(aS.z<.75?vec3(.62,.82,.72):vec3(.95,.92,.84));
+    c=aS.z<.5?vec3(1.,.74,.42):(aS.z<.8?vec3(1.,.84,.60):vec3(.96,.90,.80));
   }
   vC=vec4(c,a*uP.y); vK=bk; gl_PointSize=max(1.,sz*uP.x);
   gl_Position=vec4(p.x*uView2.x+uView2.z,-(p.y*uView2.y+uView2.w),0.,1.);
@@ -527,7 +545,7 @@ void main(){
 export const FS_DUST = `#version 300 es
 precision highp float; in vec4 vC; in float vK; out vec4 o;
 void main(){ vec2 q=gl_PointCoord*2.-1.; float r=length(q); if(r>1.) discard;
-  float a=vK>.5?(smoothstep(1.,.78,r)*(.7+.3*smoothstep(.4,.9,r))):pow(1.-r,1.6); o=vec4(vC.rgb*a*vC.a,0.); }`
+  float a=vK>.5?(smoothstep(1.,.35,r)*(.8+.2*smoothstep(.3,.7,r))):pow(1.-r,1.6); o=vec4(vC.rgb*a*vC.a,0.); }`
 
 export const FS_DOWN = `#version 300 es
 precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uTex; uniform vec2 uPx;

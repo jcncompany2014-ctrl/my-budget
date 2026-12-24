@@ -253,7 +253,7 @@ export const QUESTIONS_EVIDENCE: Question[] = ([
     { label: '더위를 많이 탄다', score: { soyang: 2, taeeum: 2 }, dim: { heat: 2 }, seen: ['taeeum'] },
     { label: '추위를 많이 탄다', score: { soeum: 2 }, dim: { heat: -2 }, seen: ['soeum'] },
     { label: '더위도 추위도 다 힘들다', score: { taeeum: 1 } }] },
-  { id: 'hands', category: '한열', categoryHanja: '寒熱', text: '손발의 온도는 어떤가요?', options: [
+  { id: 'hands', category: '손발', categoryHanja: '手足', text: '손발의 온도는 어떤가요?', options: [
     { label: '늘 따뜻하거나 뜨겁다', score: { soyang: 1, taeeum: 1 }, dim: { heat: 2 } },
     { label: '땀으로 축축한 편이다', score: { taeeum: 1 } },
     { label: '차고 시린 편이다', score: { soeum: 2 }, dim: { heat: -2 }, seen: ['soeum'] }] },
@@ -269,11 +269,11 @@ export const QUESTIONS_EVIDENCE: Question[] = ([
     { label: '양이 많고 규칙적이다', score: { taeeum: 1 }, dim: { digest: 1 } },
     { label: '단단하고, 거르는 날이 있다', score: { soyang: 1 }, dim: { heat: 1 } },
     { label: '무르거나 설사가 잦다', score: { soeum: 1 }, dim: { heat: -1, digest: -1 } }] },
-  { id: 'first', category: '기질', categoryHanja: '氣質', text: '처음 만난 사람들 사이에서 나는?', options: [
+  { id: 'first', category: '어울림', categoryHanja: '交遊', text: '처음 만난 사람들 사이에서 나는?', options: [
     { label: '먼저 말을 걸고 금방 친해진다', score: { soyang: 2 }, dim: { extro: 2 }, seen: ['soyang'] },
     { label: '분위기를 보며 천천히 어울린다', score: { taeeum: 2 } },
     { label: '듣는 편이고 소수와 깊게 사귄다', score: { soeum: 2 }, dim: { extro: -2 }, seen: ['soeum'] }] },
-  { id: 'work', category: '기질', categoryHanja: '氣質', text: '일을 할 때 나는?', options: [
+  { id: 'work', category: '일', categoryHanja: '行事', text: '일을 할 때 나는?', options: [
     { label: '빨리 정하고 빨리 시작한다', score: { soyang: 2 }, dim: { extro: 1 }, seen: ['soyang'] },
     { label: '느긋해도 잡으면 끝까지 간다', score: { taeeum: 2 } },
     { label: '계획을 세우고 꼼꼼히 확인한다', score: { soeum: 2 }, dim: { extro: -1 }, seen: ['soeum'] }] },

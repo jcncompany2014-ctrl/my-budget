@@ -19,6 +19,8 @@ export class Governor {
   private before = 0
   private from = 1
   private stuck = 0
+  private long = 0
+  private best = 99
 
   constructor(l?: Partial<Learned> | null) {
     if (l && Number.isFinite(l.q)) this.q = Math.min(1, Math.max(MIN, l.q!))
@@ -30,10 +32,13 @@ export class Governor {
 
   /** t: 무대 시계(초), ms: 이번 프레임 간격. 배운 것이 바뀌면 true */
   tick(t: number, ms: number): boolean {
-    if (ms > 400) return false
+    // 탭을 떠났다 온 한두 번의 긴 틈은 버리고, 긴 프레임이 이어지면 정말 느린 기기다
+    if (ms > 400) { if (++this.long < 3) return false } else this.long = 0
     this.ema += (ms - this.ema) * 0.06
+    // 이 화면이 내 본 가장 빠른 간격. 50Hz 화면에서도 여유를 알아보게 한다
+    this.best = Math.min(this.best * 1.0003, this.ema)
     if (t < this.hold) return false
-    const slow = Math.max(24, this.cap * 1.25), fast = Math.max(17.8, this.cap * 1.06)
+    const slow = Math.max(24, this.cap * 1.25), fast = Math.max(17.8, this.cap * 1.06, Math.min(24, this.best * 1.06))
     // 알고 있던 한계보다 훨씬 빨리 돈다: 한계가 아니었다
     if (this.cap && this.ema < this.cap * 0.8) { this.cap = 0; this.stuck = 0; return true }
     if (this.ema > slow) {

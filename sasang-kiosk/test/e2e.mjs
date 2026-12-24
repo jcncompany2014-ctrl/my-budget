@@ -30,24 +30,25 @@ class Case {
     }, './assets/' + readdirSync(root + '/assets').find((f) => /^m-.*\.webp$/.test(f)))
   }
   async consent(x = '&demo') { await this.p.goto(`${this.base}?debug&q=0.12${x}`, { waitUntil: 'commit' }); await this.wait('.attract'); await this.p.waitForTimeout(1200); await this.p.touchscreen.tap(270, 850); await this.wait('.consent:not(.out)'); await this.p.waitForTimeout(700) }
-  async profile(x) { await this.consent(x); await this.p.locator('.stamp').tap(); await this.wait('.profile:not(.out)') }
-  async survey() {
-    const { p } = this; let n = 0
+  /** 낙관은 둘이다: face 얼굴도 비추고, none 얼굴 없이 */
+  async profile(x, k = 'face') { await this.consent(x); await this.p.locator('.stamp.' + k).tap(); await this.wait('.profile:not(.out)') }
+  async survey(pick = (n) => n % 3) {
+    const { p } = this; let n = 0, idle = Date.now()
     while (await p.locator('.survey:not(.out)').count()) {
-      const o = p.locator('.survey:not(.out) .opt')
+      const o = p.locator('.survey:not(.out):not(.gap) .opt') // 장이 바뀌는 동안에는 기다린다
       if (await o.count()) {
         const t = await p.locator('.survey .q').getAttribute('aria-label', { timeout: 500 }).catch(() => null)
-        await o.nth(n % 3).click({ timeout: 4000 }).catch(() => {})
+        await o.nth(pick(n)).click({ timeout: 4000 }).catch(() => {})
         for (let i = 0; i < 50; i++) { await p.waitForTimeout(80); const u = await p.locator('.survey .q').getAttribute('aria-label', { timeout: 300 }).catch(() => null); if (u !== t) break }
-        n++
-      }
+        n++; idle = Date.now()
+      } else { await p.waitForTimeout(60); if (Date.now() - idle > 25000) throw new Error('다음 물음이 나오지 않는다') }
       if (n > 40) throw new Error('문진이 넘어가지 않는다')
     }
     return n
   }
   state(...k) { return this.p.evaluate((k) => Object.fromEntries(k.map((x) => [x, +window.world.s[x].toFixed(3)])), k) }
   text(sel) { return this.p.locator(sel).first().innerText().then((t) => t.replace(/\s+/g, ' ').trim()) }
-  async toReport() { await this.wait('.reading'); await this.wait('.reveal .cta', 70000); const t = await this.text('.rv-foot'); await this.p.locator('.reveal .cta').tap(); await this.wait('.report .sheet.open', 20000); await this.p.waitForTimeout(1500); return t }
+  async toReport() { await this.wait('.reading'); await this.wait('.reveal .cta', 90000); const t = await this.text('.rv-foot'); await this.p.locator('.reveal .cta').tap(); await this.wait('.report .sheet.open', 20000); await this.p.waitForTimeout(1500); return t }
 }
 
 const CASES = {
@@ -59,14 +60,14 @@ const CASES = {
     c.ok('형상을 읽었다', /\d/.test(await c.text('.marks')), await c.text('.marks'))
     c.ok('초상이 걸렸다', await p.evaluate(() => !!window.world.photo), await p.evaluate(() => window.world.photo))
     await p.locator('.scan .cta').tap(); await c.wait('.survey:not(.out)'); c.ok('열두 문항', (await c.survey()) === 12)
-    const t = await c.toReport(); c.ok('체질이 나왔다', /태음|소양|소음/.test(t) && !/태양인/.test(t), t)
-    c.ok('판독서에 초상이 있다', (await p.locator('.fc img').count()) === 1)
+    const t = await c.toReport(); c.ok('결과가 나왔다', /태음|소양|소음|치우침 없음/.test(t) && !/태양인/.test(t), t)
+    c.ok('판독서에 초상이 있다', (await p.locator('.rp-pic').count()) === 1)
     c.ok('옆으로 넘치지 않는다', (await p.evaluate(() => { const e = document.querySelector('.sheet'); return e.scrollWidth - e.clientWidth })) <= 0)
     // 휴대폰에서 다시 계산해도 같은 결과여야 한다(마지막 답까지 빠짐없이 반영됐는지)
     const rows = (q) => q.locator('.report li:has(strong), .is-share li:has(strong)').allInnerTexts().then((a) => a.map((t) => t.replace(/\s+/g, '')).join(' '))
-    await p.locator('.report .cta').tap(); const url = await p.locator('svg.qr').getAttribute('data-url'), phone = await p.context().newPage(); await phone.goto(url); await phone.waitForSelector('li strong'); const [k1, k2] = [await rows(p), await rows(phone)]; await phone.close()
+    await p.locator('.report .cta', { hasText: '휴대폰으로' }).tap(); const url = await p.locator('svg.qr').getAttribute('data-url'), phone = await p.context().newPage(); await phone.goto(url); await phone.waitForSelector('li strong'); const [k1, k2] = [await rows(p), await rows(phone)]; await phone.close()
     c.ok('휴대폰에서 펴도 같은 판독이다', k1.length > 10 && k1 === k2, `${k1} | ${k2}`); await p.locator('.modal .solid').tap()
-    await p.locator('.report .ghost').tap(); await c.wait('.farewell'); await c.wait('.attract', 25000)
+    await p.locator('.report .ghost', { hasText: '마치기' }).tap(); await c.wait('.farewell'); await c.wait('.attract', 25000)
     c.ok('처음으로 돌아왔고 방문자 초상이 남지 않았다', await p.evaluate(() => window.world.photo !== 'visitor' && !window.world.bustData), `${((Date.now() - c.t0) / 1000).toFixed(0)}초`)
   },
   async camera(c) { await c.camera(); await CASES.full(c, '') },
@@ -109,7 +110,7 @@ const CASES = {
     const { p } = c
     await c.profile(); await p.locator('.two .lamp', { hasText: '남성' }).tap(); await p.waitForTimeout(600); await p.locator('.profile .cta').tap(); await p.waitForFunction(() => document.querySelector('.count b')?.textContent === '478', null, { timeout: 80000 })
     c.ok('남성을 고르면 시연 초상도 남성이다', await p.evaluate(() => /\/b-[^/]+$/.test(window.world.hung?.image.src ?? '')))
-    const t = await p.evaluate(() => window.world.time); await p.waitForFunction((t) => window.world.time > t + 1.3, t); await p.locator('.scan .ghost', { hasText: '건너뛰기' }).tap(); await c.wait('.survey:not(.out)'); await p.waitForTimeout(2500)
+    const t = await p.evaluate(() => window.world.time); await p.waitForFunction((t) => window.world.time > t + 1.3, t); await p.locator('.scan .row button', { hasText: '얼굴 없이 하기' }).tap(); await c.wait('.survey:not(.out)'); await p.waitForTimeout(2500)
     const s = await p.evaluate(() => ({ photo: window.world.photo, ink: window.world.s.ink, video: window.world.s.video })); c.ok('건너뛰면 초상이 걸리지 않는다', !s.photo && s.ink < 0.02 && s.video < 0.02, JSON.stringify(s))
     await c.survey(); await c.toReport(); c.ok('얼굴 항목은 싣지 않는다', (await p.locator('.rp-face').count()) === 0)
   },
@@ -117,7 +118,7 @@ const CASES = {
   async deny(c) {
     const { p } = c
     await c.profile(''); await p.locator('.profile .cta').tap(); await c.wait('.scan [role=alert]'); c.ok('까닭을 알려 준다', (await c.text('.scan [role=alert]')).length > 5, await c.text('.scan [role=alert]'))
-    await p.locator('.scan .cta').tap(); await c.wait('.survey:not(.out)'); await c.survey(); c.ok('체질이 나왔다', /태음|소양|소음/.test(await c.toReport())); c.ok('얼굴 항목은 싣지 않는다', (await p.locator('.rp-face').count()) === 0)
+    await p.locator('.scan .cta').tap(); await c.wait('.survey:not(.out)'); await c.survey((n) => (n > 5 && n < 9 ? 1 : 0)); const t = await c.toReport(); c.ok('태음 쪽으로만 답하면 태음인이다', /태음인/.test(t), t); c.ok('얼굴 항목은 싣지 않는다', (await p.locator('.rp-face').count()) === 0)
   },
   /** 앞뒤로 오가기 · 운영자 설정 · 기존 4체질 */
   async nav(c) {
@@ -125,11 +126,11 @@ const CASES = {
     await c.profile(); await p.locator('.profile .ghost').tap(); await c.wait('.consent:not(.out)'); await p.locator('.consent .ghost').tap(); await c.wait('.attract'); c.ok('뒤로 두 번이면 대기 화면', true)
     await p.waitForTimeout(500); await p.mouse.move(30, 30); await p.mouse.down(); await p.waitForTimeout(3200); await p.mouse.up(); await c.wait('.admin'); c.ok('낙관 3초로 운영자 설정', true)
     for (const t of ['기존 4체질', '45초', '시연 얼굴']) await p.locator('.segm button', { hasText: t }).click(); await p.locator('.admin .solid').click()
-    await c.wait('.attract'); await p.waitForTimeout(700); await p.touchscreen.tap(270, 850); await c.wait('.consent:not(.out)'); await p.waitForTimeout(700); await p.locator('.stamp').tap(); await c.wait('.profile:not(.out)')
+    await c.wait('.attract'); await p.waitForTimeout(700); await p.touchscreen.tap(270, 850); await c.wait('.consent:not(.out)'); await p.waitForTimeout(700); await p.locator('.stamp.face').tap(); await c.wait('.profile:not(.out)')
     const v = () => p.locator('.read b').nth(1).innerText(), a = await v(); await p.locator('.rule').nth(1).focus(); await p.keyboard.press('ArrowRight'); await p.waitForTimeout(300); c.ok('방향키로 눈금이 움직인다', +(await v()) !== +a, `${a} → ${await v()}`)
     await p.locator('.profile .cta').tap(); await c.wait('.scan'); await p.waitForTimeout(2500); await p.locator('.scan .ghost', { hasText: '이전' }).tap(); await c.wait('.profile:not(.out)'); await p.waitForTimeout(1900)
     const s = await c.state('ring', 'ap', 'glass', 'ink', 'video', 'amber', 'past'); c.ok('되돌아오면 렌즈가 걷힌다', Object.values(s).every((x) => x < 0.02), JSON.stringify(s))
-    await p.locator('.profile .cta').tap(); await c.wait('.scan'); await p.locator('.scan .ghost', { hasText: '건너뛰기' }).tap(); await c.wait('.survey:not(.out)'); c.ok('기존 방식은 열여덟 문항', (await c.survey()) === 18); c.ok('체질이 나왔다', /인/.test(await c.toReport()))
+    await p.locator('.profile .cta').tap(); await c.wait('.scan'); await p.locator('.scan .row button', { hasText: '얼굴 없이 하기' }).tap(); await c.wait('.survey:not(.out)'); c.ok('기존 방식은 열여덟 문항', (await c.survey()) === 18); c.ok('체질이 나왔다', /인/.test(await c.toReport()))
   },
   /** 자리를 비우면 처음으로 */
   async idle(c) {
@@ -158,6 +159,62 @@ const CASES = {
     })
     const a = await look(); c.ok('채록하면 먹 그림만 남고 원본 사진은 없다', a.photo === 'visitor' && a.ink > 0 && a.live === 0 && a.mid === 0 && a.raw[0] === 200 && a.raw[1] === 0, JSON.stringify(a))
     await p.evaluate(() => window.world.forget()); const z = await look(); c.ok('마치면 먹 그림까지 지운다', !z.photo && !z.bust && !z.video && z.ink + z.prev + z.live + z.mid + z.mesh === 0, JSON.stringify(z))
+  },
+  /** 두 번째 낙관: 얼굴 없이. 카메라를 한 번도 켜지 않고 곧장 문진으로 간다 */
+  async noface(c) {
+    const { p } = c
+    await c.p.addInitScript(() => { window.__asked = 0; const d = navigator.mediaDevices; if (d) d.getUserMedia = async () => { window.__asked++; throw new DOMException('시험', 'NotAllowedError') } })
+    await c.profile('', 'none'); await p.locator('.profile .cta').tap(); await c.wait('.survey:not(.out)')
+    c.ok('형상 장면을 건너뛴다', (await p.locator('.scan').count()) === 0); c.ok('열두 문항', (await c.survey()) === 12); const t = await c.toReport(); c.ok('답을 고르게 나누면 억지로 고르지 않는다', /치우침 없음/.test(t), t)
+    c.ok('카메라를 켜지 않았다', (await p.evaluate(() => window.__asked)) === 0); c.ok('얼굴도 초상도 싣지 않는다', (await p.locator('.rp-face, .rp-pic').count()) === 0)
+    const [y0, y1] = [await p.evaluate(() => document.querySelector('.sheet').scrollTop), await (async () => { await p.locator('.report .more').tap(); await p.waitForTimeout(2500); return p.evaluate(() => document.querySelector('.sheet').scrollTop) })()]; c.ok('더 읽기로 다음 대목까지 감긴다', y1 > y0 + 100, `${y0} → ${y1}`)
+    for (let i = 0; i < 20 && !/처음으로/.test(await p.locator('.report .more').innerText()); i++) { await p.locator('.report .more').tap(); await p.waitForTimeout(1500) }
+    c.ok('끝까지 가면 처음으로 감긴다', /처음으로/.test(await p.locator('.report .more').innerText()))
+  },
+  /** 큰 글씨 · 음성 안내: 기기에 한국어 음성이 있는 셈 치고 읽은 글을 받아 적는다 */
+  async easy(c) {
+    const { p } = c
+    await p.addInitScript(() => {
+      window.__said = []; window.SpeechSynthesisUtterance = class { constructor(t) { this.text = t } }
+      Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: { getVoices: () => [{ localService: true, lang: 'ko-KR', name: 'ko' }], cancel() {}, addEventListener() {}, speak(u) { window.__said.push(u.text); setTimeout(() => { u.onstart?.(); setTimeout(() => u.onend?.(), 120) }, 10) } } })
+    })
+    await p.goto(`${c.base}?debug&q=0.12`, { waitUntil: 'commit' }); await c.wait('.attract'); await p.waitForTimeout(1200)
+    await p.locator('.foot button').first().tap(); await p.waitForTimeout(300); c.ok('큰 글씨가 켜진다', (await p.locator('.easy').count()) === 1)
+    await p.touchscreen.tap(270, 700); await c.wait('.consent:not(.out)'); await p.waitForTimeout(2600)
+    const said = () => p.evaluate(() => window.__said.join(' ')); c.ok('동의서를 소리로 읽는다', /동의서입니다/.test(await said()))
+    await p.locator('.stamp.none').tap(); await c.wait('.profile:not(.out)'); await p.waitForTimeout(900)
+    await p.locator('.read').nth(1).tap(); await c.wait('.card.pad'); await p.keyboard.press('1'); await p.keyboard.press('7'); await p.keyboard.press('1'); await p.keyboard.press('Enter'); await p.waitForTimeout(500)
+    c.ok('숫자를 눌러 키를 넣는다', (await p.locator('.read b').nth(1).innerText()) === '171', await p.locator('.read b').nth(1).innerText())
+    await p.locator('.profile .cta').tap(); await c.wait('.survey:not(.out)'); await c.survey(); c.ok('물음을 소리로 읽는다', /땀/.test(await said())); await c.toReport(); await p.waitForTimeout(6000)
+    const t = await said(); c.ok('판독서를 처음부터 끝까지 읽는다', /판독서입니다/.test(t) && /의학적 진단이 아닙니다/.test(t) && !/undefined|NaN/.test(t))
+    const w = await p.evaluate(() => { const e = document.querySelector('.sheet'), r = e.getBoundingClientRect(); return { over: e.scrollWidth - e.clientWidth, out: [...e.querySelectorAll('h1,h2,h3,p,li,b')].filter((x) => { const q = x.getBoundingClientRect(); return q.width && (q.right > r.right + 1 || q.left < r.left - 1) }).length } })
+    c.ok('큰 글씨에서도 종이 밖으로 나가지 않는다', w.over <= 0 && w.out === 0, JSON.stringify(w))
+    await p.locator('.report .ghost', { hasText: '마치기' }).tap(); await c.wait('.attract', 30000); c.ok('마친 뒤에는 읽지 않는다', await p.evaluate(async () => { const n = window.__said.length; await new Promise((r) => setTimeout(r, 1500)); return window.__said.slice(n).every((x) => !/경향은|기울인/.test(x)) }))
+  },
+  /** 천천히 꾹 누르는 손: 터치가 길어도 뗀 자리의 버튼이 눌린다 */
+  async press(c) {
+    const { p } = c, cdp = await p.context().newCDPSession(p)
+    const hold = async (sel, ms, dx = 0) => { const b = await p.locator(sel).first().boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2; await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); if (dx) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx, y }] }); await p.waitForTimeout(ms); await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }) }
+    await c.consent(); await hold('.stamp.face', 950); await c.wait('.profile:not(.out)', 8000); c.ok('1초 가까이 눌러도 낙관이 찍힌다', true); await p.waitForTimeout(700)
+    const v = () => p.locator('.read b').first().innerText(), a = +(await v()); await p.locator('.pm').nth(1).tap(); await p.waitForTimeout(250); const b = +(await v()); c.ok('짧게 누르면 하나만 는다', b === a + 1, `${a} → ${b}`)
+    await hold('.two .lamp:not(.on)', 900, 160); await p.waitForTimeout(400); await hold('.profile .ghost', 900); await c.wait('.consent:not(.out)', 8000); c.ok('이전도 천천히 눌린다', true)
+  },
+  /** 자판만으로도 끝까지 간다 */
+  async keys(c) {
+    const { p } = c, on = async (sel) => { await p.locator(sel).first().focus(); await p.keyboard.press('Enter') }
+    await p.goto(`${c.base}?debug&q=0.12&demo`, { waitUntil: 'commit' }); await c.wait('.attract'); await p.waitForTimeout(1200); await on('.attract'); await c.wait('.consent:not(.out)'); await p.waitForTimeout(700); await on('.stamp.none'); await c.wait('.profile:not(.out)'); await p.waitForTimeout(700); await on('.profile .cta')
+    await c.wait('.survey:not(.out)'); let n = 0
+    for (const t0 = Date.now(); (await p.locator('.survey:not(.out)').count()) && Date.now() - t0 < 120000;) { if (!(await p.locator('.survey:not(.out):not(.gap) .opt').count())) { await p.waitForTimeout(80); continue } const q = await p.locator('.survey .q').getAttribute('aria-label', { timeout: 500 }).catch(() => null); if (!q) continue; await p.keyboard.press('2'); n++; for (let i = 0; i < 50; i++) { await p.waitForTimeout(80); if ((await p.locator('.survey .q').getAttribute('aria-label', { timeout: 300 }).catch(() => null)) !== q) break } }
+    c.ok('숫자 자판으로 열두 물음에 답한다', n >= 12 && n < 16, String(n)); await c.wait('.reveal .cta', 90000); await on('.reveal .cta'); await c.wait('.report .sheet.open', 20000); await p.waitForTimeout(800); await p.keyboard.press('Tab'); c.ok('초점이 버튼에 닿는다', await p.evaluate(() => document.activeElement !== document.body))
+    await on('.report .ghost'); await c.wait('.farewell'); c.ok('마치기까지 갔다', true)
+  },
+  /** 휴대폰으로 받은 주소: 온전하면 그림과 판독서를, 잘렸으면 까닭을 보여 준다 */
+  async phone(c) {
+    const { p } = c, day = Math.floor(Date.now() / 6e4).toString(36); await p.setViewportSize({ width: 390, height: 844 })
+    await p.goto(`${c.base}#r-e2~023001111020~F~14~4l~go~~${day}`); await c.wait('.hang.on img', 40000); c.ok('간직할 그림이 그려진다', await p.evaluate(async () => { const i = document.querySelector('.hang img'); await i.decode(); return i.naturalWidth === 1080 && i.naturalHeight === 1920 }))
+    const w = await p.evaluate(() => ({ over: document.documentElement.scrollWidth - innerWidth, small: [...document.querySelectorAll('.share p,.share li,.share small')].filter((e) => parseFloat(getComputedStyle(e).fontSize) < 11 && e.innerText.trim()).length })); c.ok('옆으로 넘치지 않고 글이 잘지 않다', w.over <= 0 && w.small === 0, JSON.stringify(w))
+    const [d] = await Promise.all([p.waitForEvent('download', { timeout: 15000 }), p.locator('.acts button').first().tap()]); c.ok('그림을 저장한다', /\.jpg$/.test(d.suggestedFilename()), d.suggestedFilename())
+    await p.goto('about:blank'); await p.goto(`${c.base}#r-e2~0230011`); await c.wait('.broken'); c.ok('잘린 주소는 까닭을 알려 준다', /온전하지/.test(await c.text('.broken h1')))
   },
 }
 

@@ -1,33 +1,58 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import qrcode from 'qrcode-generator'
+import { Chart } from '../ui/Chart'
+import { Strings } from '../ui/Strings'
 import { Ghost, Lamp, Seal, useLeave, useScene, world } from '../ui/stage'
-import { say, sound } from '../audio/sound'
+import { hasVoice, hush, read, say, sound } from '../audio/sound'
 import { config } from '../config'
 import { ease } from '../world/math'
-import { CONSTITUTIONS, ORGANS, type TypeKey } from '../data/constitutions'
+import { CONSTITUTIONS, ORGANS, ORGAN_EFFECT, type TypeKey } from '../data/constitutions'
+import { MIXED, VERSES } from '../data/verses'
+import { questionsFor } from '../data/questions'
+import { CARE, fit } from '../lib/care'
 import { classifyFiveShape, type FaceMetrics } from '../lib/face'
-import { explain, percents, type Profile, type Result } from '../lib/scoring'
+import { PRIOR_E, percents, type Factor, type Profile, type Result } from '../lib/scoring'
+import { flat, lineOf, reasons, story } from '../lib/story'
 import { pack } from '../lib/share'
 
-/** 가운뎃점 앞에서 줄이 끊기지 않게 */
-const list = (a: string[]) => a.join(', ').replace(/·/g, '\u2060·')
 const kor = (k: TypeKey) => CONSTITUTIONS[k].name.replace('인', '')
+const titleOf = (r: Result) => (flat(r) ? '치우침 없음' : r.mixed ? `${kor(r.primary)}·${kor(r.secondary)} 혼합 경향` : `${CONSTITUTIONS[r.primary].name} 경향`)
+const heatOf = (v: number) => (v > 0.25 ? '열이 많은 편입니다' : v < -0.25 ? '몸이 찬 편입니다' : '한쪽으로 치우치지 않습니다')
+const digestOf = (v: number) => (v > 0.25 ? '소화가 잘되는 편입니다' : v < -0.25 ? '소화가 약한 편이라고 답하셨습니다' : '무난한 편입니다')
+const sweatOf = (v: number) => (v > 0.25 ? '땀을 흘리면 개운한 편입니다' : v < -0.25 ? '땀을 흘리면 지치는 편입니다' : '한쪽으로 치우치지 않습니다')
 
-/** 키오스크 판독서: 족자 위에서 펼쳐지고, 손으로 민다 */
-export function Report({ result, metrics, profile, answers, portrait, onClose }: {
-  result: Result; metrics: FaceMetrics | null; profile: Profile; answers: Record<string, number>; portrait: string; onClose: () => void
+/** 소리로 읽을 대목: 화면의 구역(data-s)과 짝을 이룬다 */
+function speech(r: Result, answers: Record<string, number>, m: FaceMetrics | null, profile: Profile): [string, string][] {
+  const pc = percents(r), order = [...r.types].sort((x, y) => pc[y] - pc[x]), c = CARE[r.primary], w = reasons(r, answers, m)
+  const names = (f: Factor[]) => [...new Set(f.map((x) => x.label).filter((x) => x !== '배변'))].join(', ')
+  return [
+    ['top', `판독서입니다. ${titleOf(r)}. ${lineOf(r)}. ${story(r, answers)}`],
+    ['dist', `체질마다의 경향은 ${order.map((k) => `${kor(k)} ${pc[k]}`).join(', ')}입니다. 정확도가 아니라, 답과 측정이 어느 쪽에 가까운지를 나타냅니다.`],
+    ['why', flat(r) ? '한쪽으로 뚜렷하게 기울인 답은 없었습니다.' : `${kor(r.primary)} 쪽으로 기울인 것은 ${names(w.pro) || '뚜렷하지 않습니다'}.${w.con.length ? ` 다른 쪽을 가리킨 것은 ${names(w.con)}입니다.` : ''}`],
+    ['grain', `몸의 결입니다. ${heatOf(r.dims.heat)}. ${digestOf(r.dims.digest)}. ${sweatOf(r.dims.sweat)}.`],
+    ['care', flat(r) ? `전통 양생에서 권하는 것은 체질마다 화면에 나누어 적었습니다. ${fit(r.primary, answers, profile, r.engine).join(' ')}` : `전통 양생에서 권하는 것입니다. 가까이할 음식은 ${c.eat}. 줄일 음식은 ${c.less}. 움직임은 ${c.move}. ${fit(r.primary, answers, profile, r.engine).join(' ')}`],
+    ['end', '이 판독서는 참고용 건강 정보이며 의학적 진단이 아닙니다. 몸이 불편하면 진료를 받으세요.'],
+  ]
+}
+
+/** 키오스크 판독서: 족자 위에서 펼쳐지고, 손으로 민다. 글이 지나가면 종이와 축이 함께 감긴다 */
+export function Report({ result, metrics, profile, answers, portrait, easy, onClose }: {
+  result: Result; metrics: FaceMetrics | null; profile: Profile; answers: Record<string, number>; portrait: string; easy: boolean; onClose: () => void
 }) {
   const { out, leave, busy } = useLeave()
-  const [left, setLeft] = useState(config.resultIdle)
+  const limit = config.resultIdle * (easy ? 2 : 1)
+  const [left, setLeft] = useState(limit)
   const [open, setOpen] = useState(false)
+  const [end, setEnd] = useState(false)
   const [qr, setQr] = useState(false)
+  const [talk, setTalk] = useState(false)
   const [date] = useState(() => new Date())
   const box = useRef<HTMLDivElement>(null)
 
   useScene((cue) => {
     const w = world
     // 바닥의 금빛 선에서 족자가 아래로 풀린다
-    w.set({ px: 540, py: 176, pw: 492, ph: 8, pr: 2, glow: 0, silk: 0, pool: 0, ink: 0, pearl: 0, wood: 0, branch: 0, floor: 0, camy: 0, zoom: 1, beamX: 540, flat: 0.8 })
+    w.set({ px: 540, py: 176, pw: 492, ph: 8, pr: 2, glow: 0, silk: 0, pool: 0, ink: 0, pearl: 0, wood: 0, branch: 0, floor: 0, camy: 0, zoom: 1, beamX: 540, flat: 0.8, wind: 0, wound: 0 })
     w.to({ roll: 1, glow: 0.4 }, 0.4)
     w.to({ py: 938, ph: 770 }, 1.7, ease.inOut, 0.1)
     w.to({ glow: 0.985 }, 1.5, ease.sine, 0.4)
@@ -37,11 +62,37 @@ export function Report({ result, metrics, profile, answers, portrait, onClose }:
     // 글은 축이 지나간 만큼만 드러난다
     const clip = () => { const e = box.current; if (!e) return; const cut = Math.max(0, 176 + 1500 - (w.s.py + w.s.ph - 6)); e.style.clipPath = cut > 0 ? `inset(0 0 ${cut}px 0)` : ''; if (cut <= 0) w.ticks.delete(clip) }
     w.ticks.add(clip)
-    cue(2.4, () => say('판독서입니다. 위로 밀어 자세한 내용을 볼 수 있습니다.'))
+    cue(2.4, () => { if (easy && hasVoice()) aloud(); else say('판독서입니다. 위로 밀어 자세한 내용을 볼 수 있습니다.') })
     return () => { w.ticks.delete(clip) }
   })
+  const touched = useRef(-1e9)
+  const go = (top: number) => { const b = box.current; if (b) b.scrollTo({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) }
+  const topOf = (e: HTMLElement) => e.offsetTop + (e.offsetParent === box.current ? 0 : (e.offsetParent as HTMLElement).offsetTop)
+  /** 대목을 읽는 동안 그 자리가 화면에 온다. 손으로 밀고 있으면 따라가지 않는다 */
+  const aloud = () => {
+    const parts = speech(result, answers, metrics, profile)
+    setTalk(true)
+    read(parts.map((p) => p[1]), (i) => {
+      setLeft(limit)
+      const e = box.current?.querySelector<HTMLElement>(`[data-s=${parts[i][0]}]`)
+      if (e && performance.now() - touched.current > 8000) go(i ? topOf(e) - 10 : 0)
+    }, () => setTalk(false))
+  }
+  const quiet = () => { hush(); setTalk(false) }
+  const wind = () => { const b = box.current; if (!b) return; const k = b.scrollTop / Math.max(1, b.scrollHeight - b.clientHeight); world.set({ wind: b.scrollTop, wound: Math.max(0, Math.min(1, k)) }); setEnd(k > 0.985) }
+  /** 다음 대목의 머리까지 감는다 */
+  const more = () => {
+    const b = box.current
+    if (!b) return
+    touched.current = performance.now(); sound.paper(0.7)
+    if (end) { go(0); return }
+    const next = [...b.querySelectorAll<HTMLElement>('[data-s]')].map((e) => topOf(e) - 10).find((y) => y > b.scrollTop + 60)
+    // 한 대목이 화면보다 길면 화면만큼만 넘긴다
+    go(Math.min(next ?? 1e9, b.scrollTop + b.clientHeight * 0.84))
+  }
   const close = () => {
     if (busy.current) return
+    hush()
     leave(1.7, onClose, () => {
       sound.swallow()
       world.lampsOff(0.4)
@@ -51,25 +102,25 @@ export function Report({ result, metrics, profile, answers, portrait, onClose }:
   const closeR = useRef(close)
   useEffect(() => { closeR.current = close })
   useEffect(() => {
-    const touch = () => setLeft(config.resultIdle)
+    const touch = () => { setLeft(limit); touched.current = performance.now() }
     const on = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const
     on.forEach((e) => window.addEventListener(e, touch, { passive: true }))
     const t = setInterval(() => setLeft((l) => l - 1), 1000)
     return () => { clearInterval(t); on.forEach((e) => window.removeEventListener(e, touch)) }
-  }, [])
+  }, [limit])
   useEffect(() => { if (left <= 0) closeR.current() }, [left])
 
   const url = config.shareBase ? `${config.shareBase.replace(/#.*$/, '')}#r-${pack({ engine: result.engine, profile, answers, metrics, date })}` : ''
   return (
     <section className={`screen report ${out ? 'out' : ''}`} aria-label="판독서">
-      <div className={`sheet ${open ? 'open' : ''}`} ref={box} tabIndex={0}>
-        <ReportBody result={result} metrics={metrics} profile={profile} answers={answers} portrait={portrait} play={open} date={date} />
+      <div className={`sheet ${open ? 'open' : ''}`} ref={box} tabIndex={0} onScroll={wind}>
+        <ReportBody result={result} metrics={metrics} profile={profile} answers={answers} portrait={portrait} play={open} date={date} kiosk />
       </div>
+      {easy && hasVoice() && open && <button type="button" className="talk" onClick={talk ? quiet : aloud}>{talk ? '읽기 멈추기' : '소리로 읽어 주기'}</button>}
       <div className={`row bottom ${open ? '' : 'wait'}`}>
         <Ghost onPress={close}>마치기</Ghost>
-        {url
-          ? <Lamp i={2} glow={open ? 0.95 : 0} className="cta" onPress={() => { sound.bell(440, 0.5); setQr(true) }}>휴대폰으로 가져가기</Lamp>
-          : <Lamp i={2} glow={open ? 0.95 : 0} className="cta" onPress={() => { sound.paper(0.7); const b = box.current; if (b) b.scrollBy({ top: b.scrollTop + b.clientHeight > b.scrollHeight - 40 ? -b.scrollTop : b.clientHeight * 0.82, behavior: 'smooth' }) }}>더 읽기</Lamp>}
+        <Lamp i={1} glow={open ? 0.8 : 0} className="cta more" onPress={more}>{end ? '처음으로 감기' : '더 읽기'}</Lamp>
+        {url && <Lamp i={2} glow={open ? 0.95 : 0} className="cta" onPress={() => { sound.bell(440, 0.5); say('휴대폰 카메라로 화면의 무늬를 비춰 주세요. 이 주소에는 나이와 몸무게, 고르신 답이 들어 있습니다.'); setQr(true) }}>휴대폰으로</Lamp>}
       </div>
       {left <= 20 && <p className="left" role="status">{left}초 뒤 기록이 지워집니다. 더 보시려면 화면을 터치하세요</p>}
       {qr && (
@@ -77,7 +128,7 @@ export function Report({ result, metrics, profile, answers, portrait, onClose }:
           <div className="card" onClick={(e) => e.stopPropagation()}>
             <h3>휴대폰으로 비춰 주세요</h3>
             <Qr text={url} />
-            <p>판독서는 어디에도 저장되지 않습니다.<br />이 무늬 안에만 담겨 있습니다.</p>
+            <p>이 주소에는 나이와 키, 몸무게, 고르신 답이 들어 있습니다.<br />다른 분께는 휴대폰에서 그림을 저장해 보내 주세요.</p>
             <button type="button" className="solid" onClick={() => setQr(false)}>닫기</button>
           </div>
         </div>
@@ -104,101 +155,134 @@ const REFS = [
 ]
 
 /** 판독서 본문 — 키오스크와 휴대폰이 함께 쓴다 */
-export function ReportBody({ result: r, metrics: m, profile, answers, portrait, play, date: day }: { result: Result; metrics: FaceMetrics | null; profile: Profile; answers: Record<string, number>; portrait: string; play: boolean; date: Date }) {
+export function ReportBody({ result: r, metrics: m, profile, answers, portrait, play, date: day, kiosk = false }: { result: Result; metrics: FaceMetrics | null; profile: Profile; answers: Record<string, number>; portrait: string; play: boolean; date: Date; /** 여럿이 볼 수 있는 큰 화면 */ kiosk?: boolean }) {
   const a = CONSTITUTIONS[r.primary], b = CONSTITUTIONS[r.secondary], pc = percents(r), ev = r.engine === 'evidence'
-  const factors = useMemo(() => explain(r, answers, m), [r, answers, m])
-  const top = factors.slice(0, 6), mx = Math.max(...top.map((f) => Math.abs(f.value)), 0.01)
-  const heat = r.dims.heat, dg = r.dims.digest, sw = r.dims.sweat
+  const none = flat(r), mixed = r.mixed && !none
+  const why = useMemo(() => { const w = reasons(r, answers, m), ok = (f: Factor) => !kiosk || f.label !== '배변'; return { pro: w.pro.filter(ok), con: w.con.filter(ok) } }, [r, answers, m, kiosk])
+  const chart = useMemo(() => ({ result: r, answers, metrics: m }), [r, answers, m])
+  const mx = Math.max(...[...why.pro, ...why.con].map((f) => Math.abs(f.value)), 0.01)
   const shape = m ? classifyFiveShape(m) : null
   const [tab, setTab] = useState<TypeKey>(r.primary)
-  const c = CONSTITUTIONS[tab]
+  const [refs, setRefs] = useState(false)
+  const c = CONSTITUTIONS[tab], n = questionsFor(r.engine).length
   const date = useMemo(() => new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' }).format(day), [day])
+  const group = (t: string, list: Factor[]) => (list.length ? (
+    <>
+      <h3>{t}</h3>
+      <ul className="why">
+        {list.map((f, i) => { const d = 10 + 22 * Math.sqrt(Math.abs(f.value) / mx); return (
+          <li key={i}>
+            <i className="dot" aria-hidden="true"><s style={{ width: `calc(${d}*var(--u))`, height: `calc(${d}*var(--u))` }} /></i>
+            <div><b>{f.label}</b><p>{f.detail}</p></div>
+            <small>{f.source}<br />{f.backed ? '연구에 보고됨' : '이론·참고'}</small>
+          </li>
+        ) })}
+      </ul>
+    </>
+  ) : null)
   return (
     <article className={`rp ${play ? 'play' : ''}`} style={{ ['--c' as string]: a.color }}>
-      <header className="rp-h">
-        <div>
-          <p className="kick">판독서 · {date}</p>
-          <h1>{r.mixed ? `${kor(r.primary)}·${kor(r.secondary)} 혼합 경향` : `${a.name} 경향`}</h1>
-          <p className="lead">{r.mixed ? `한쪽으로 뚜렷하게 기울지 않아 두 경향을 함께 적습니다. ${a.name}과 ${b.name}의 설명 가운데 평소 모습과 가까운 쪽을 참고하세요.` : a.summary}</p>
-        </div>
-        <div className="rp-name" lang="zh-Hant">{(r.mixed ? [a.hanja.slice(0, 2), b.hanja.slice(0, 2)] : [a.hanja]).map((h) => <span key={h}>{h}</span>)}</div>
+      <svg width="0" height="0" aria-hidden="true" style={{ position: 'absolute' }}><defs><filter id="pig" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency=".55" numOctaves="2" seed="8" result="n" /><feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -2.1 1.75" result="m" /><feComposite in="SourceGraphic" in2="m" operator="in" result="g" /><feTurbulence type="fractalNoise" baseFrequency=".04" numOctaves="2" seed="3" result="w" /><feDisplacementMap in="g" in2="w" scale="5" /></filter></defs></svg>
+      <header className={`rp-h ${portrait ? 'pic' : ''} ${mixed ? 'two' : ''}`} data-s="top">
+        {portrait && <img className="rp-pic" src={portrait} alt="방문자의 먹 초상" />}
+        <div className={`rp-name ${mixed ? 'two' : ''}`} lang="zh-Hant">{(none ? ['餘白'] : mixed ? [a.hanja.slice(0, 2), b.hanja.slice(0, 2)] : [a.hanja]).map((h) => <span key={h}>{h}</span>)}</div>
         <Seal chars="觀形" size={108} className="rp-seal" />
+        <div className="rp-t">
+          <p className="kick">판독서 · {date}</p>
+          <h1>{titleOf(r)}</h1>
+          <p className="rp-line">{lineOf(r)}</p>
+          <p className="lead">{story(r, answers)}</p>
+          {mixed && <p className="lead">{MIXED[[r.primary, r.secondary].sort().join('+')]?.ko}</p>}
+          {portrait && kiosk && <p className="fine">{config.demo ? '시연용으로 만든 가상 인물의 초상입니다.' : '사진으로 남기셔도 됩니다. 마치면 이 기기에는 남지 않습니다.'}</p>}
+        </div>
       </header>
 
-      <section className="rp-dist">
-        <Arcs r={r} pc={pc} />
-        <div>
-          <h2>{r.types.length === 3 ? '세 체질' : '네 체질'}의 경향</h2>
-          <ul>{[...r.types].sort((x, y) => pc[y] - pc[x]).map((k) => <li key={k} className={k === r.primary ? 'on' : ''}><i style={{ background: CONSTITUTIONS[k].color }} /><b>{CONSTITUTIONS[k].name}</b><em lang="zh-Hant">{CONSTITUTIONS[k].hanja.slice(0, 2)}</em><strong>{pc[k]}<small>%</small></strong></li>)}</ul>
-          <p className="fine">이 숫자는 정확도가 아니라 응답과 측정이 어느 쪽에 가까운지를 나타냅니다. {ev ? '70을 넘겨 표시하지 않습니다.' : '기존 4체질 배점으로 계산했습니다.'}</p>
-        </div>
+      <section className="rp-dist" data-s="dist">
+        <h2>{r.types.length === 3 ? '세 체질' : '네 체질'}의 경향</h2>
+        <Strokes r={r} pc={pc} />
+        <p className="body">이 숫자는 정확도가 아니라, 답과 측정이 어느 쪽에 가까운지를 나타냅니다.</p>
+        <p className="fine">{ev ? '세로 눈금은 아무것도 묻기 전의 자리입니다. 연구에서 추정한 체질 분포(태음 39, 소양 34, 소음 27)에서 출발합니다. 70은 이 기기가 적는 가장 큰 값이라, 더 뚜렷해도 70으로 적습니다.' : '기존 4체질 배점으로 계산했습니다.'}</p>
       </section>
 
-      <section>
+      <section className="rp-chart" data-s="chart">
+        <h2>나의 형상도 <em lang="zh-Hant">形象圖</em></h2>
+        <Chart data={chart} play={play} />
+        <p className="body">구역 하나가 물음 하나, 별 하나가 고르신 답입니다. 별이 가운데에 가까울수록 {kor(r.primary)} 쪽 답이고, 빈 별은 어느 쪽도 아니라고 하신 자리입니다. 붉은 고리는 몸의 결을 따라 비켜 앉습니다. 오른쪽일수록 덥고, 위일수록 소화가 튼튼합니다.</p>
+        <p className="fine">{m ? '가운데 얼굴은 사진이 아니라, 잰 비율에 맞춰 그린 선입니다. ' : ''}그림의 짜임은 조선의 천문도인 천상열차분야지도에서 빌렸습니다. 같은 답이면 언제나 같은 그림이 됩니다.</p>
+      </section>
+
+      <section data-s="why">
         <h2>무엇을 보고 그렇게 읽었나</h2>
-        <p className="body">설문 {Math.round(r.weights.survey * 100)}, 체격 {Math.round(r.weights.body * 100)}{m ? `, 안면 ${Math.round(r.weights.face * 100)}` : ''}의 비중으로 합쳤습니다. {ev && '출발점은 연구에서 추정한 체질 분포(태음 39, 소양 34, 소음 27)입니다. '}{kor(r.primary)} 쪽으로 기울게 한 것과 그 반대를 큰 순서로 적습니다.</p>
-        <ul className="why">
-          {top.map((f, i) => (
-            <li key={i} className={f.value < 0 ? 'neg' : ''}>
-              <span className="src">{f.source}</span>
-              <div><b>{f.label}</b><p>{f.detail}</p></div>
-              <div className="bar"><i style={{ width: `${(Math.abs(f.value) / mx) * 50}%`, transitionDelay: `${0.3 + i * 0.09}s` }} /></div>
-              <small>{f.backed ? '연구에 보고됨' : '이론·참고'}</small>
-            </li>
-          ))}
-        </ul>
-        <p className="fine axis"><span>← 반대</span><span>{kor(r.primary)} 쪽 →</span></p>
+        <p className="body">설문 {Math.round(r.weights.survey * 100)}, 체격 {Math.round(r.weights.body * 100)}{m ? `, 안면 ${Math.round(r.weights.face * 100)}` : ''}의 비중으로 합쳤습니다. 먹점이 클수록 크게 기울인 답입니다.</p>
+        {none ? group('조금씩 기울인 것', [...why.pro, ...why.con]) : <>{group(`${kor(r.primary)} 쪽으로 기울인 것`, why.pro)}{group('다른 쪽을 가리킨 것', why.con)}</>}
         {ev && <p className="fine">‘연구에 보고됨’은 체질별로 차이가 있었다는 뜻이며, 그 답만으로 체질을 가릴 수 있다는 뜻은 아닙니다.</p>}
       </section>
 
-      {m && (
-        <section className="rp-face">
-          <h2>얼굴 형상</h2>
-          <div className="fc">
-            <figure>{portrait ? <img src={portrait} alt="방문자의 먹 초상" /> : <span className="noimg" lang="zh-Hant">形</span>}<figcaption>{!portrait ? '초상 없이 잰 값만 싣습니다' : config.demo ? '시연용으로 만든 가상 인물의 초상입니다' : '렌즈에 비친 모습을 먹으로 옮긴 초상입니다. 마치면 지워집니다'}</figcaption></figure>
-            <dl>
-              <Mark t="얼굴 길이비" v={m.faceRatio.toFixed(2)} d="길이 ÷ 광대 폭" k={(m.faceRatio - 1.18) / 0.07} lo="둥글다" hi="갸름하다" />
-              <Mark t="턱 폭" v={m.jawRatio.toFixed(2)} d="턱 폭 ÷ 광대 폭" k={(m.jawRatio - 0.78) / 0.04} lo="갸름하다" hi="각지다" />
-              <Mark t="눈꼬리" v={`${m.canthus >= 0 ? '+' : '−'}${Math.abs(m.canthus).toFixed(1)}°`} d="눈머리에서 눈꼬리까지의 기울기" k={(m.canthus - 7) / 3.5} lo="내려감" hi="올라감" />
-              <div className="mk3"><dt>삼정 비율</dt><dd><div className="three">{([['上', m.upper], ['中', m.middle], ['下', m.lower]] as const).map(([h, v]) => <i key={h} style={{ flex: v }}><b lang="zh-Hant">{h}</b>{v.toFixed(2)}</i>)}</div></dd></div>
-            </dl>
-          </div>
-          {shape && <p className="theory"><b>이론으로 읽으면</b> {shape.name}에 가깝습니다. {shape.desc}으로 봅니다. 오행형과 삼정은 전통 이론의 해석이며 체질 경향 계산에는 {ev ? '쓰지 않았습니다' : '일부만 썼습니다'}. 위(上)는 이마 끝을 직접 재지 못해 추정한 값입니다.</p>}
-        </section>
-      )}
-
-      <section>
+      <section data-s="grain">
         <h2>몸의 결</h2>
         <div className="grain">
-          <Pole l="차가움" r="뜨거움" v={heat} t={heat > 0.25 ? '열이 많은 편입니다' : heat < -0.25 ? '몸이 찬 편입니다' : '한쪽으로 치우치지 않습니다'} />
-          <Pole l="소화 여림" r="소화 튼튼" v={dg} t={dg > 0.25 ? '소화가 잘되는 편입니다' : dg < -0.25 ? '소화가 약한 편이라고 답하셨습니다' : '무난한 편입니다'} />
-          <Pole l="땀 뒤 지침" r="땀 뒤 개운" v={sw} t={sw > 0.25 ? '땀을 흘리면 개운한 편입니다' : sw < -0.25 ? '땀을 흘리면 지치는 편입니다' : '한쪽으로 치우치지 않습니다'} />
+          <Pole l="차가움" r="뜨거움" v={r.dims.heat} t={heatOf(r.dims.heat)} />
+          <Pole l="소화 여림" r="소화 튼튼" v={r.dims.digest} t={digestOf(r.dims.digest)} />
+          <Pole l="땀 뒤 지침" r="땀 뒤 개운" v={r.dims.sweat} t={sweatOf(r.dims.sweat)} />
         </div>
-        <p className="fine">같은 체질 안에서도 찬 편과 뜨거운 편이 나뉩니다. 위 결은 응답을 옮긴 것이며 체질 경향에 다시 더하지 않았습니다.</p>
+        <p className="fine">같은 체질 안에서도 찬 편과 뜨거운 편이 나뉩니다. 위 결은 답을 옮긴 것이며 체질 경향에 다시 더하지 않았습니다.</p>
       </section>
 
-      <section>
-        <h2>양생 제안</h2>
-        {r.mixed && <div className="tabs" role="tablist">{[r.primary, r.secondary].map((k) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{CONSTITUTIONS[k].name}</button>)}</div>}
+      <section data-s="care">
+        <h2>전통 양생에서 권하는 것</h2>
+        {none && <p className="body">어느 쪽도 뚜렷하지 않아, 체질마다 권하는 것을 나누어 적습니다. 어느 하나를 따르실 필요는 없습니다.</p>}
+        {(mixed || none) && <div className="tabs" role="tablist">{(none ? r.types : [r.primary, r.secondary]).map((k) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{CONSTITUTIONS[k].name}</button>)}</div>}
         <div className="care">
-          <div><h3>가까이할 음식</h3><p>{list(c.foodGood)}</p></div>
-          <div><h3>줄일 음식</h3><p>{list(c.foodAvoid)}</p></div>
-          <div><h3>움직임</h3><p>{list(c.exercise)}</p></div>
-          <div><h3>마음가짐</h3><p>{list(c.lifestyle)}</p></div>
+          <div><h3>가까이할 음식</h3><p>{CARE[c.key].eat}</p></div>
+          <div><h3>줄일 음식</h3><p>{CARE[c.key].less}</p></div>
+          <div><h3>움직임</h3><p>{CARE[c.key].move}</p></div>
+          <div><h3>마음가짐</h3><p>{CARE[c.key].mind}</p></div>
         </div>
+        {fit(c.key, answers, profile, r.engine).map((t) => <p key={t} className="fit">{t}</p>)}
         <p className="sign"><b>이론에서 보는 편안한 신호</b>{c.healthSign}</p>
         <p className="fine">전통 체질 양생법에 요즘의 건강 상식을 더해 적은 것으로, 체질에 따른 효과가 연구로 확인된 것은 아닙니다. 알레르기가 있는 음식은 체질과 상관없이 피하고, 드시는 약이나 앓는 병이 있으면 의료진의 말을 먼저 따르세요.</p>
       </section>
 
-      <section className="rp-org">
-        <h2>장부 이론 도식</h2>
-        <div>
-          <Organs r={r} />
-          <p className="body">사상의학은 폐·비·간·신의 크고 작음으로 체질을 나눕니다. {a.name}은 <b>{a.organ}</b>(<span lang="zh-Hant">{a.organHanja}</span>)라고 봅니다. 장기를 잰 값이 아니라 이론을 그린 그림입니다.</p>
-        </div>
+      <section data-s="tune">
+        <h2>{n === 12 ? '열두 줄의 가락' : '답으로 엮은 가락'}</h2>
+        <p className="body">답을 고를 때마다 가야금 한 음이 울렸습니다. 줄 하나가 물음 하나이고, 고르신 답이 안족의 자리입니다. 차례로 이으면 이 가락이 됩니다.{ev && ' 나올 수 있는 가락은 모두 1,677만\u00a07,216가지입니다.'}</p>
+        <Strings engine={r.engine} answers={answers} />
       </section>
 
-      <section className="rp-end">
+      {!none && (
+        <section className="rp-verse" data-s="verse">
+          <h2>옛글 한 줄</h2>
+          <p className="han" lang="zh-Hant">{VERSES[c.key].nature.hanja.split(' ').map((h) => <span key={h}>{h}</span>)}</p>
+          <p className="ko">{VERSES[c.key].nature.ko}</p>
+          <p className="fine">이제마, 『동의수세보원』 「확충론」. 옮김은 묵광이 했습니다. 옛 이론의 표현이며 연구로 확인된 사실이 아닙니다.</p>
+          <p className="sign"><b>글귀에 빗대어, 오늘의 한 가지</b>{VERSES[c.key].today}</p>
+        </section>
+      )}
+
+      {m && (
+        <section className="rp-face" data-s="face">
+          <h2>얼굴 형상</h2>
+          <dl>
+            <Mark t="얼굴 길이비" v={m.faceRatio.toFixed(2)} d="길이 ÷ 광대 폭" k={(m.faceRatio - 1.18) / 0.07} lo="둥글다" hi="갸름하다" />
+            <Mark t="턱 폭" v={m.jawRatio.toFixed(2)} d="턱 폭 ÷ 광대 폭" k={(m.jawRatio - 0.78) / 0.04} lo="갸름하다" hi="각지다" />
+            <Mark t="눈꼬리" v={`${m.canthus >= 0 ? '+' : '−'}${Math.abs(m.canthus).toFixed(1)}°`} d="눈머리에서 눈꼬리까지의 기울기" k={(m.canthus - 7) / 3.5} lo="내려감" hi="올라감" />
+            <div className="mk3"><dt>삼정 비율</dt><dd><div className="three">{([['上', m.upper], ['中', m.middle], ['下', m.lower]] as const).map(([h, v]) => <i key={h} style={{ flex: v }}><b lang="zh-Hant">{h}</b>{v.toFixed(2)}</i>)}</div></dd></div>
+          </dl>
+          {shape && <p className="theory"><b>이론으로 읽으면</b> {shape.name}에 가깝습니다. {shape.desc}으로 봅니다. 오행형과 삼정은 전통 이론의 해석이며 체질 경향 계산에는 {ev ? '쓰지 않았습니다' : '일부만 썼습니다'}. 위(上)는 이마 끝을 직접 재지 못해 추정한 값입니다.</p>}
+        </section>
+      )}
+
+      {!none && (
+        <section className="rp-org" data-s="organ">
+          <h2>장부 이론 도식</h2>
+          <div>
+            <Organs k={r.primary} />
+            <p className="body">사상의학은 폐·비·간·신의 크고 작음으로 체질을 나눕니다. {a.name}은 <b>{a.organ}</b>(<span lang="zh-Hant">{a.organHanja}</span>)라고 봅니다. 장기를 잰 값이 아니라 이론을 그린 그림입니다.</p>
+          </div>
+        </section>
+      )}
+
+      <section className="rp-end" data-s="end">
         <h2>읽기 전에 알아 둘 것</h2>
         <ul>
           <li>비슷한 연구에서 여러 정보를 합친 도구와 전문가 진단이 일치한 비율은 대체로 55~69%였습니다. 이 기기는 아직 그 수준으로도 검증되지 않았습니다.</li>
@@ -207,11 +291,11 @@ export function ReportBody({ result: r, metrics: m, profile, answers, portrait, 
           {!ev && r.primary === 'taeyang' && <li>태양인은 인구의 0.1% 미만으로 추정될 만큼 드뭅니다. 태양인으로 나온 결과는 특히 조심해서 보세요.</li>}
           {profile.age >= 70 && <li>일흔이 넘으면 설문 판정과 전문가 진단이 잘 맞지 않는 경향이 있습니다. 참고로만 보세요.</li>}
           <li>참고한 연구는 대부분 한국 한의원 내원자를 대상으로 했고, 얼굴 기준값은 한국인 평균이 아니라 표준 얼굴 모형에서 잡은 잠정값입니다. 다른 인종이나 연령대에는 맞지 않을 수 있습니다.</li>
+          <li>이 기기의 문항은 KS-15가 아니라 따로 만든 것이며, 배점과 비중도 연구에서 학습한 값이 아니라 결과를 참고해 손으로 정한 값입니다.</li>
         </ul>
-        <h3>참고한 연구</h3>
-        <ol>{REFS.map(([w, t, j]) => <li key={w}><b>{w}</b> {t}. <i>{j}</i></li>)}</ol>
-        <p className="fine">이 기기의 문항은 KS-15가 아니라 따로 만든 것이며, 배점과 비중도 연구에서 학습한 값이 아니라 결과를 참고해 손으로 정한 값입니다.</p>
-        <p className="last">이 판독서는 참고용 건강 정보이며 의학적 진단이 아닙니다.</p>
+        <button type="button" className="fold" aria-expanded={refs} onClick={() => setRefs(!refs)}>참고한 연구 {REFS.length}편 {refs ? '접기' : '보기'}</button>
+        {refs && <ol>{REFS.map(([w, t, j]) => <li key={w}><b>{w}</b> {t}. <i>{j}</i></li>)}</ol>}
+        <div className="colo"><Seal chars="觀形" size={92} /><p className="last">이 판독서는 참고용 건강 정보이며<br />의학적 진단이 아닙니다.</p></div>
       </section>
     </article>
   )
@@ -224,31 +308,40 @@ function Mark({ t, v, d, k, lo, hi }: { t: string; v: string; d: string; k: numb
 function Pole({ l, r, v, t }: { l: string; r: string; v: number; t: string }) {
   return <div className="pole"><p><span>{l}</span><b>{t}</b><span>{r}</span></p><div><i style={{ left: `${50 + Math.max(-1, Math.min(1, v)) * 46}%` }} /></div></div>
 }
-/** 석채로 그은 호 */
-function Arcs({ r, pc }: { r: Result; pc: Record<TypeKey, number> }) {
-  const list = [...r.types].sort((x, y) => pc[y] - pc[x])
+/** 석채로 한 번에 그은 획. 끝으로 갈수록 붓이 마른다 */
+function Strokes({ r, pc }: { r: Result; pc: Record<TypeKey, number> }) {
+  const ev = r.engine === 'evidence', full = ev ? 76 : 100, W = 560
   return (
-    <svg className="arcs" viewBox="0 0 400 400" width="380" height="380" role="img" aria-label={list.map((k) => `${CONSTITUTIONS[k].name} ${pc[k]}퍼센트`).join(', ')}>
-      <defs><filter id="pig" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency=".55" numOctaves="2" seed="8" result="n" /><feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -2.1 1.75" result="m" /><feComposite in="SourceGraphic" in2="m" operator="in" result="g" /><feTurbulence type="fractalNoise" baseFrequency=".04" numOctaves="2" seed="3" result="w" /><feDisplacementMap in="g" in2="w" scale="5" /></filter></defs>
-      {list.map((k, i) => {
-        const R = 172 - i * 40, L = 2 * Math.PI * R
+    <ul className="strokes">
+      {[...r.types].sort((x, y) => pc[y] - pc[x]).map((k, i) => {
+        const w = Math.max(20, (pc[k] / full) * W), base = (PRIOR_E[k] * 100 * W) / full, c = CONSTITUTIONS[k]
         return (
-          <g key={k} transform="rotate(-90 200 200)">
-            <circle cx="200" cy="200" r={R} fill="none" stroke="rgba(60,42,24,.14)" strokeWidth="2" />
-            <circle className="arc" cx="200" cy="200" r={R} fill="none" stroke={CONSTITUTIONS[k].color} strokeWidth={i ? 20 : 27} strokeDasharray={`${(L * pc[k]) / 100} ${L}`} filter="url(#pig)" style={{ ['--l' as string]: `${(L * pc[k]) / 100}`, animationDelay: `${0.3 + i * 0.2}s` }} />
-          </g>
+          <li key={k} className={k === r.primary && !flat(r) ? 'on' : ''}>
+            <b>{c.name}</b><em lang="zh-Hant">{c.hanja.slice(0, 2)}</em>
+            <svg viewBox={`0 0 ${W} 72`} preserveAspectRatio="none" aria-hidden="true">
+              <line x1="0" x2={W} y1="60" y2="60" stroke="rgba(60,42,24,.2)" strokeWidth="1.5" />
+              <g className="sk" style={{ animationDelay: `${0.35 + i * 0.28}s` }}>
+                <g fill={c.color} filter="url(#pig)">
+                  <path d={`M4 30C10 14 22 12 34 15L${w * 0.72} 17C${w * 0.86} 17 ${w * 0.95} 19 ${w} 21L${w * 0.93} 27L${w - 3} 32L${w * 0.9} 37L${w - 8} 42L${w * 0.8} 46L26 50C12 50 2 44 4 30Z`} />
+                </g>
+                <path d={`M30 24L${w * 0.86} 26M46 41L${w * 0.7} 40`} stroke="rgba(241,226,196,.34)" strokeWidth="1.6" strokeDasharray="60 14 120 22" fill="none" />
+              </g>
+              {ev && <line x1={base} x2={base} y1="4" y2="66" stroke="#2a2018" strokeWidth="2" />}
+            </svg>
+            <strong>{pc[k]}</strong>
+          </li>
         )
       })}
-      <text x="200" y="222" textAnchor="middle" className="n">{pc[r.primary]}</text>
-    </svg>
+    </ul>
   )
 }
-function Organs({ r }: { r: Result }) {
+/** 그 체질의 장부 크기를 이론대로 그린다. 방문자의 장기를 잰 것이 아니다 */
+function Organs({ k }: { k: TypeKey }) {
   const pos: Record<string, [number, number]> = { lung: [150, 46], spleen: [254, 150], liver: [150, 254], kidney: [46, 150] }
   return (
     <svg viewBox="0 0 300 300" width="300" height="300" aria-hidden="true">
       <circle cx="150" cy="150" r="104" fill="none" stroke="rgba(60,42,24,.3)" strokeDasharray="2 7" />
-      {ORGANS.map((o) => { const [x, y] = pos[o.key], s = 17 + (r.organs[o.key] / 100) * 27; return <g key={o.key}><circle cx={x} cy={y} r={s} fill="#2a2018" opacity={0.18 + (r.organs[o.key] / 100) * 0.62} filter="url(#pig)" /><text x={x} y={y + 9} textAnchor="middle" className="o" fill={r.organs[o.key] > 46 ? '#f3e8d2' : '#2a2018'}>{o.hanja}</text></g> })}
+      {ORGANS.map((o) => { const [x, y] = pos[o.key], v = 0.5 + ORGAN_EFFECT[k][o.key] * 0.42, s = 17 + v * 27; return <g key={o.key}><circle cx={x} cy={y} r={s} fill="#2a2018" opacity={0.24 + v * 0.62} filter="url(#pig)" /><text x={x} y={y + 9} textAnchor="middle" className="o" fill={v > 0.4 ? '#f7ecd6' : '#2a2018'}>{o.hanja}</text></g> })}
     </svg>
   )
 }

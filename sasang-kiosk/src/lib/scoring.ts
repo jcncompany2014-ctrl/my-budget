@@ -110,7 +110,8 @@ const PRIOR_CLASSIC: Dist = { taeyang: 0.35, soyang: 1.0, taeeum: 1.1, soeum: 1.
  * · 얼굴은 문헌이 받쳐 주는 두 지표(얼굴 길이비·턱 폭)만, 태음–소음 축으로만 쓴다
  */
 const E3: TypeKey[] = ['taeeum', 'soyang', 'soeum']
-const PRIOR_E: Dist = { taeyang: 0, soyang: 0.337, taeeum: 0.392, soeum: 0.271 }
+/** 아무것도 묻기 전의 자리 */
+export const PRIOR_E: Dist = { taeyang: 0, soyang: 0.337, taeeum: 0.392, soeum: 0.271 }
 export const SHOW_CAP = 0.7
 
 const FACE_EVIDENCE: Record<TypeKey, Partial<Record<keyof FaceMetrics, number>>> = {

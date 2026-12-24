@@ -5,11 +5,12 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { createServer } from 'vite'
 
 const root = new URL('..', import.meta.url).pathname
-let vite, S, Q, H, F, K, G, face
+let vite, S, Q, H, F, K, G, C, T, R, U, face
 before(async () => {
   vite = await createServer({ root, configFile: false, logLevel: 'error', appType: 'custom', server: { middlewareMode: true, hmr: false, ws: false }, optimizeDeps: { noDiscovery: true }, assetsInclude: ['**/*.bin'] })
   const load = (p) => vite.ssrLoadModule(p)
   S = await load('/src/lib/scoring.ts'); Q = await load('/src/data/questions.ts'); H = await load('/src/lib/share.ts'); F = await load('/src/lib/face.ts'); K = await load('/src/world/facekit.ts'); G = await load('/src/world/quality.ts')
+  C = await load('/src/lib/chart.ts'); T = await load('/src/lib/story.ts'); R = await load('/src/lib/care.ts'); U = await load('/src/audio/sound.ts')
   face = F.computeMetrics(K.NEUTRAL.map((q) => ({ x: q.x, y: q.y, z: 0, visibility: 1 })), 1000, 1000)
 })
 after(() => vite?.close())
@@ -119,6 +120,71 @@ test('가져가기: 접었다 펴면 같은 판독이 된다', () => {
 
 test('가져가기: 망가진 주소는 조용히 거절한다', () => {
   for (const s of ['', 'x', 'e~999~M~1~1~1~', 'e~000000000000~X~14~4l~jz~~', 'e~000000000000~M~~~~~', '<script>', '~~~~~~~~~', '%E0%A4%A']) assert.equal(H.unpack(s), null, s)
+})
+
+test('가져가기: 판 번호가 없는 옛 주소도 펴지고, 이상한 값은 정리한다', () => {
+  const old = H.unpack('e~000000000000~F~14~4l~go~~'); assert.equal(old.rules, 1); assert.equal(old.profile.age, 40)
+  assert.equal(H.unpack(H.pack({ engine: 'classic', profile: who(), answers: {}, metrics: null, date: new Date() })).rules, H.RULES)
+  assert.ok(Math.abs(H.unpack('e2~000000000000~F~14~4l~go~~zzzzzzzzzz').date - Date.now()) < 6e4, '말이 안 되는 날짜는 오늘로')
+  assert.equal(H.unpack('e2~900000000000~F~14~4l~go~~').answers.sweat, undefined); assert.equal(H.unpack('e2~000000000000~F~14~4l~go~1.2.3~').metrics, null)
+  assert.ok(H.unpack(encodeURIComponent('e2~000000000000~F~14~4l~go~~')), '메신저가 주소를 다시 적어도')
+})
+
+/** 같은 답, 같은 사람의 판독 한 벌 */
+const read = (engine, answers, p = who(), m = null) => ({ result: S.computeResult(answers, p, m, engine), answers, metrics: m })
+const every = (engine, i) => Object.fromEntries(Q.questionsFor(engine).map((q) => [q.id, Math.min(i, q.options.length - 1)]))
+
+test('형상도: 별은 답마다 하나, 결과 체질과 같은 답일수록 가운데에 온다', () => {
+  for (const [e, n] of [['evidence', 12], ['classic', 18]]) for (const t of E3) {
+    const d = read(e, lean(e, t)), l = C.stars(d); assert.equal(l.length, n)
+    for (const s of l) assert.ok(Number.isFinite(s.ang + s.r + s.r0) && s.r >= 0 && s.r <= 1.3 && s.r0 >= -0.2 && s.r0 <= 1.4, `${e} ${s.id} ${s.r} ${s.r0}`)
+    if (d.result.primary === t) assert.ok(l.filter((s) => s.type === t).every((s) => s.r < 0.7))
+    assert.deepEqual(l, C.stars(d), '같은 답이면 같은 그림')
+  }
+  assert.ok(C.stars(read('evidence', every('evidence', 9))).every((s) => s.type === null && s.r > 1), '어느 쪽도 아닌 답은 바깥 고리의 빈 별')
+  assert.ok(C.stars(read('evidence', {})).every((s) => s.type === null))
+})
+
+test('형상도: 얼굴선은 잰 비율을 그대로 옮긴다', () => {
+  for (const o of [{}, { faceRatio: face.faceRatio * 1.12, jawRatio: face.jawRatio * 0.92 }, { mouthRatio: face.mouthRatio * 1.2, noseRatio: face.noseRatio * 0.85 }]) {
+    const m = { ...face, ...o }, f = C.faceFrom(m), near = (a, b, n) => assert.ok(Math.abs(a - b) < 0.04, `${n} ${a} ≠ ${b}`)
+    assert.ok(f.every((p) => Number.isFinite(p.x + p.y)))
+    near((f[397].x - f[172].x) / 2, m.jawRatio, '턱'); near((f[291].x - f[61].x) / 2, m.mouthRatio, '입'); near((f[358].x - f[129].x) / 2, m.noseRatio, '코')
+    near((f[152].y - f[10].y) / 2, m.faceRatio, '얼굴 길이')
+  }
+})
+
+test('판독 글: 고른 답만 말하고, 답이 고르면 어느 쪽이라고 적지 않는다', () => {
+  const r = rng(11)
+  for (let i = 0; i < 600; i++) {
+    const e = i % 3 ? 'evidence' : 'classic', a = Object.fromEntries(Q.questionsFor(e).map((q) => [q.id, Math.floor(r() * q.options.length)]))
+    const d = read(e, a, who({ bmi: 16 + r() * 18 }), r() < 0.5 ? face : null), s = T.story(d.result, a), w = T.reasons(d.result, a, d.metrics)
+    assert.ok(s.length > 20 && !/undefined|null|NaN/.test(s + T.lineOf(d.result) + T.tone(d.result).ko), s)
+    assert.ok(!/대변|설사|골격|허리/.test(s.replace(/‘[^’]*’/g, '')), '큰 글씨로 세우지 않기로 한 답: ' + s)
+    assert.ok(w.pro.every((f) => f.value > 0) && w.con.every((f) => f.value <= 0)); assert.ok(w.pro.length + w.con.length <= 7)
+  }
+  for (const p of [who({ bmi: 18 }), who({ bmi: 22 }), who({ bmi: 24 })]) { const d = read('evidence', every('evidence', 9), p); if (T.flat(d.result)) assert.equal(T.tone(d.result).name, '여백') }
+  assert.ok(T.flat(read('evidence', every('evidence', 9), who({ bmi: 22 })).result)); assert.ok(!T.flat(read('evidence', lean('evidence', 'taeeum'), who({ bmi: 26 })).result))
+})
+
+test('양생: 답과 어긋나는 권유에는 한마디를 붙인다', () => {
+  const p = who(); assert.equal(R.fit('soyang', { temp: 1 }, p).length, 1); assert.equal(R.fit('soeum', { temp: 0 }, p).length, 1); assert.equal(R.fit('taeeum', { appetite: 2, digest: 2, sweat: 2 }, p).length, 3)
+  assert.equal(R.fit('taeeum', {}, p).length, 0); assert.equal(R.fit('taeeum', {}, who({ age: 74 })).length, 1)
+  assert.equal(R.fit('soyang', { temp: 1, digest: 2 }, p, 'classic').length, 0, '4체질 문항은 번호의 뜻이 다르다')
+  for (const t of [...E3, 'taeyang']) for (const v of Object.values(R.CARE[t])) assert.ok(v.length > 4 && !/치료|낫|예방|효과가 있/.test(v), v)
+})
+
+test('가락: 답하지 않은 자리는 쉬고, 같은 답이면 같은 가락이다', () => {
+  const ids = Q.questionsFor('evidence').map((q) => q.id), a = every('evidence', 1), t = U.tuneOf(ids, a)
+  assert.equal(t.length, 12); assert.deepEqual(t, U.tuneOf(ids, a)); assert.equal(U.tuneOf(ids, {}).filter((x) => x != null).length, 0)
+  for (const i of [0, 1, 2, 3]) for (const e of ['evidence', 'classic']) for (const n of U.tuneOf(Q.questionsFor(e).map((q) => q.id), every(e, i))) assert.ok(Number.isInteger(n) && n >= -1 && n <= 10, String(n))
+})
+
+test('화질 조절: 멈칫한 한두 프레임은 넘기고, 긴 프레임이 이어지면 낮춘다. 50Hz 화면에서도 되올린다', () => {
+  const run = (g, ms, n, t0 = 3) => { let t = t0; for (let i = 0; i < n; i++) { g.tick(t, ms); t += ms / 1000 } return t }
+  const a = new G.Governor(); run(a, 16, 200); a.tick(9, 900); a.tick(10, 900); assert.equal(a.q, 1)
+  const b = new G.Governor(); run(b, 500, 40); assert.ok(b.q < 0.8, '정말 느린 기기: ' + b.q)
+  const c = new G.Governor({ q: 0.6 }); run(c, 20, 3000); assert.ok(c.q > 0.9, '50Hz: ' + c.q)
 })
 
 test('준비된 초상: 그림과 얼굴 좌표가 짝이 맞는다', () => {

@@ -5,6 +5,7 @@
 import { bakeBranch, bakeFiber, bakeLattice, bakeNoise, bakeStipple } from './bake'
 import { Governor, type Learned } from './quality'
 import { BUST_STRIDE, buildBust, loadBody } from './bust'
+import type { Frame } from '../lib/tracker'
 import { NEUTRAL_UNIT, bakeFace, bakeZone, subMesh, type FaceTextures } from './facekit'
 import { bindTex, freeTarget, params, program, target, texFrom, type GL, type Prog, type Target } from './gl'
 import { InkEngine, ROI, type InkSlot } from './ink'
@@ -17,7 +18,9 @@ export const H = 1920
 /** 무대 상태(전부 숫자) */
 export const STATE = {
   // 한지
-  px: 540, py: 790, pw: 390, ph: 590, pr: 3, glow: 0, wood: 0, lattice: 1, flat: 0, branch: 0, silk: 0, roll: 0,
+  px: 540, py: 790, pw: 390, ph: 590, pr: 3, glow: 0, wood: 0, lattice: 1, flat: 0, branch: 0, silk: 0, roll: 0, wind: 0, wound: 0,
+  // 판독: 세 가닥의 먹 실
+  wv0: 0, wv1: 0, wv2: 0, wv: 0,
   // 방
   room: 1, floor: 0, floorY: 1500, pool: 0,
   // 빛기둥
@@ -91,7 +94,7 @@ export class World {
   private nDust = 0
   private half = false
   tex!: FaceTextures
-  private video: HTMLVideoElement | null = null
+  private video: Frame | null = null
   private vmap: VideoMap = { ax: 0, bx: 0, cy: 0, dy: 0, expo: 1 }
   private engine!: InkEngine
   /** 먹 그림 두 장(보이는 것·바로 앞의 것)과 실시간용 한 장 */
@@ -212,7 +215,7 @@ export class World {
     this.nBust = d.length / BUST_STRIDE
   }
   /** 카메라를 잇거나 뗀다. 이어져 있는 동안 새 장면이 올 때마다 먹 초상을 다시 그린다 */
-  setVideo(v: HTMLVideoElement | null, map?: VideoMap) {
+  setVideo(v: Frame | null, map?: VideoMap) {
     if (this.video && !v && this.ok) { this.blankVideo(); this.engine.wipe([this.inkLive]) }
     this.video = v
     this.seenAt = -1
@@ -234,14 +237,14 @@ export class World {
   /** 지금 자리(fx·fy·fs)의 카메라 장면을 먹으로 그린다 */
   private paintVideo(slot: InkSlot, roll = 0) {
     const m = this.vmap, s = this.s, v = this.video!
-    this.upload(v)
-    this.engine.paint(slot, this.T.video, { ...m, x: s.fx, y: s.fy, s: s.fs, roll, dens: Math.abs(m.ax) * v.videoWidth }, false, this.mesh, 0.31)
+    this.upload(v.src)
+    this.engine.paint(slot, this.T.video, { ...m, x: s.fx, y: s.fy, s: s.fs, roll, dens: Math.abs(m.ax) * v.w }, false, this.mesh, 0.31)
   }
   /** 채록: 지금 비친 한 장면을 고운 먹 그림으로 남기고, 원본 사진은 그 자리에서 버린다. roll 만큼 고개를 바로 세운다 */
   freeze(roll = 0) {
     if (this.photo) return true
     const v = this.video
-    if (!v || !v.videoWidth || !this.ok) return false
+    if (!v || !v.w || !this.ok) return false
     this.ink ??= this.engine.slot(false)
     this.paintVideo(this.ink, roll)
     this.video = null
@@ -517,8 +520,8 @@ export class World {
       if (s.rev < 1 || s.fblur > 0 || (s.mag > 0.001 && s.mfoc > 0)) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.faceT.tex); gl.generateMipmap(gl.TEXTURE_2D) }
     }
     const v = this.video
-    if (v && s.video > 0.001 && v.readyState >= 2 && v.currentTime !== this.seenAt) {
-      this.seenAt = v.currentTime
+    if (v && s.video > 0.001 && v.at >= 0 && v.at !== this.seenAt) {
+      this.seenAt = v.at
       this.inkLive ??= this.engine.slot(true)
       this.paintVideo(this.inkLive)
     }
@@ -547,7 +550,7 @@ export class World {
     f4('uInkP', I ? s.video : 0, v ? 1 : s.swap, yaw, pic && I ? 1 : 0); f4('uRoi', ...ROI)
     f4('uRing', s.ring, s.ringR, s.tick, s.glass); f4('uAp', s.apOpen, s.ap, s.apRot, 0)
     f4('uMag', s.mx, s.my, s.mr, s.mag); f4('uMagB', s.mzoom, s.mamb, s.mfoc, 0)
-    f4('uRoll', s.roll, s.silk, 0, 0); f4('uSpark', s.sx, s.sy, s.sk, s.spark); f4('uSwal', s.swallow, s.swx, s.swy, 0)
+    f4('uRoll', s.roll, s.silk, s.wind, s.wound); f4('uWeave', s.wv0, s.wv1, s.wv2, s.wv); gl.uniform3f(p.u('uWeaveW'), this.weave[0], this.weave[1], this.weave[2]); f4('uSpark', s.sx, s.sy, s.sk, s.spark); f4('uSwal', s.swallow, s.swx, s.swy, 0)
     f4('uMisc', s.lattice, s.flat, like ? s.pearl : 0, s.gather)
     const A = new Float32Array(40), B = new Float32Array(40)
     let n = 0
@@ -639,6 +642,12 @@ export class World {
     gl.uniform2f(p.u('uRes'), w, h)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
+  /** 세 가닥의 비중(설문·체격·안면) */
+  weave = [0.5, 0.3, 0.2]
   tint: [number, number, number] = [0.31, 0.56, 0.42]
-  setTint(hex: string) { const n = parseInt(hex.slice(1), 16); this.tint = [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255] }
+  /** 체질의 빛깔. 석채처럼 가라앉힌다(원색 그대로 비추면 네온처럼 뜬다) */
+  setTint(hex: string) {
+    const n = parseInt(hex.slice(1), 16), c = [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255], y = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11
+    this.tint = c.map((v, i) => (v * 0.62 + y * 0.38) * 0.82 + [0.9, 0.78, 0.6][i] * 0.18) as [number, number, number]
+  }
 }

@@ -173,7 +173,8 @@ export function medianMetrics(list: FaceMetrics[]): FaceMetrics {
   const out = {} as FaceMetrics
   for (const k of keys) {
     const v = list.map((m) => m[k]).sort((x, y) => x - y)
-    out[k] = v[Math.floor(v.length / 2)]
+    // 휴대폰으로 옮길 때 쓰는 자릿수로 여기서 맞춘다: 키오스크와 휴대폰이 같은 값으로 셈하게
+    out[k] = Math.round((v[Math.floor(v.length / 2)] + 60) * 1000) / 1000 - 60
   }
   return out
 }
@@ -190,34 +191,35 @@ export interface Quality {
   off: number
   /** 기울임(도) */
   tilt: number
-  /** 다른 조건은 맞고 표정만 남았다(오래 못 맞추면 그대로 진행) */
+  /** 조금만 벗어났다(오래 못 맞추면 그대로 진행) */
   soft: boolean
 }
 
-export function assessQuality(lm: NormalizedLandmark[], w: number, h: number): Quality {
+/** cx·cy: 렌즈 가운데가 장면의 어디인지(0..1), zoom: 당긴 배율 */
+export function assessQuality(lm: NormalizedLandmark[], w: number, h: number, cx = 0.5, cy = 0.5, zoom = 1): Quality {
   const p = toPx(lm, w, h)
   const faceW = d(p[234], p[454])
-  const size = faceW / Math.min(w, h)
+  const size = (faceW / Math.min(w, h)) * zoom
   const left = d(p[1], p[234])
   const right = d(p[1], p[454])
   const yaw = (left - right) / (left + right) // -1..1
   const c = mid(p[234], p[454])
-  const offX = (c.x - w / 2) / w
-  const offY = (mid(p[10], p[152]).y - h / 2) / h
-  const tilt = Math.abs(Math.atan2(p[263].y - p[33].y, p[263].x - p[33].x)) * (180 / Math.PI)
-
-  let message = '좋습니다. 그대로 계세요'
-  let ok = true
-  if (size < 0.28) { ok = false; message = '조금 더 가까이 다가와 주세요' }
-  else if (size > 0.78) { ok = false; message = '조금 뒤로 물러나 주세요' }
-  else if (Math.abs(offX) > 0.14 || Math.abs(offY) > 0.16) { ok = false; message = '얼굴을 렌즈 가운데에 맞춰 주세요' }
-  else if (Math.abs(yaw) > 0.14) { ok = false; message = '정면을 바라봐 주세요' }
-  else if (Math.min(tilt, 180 - tilt) > 8) { ok = false; message = '고개를 똑바로 세워 주세요' }
+  const offX = (c.x / w - cx) * zoom
+  const offY = (mid(p[10], p[152]).y / h - cy) * zoom
+  const lean = Math.abs(Math.atan2(p[263].y - p[33].y, p[263].x - p[33].x)) * (180 / Math.PI), tilt = Math.min(lean, 180 - lean)
+  const off = Math.max(Math.abs(offX) / 0.14, Math.abs(offY) / 0.16)
   // 웃거나 말하면 턱과 입 비율이 달라진다
   const mouth = d(p[13], p[14]) / Math.max(1e-6, d(p[61], p[291]))
-  const soft = ok && mouth > 0.1
-  if (soft) { ok = false; message = '입을 다물고 편안한 표정을 지어 주세요' }
-  return { ok, soft, message, size, yaw, off: Math.max(Math.abs(offX) / 0.14, Math.abs(offY) / 0.16), tilt: Math.min(tilt, 180 - tilt) }
+
+  const message = size < 0.28 ? '조금 더 가까이 다가와 주세요'
+    : size > 0.78 ? '조금 뒤로 물러나 주세요'
+    : off > 1 ? '얼굴을 렌즈 가운데에 맞춰 주세요'
+    : Math.abs(yaw) > 0.14 ? '정면을 바라봐 주세요'
+    : tilt > 9 ? '고개를 똑바로 세워 주세요'
+    : mouth > 0.1 ? '입을 다물고 편안한 표정을 지어 주세요' : ''
+  // 앉은 분, 고개를 바로 세우기 어려운 분: 재는 데 지장이 없을 만큼만 벗어났으면 오래 기다리게 하지 않는다
+  const soft = !!message && size > 0.23 && size < 0.86 && off < 1.8 && Math.abs(yaw) < 0.19 && tilt < 18
+  return { ok: !message, soft, message: message || '좋습니다. 그대로 계세요', size, yaw, off, tilt }
 }
 
 /** 오행형(五行形) 얼굴형 분류 */

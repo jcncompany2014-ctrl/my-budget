@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { createPortal } from 'react-dom'
 import { Ghost, Head, Lamp, Rise, useLeave, useScene, world } from '../ui/stage'
 import { say, sound } from '../audio/sound'
 import { ease } from '../world/math'
 import { LENS } from '../lib/tracker'
+import { medal } from './Survey'
 import type { Profile } from '../lib/scoring'
 import { FigureDefs, Man, Woman } from '../ui/Figures'
 
@@ -10,7 +12,7 @@ const FLOOR = 1424
 /** cm → 무대 y */
 const yOf = (cm: number) => FLOOR - cm * 4.72
 
-export function ProfileScreen({ profile, setProfile, onNext, onBack }: { profile: Profile; setProfile: (p: Profile) => void; onNext: () => void; onBack: () => void }) {
+export function ProfileScreen({ profile, setProfile, face, onNext, onBack }: { profile: Profile; setProfile: Dispatch<SetStateAction<Profile>>; face: boolean; onNext: () => void; onBack: () => void }) {
   const { out, leave } = useLeave()
   const bmi = profile.weight / (profile.height / 100) ** 2
 
@@ -31,6 +33,12 @@ export function ProfileScreen({ profile, setProfile, onNext, onBack }: { profile
     sound.bell(330, 0.6)
     leave(1.75, onNext, () => {
       const w = world
+      if (!face) { // 얼굴을 비추지 않는 길: 자가 곧장 윤도 한가운데의 둥근 한지로 말린다
+        const { ring, glass, ap, wood, ...to } = medal()
+        w.lampsOff(0.4); w.to({ wood, ring, glass, ap }, 0.45)
+        w.to({ ...to, glow: 0.8, beamX: 540, beam: 0.9, beamDrop: 0.5, beamW: 0.24, floor: 0.4 }, 1.3, ease.inOut, 0.1)
+        return
+      }
       // 한지 자가 빛을 품은 채 둥글게 말리고, 놋쇠 고리가 끼워지고, 조리개가 그 빛을 물며 닫힌다
       w.lampsOff(0.4)
       w.set({ ringR: LENS.r, apOpen: 1 })
@@ -55,19 +63,19 @@ export function ProfileScreen({ profile, setProfile, onNext, onBack }: { profile
           <label>성별</label>
           <div className="two" role="radiogroup" aria-label="성별">
             {(['M', 'F'] as const).map((s, i) => (
-              <Lamp key={s} i={i} glow={profile.sex === s ? 1 : 0.3} delay={0.8 + i * 0.1} pressed={profile.sex === s} className={profile.sex === s ? 'on' : 'dim'} onPress={() => { sound.drop(0.6); setProfile({ ...profile, sex: s }) }}>
+              <Lamp key={s} i={i} glow={profile.sex === s ? 1 : 0.3} delay={0.8 + i * 0.1} pressed={profile.sex === s} className={profile.sex === s ? 'on' : 'dim'} onPress={() => { sound.drop(0.6); setProfile((p) => ({ ...p, sex: s })) }}>
                 {s === 'M' ? '남성' : '여성'}
               </Lamp>
             ))}
           </div>
         </div>
-        <Dial label="나이" unit="세" min={14} max={95} value={profile.age} onChange={(age) => setProfile({ ...profile, age })} delay={0.85} />
-        <Dial label="키" unit="cm" min={120} max={210} value={profile.height} onChange={(height) => setProfile({ ...profile, height })} delay={1} />
-        <Dial label="몸무게" unit="kg" min={30} max={150} value={profile.weight} onChange={(weight) => setProfile({ ...profile, weight })} delay={1.15} />
+        <Dial label="나이" unit="세" min={14} max={95} value={profile.age} onChange={(age) => setProfile((p) => ({ ...p, age }))} delay={0.85} />
+        <Dial label="키" unit="cm" min={120} max={210} value={profile.height} onChange={(height) => setProfile((p) => ({ ...p, height }))} delay={1} />
+        <Dial label="몸무게" unit="kg" min={30} max={150} value={profile.weight} onChange={(weight) => setProfile((p) => ({ ...p, weight }))} delay={1.15} />
       </div>
       <div className="row bottom">
         <Ghost onPress={() => leave(0.7, onBack, () => world.lampsOff(0.4))}>이전</Ghost>
-        <Lamp i={2} glow={0.95} delay={1.3} className="cta" onPress={next}>형상 판독으로</Lamp>
+        <Lamp i={2} glow={0.95} delay={1.3} className="cta" onPress={next}>{face ? '형상 판독으로' : '문진으로'}</Lamp>
       </div>
     </section>
   )
@@ -78,6 +86,10 @@ function Dial({ label, unit, min, max, value, onChange, delay }: { label: string
   const PX = 17 // 한 칸
   const v = useRef(value)
   const cb = useRef(onChange)
+  const [pad, setPad] = useState(false)
+  // 맞춘 값을 소리로 알려 준다(멈춘 뒤에 한 번)
+  const firstV = useRef(true)
+  useEffect(() => { if (firstV.current) { firstV.current = false; return } const t = window.setTimeout(() => say(`${label} ${value}${unit === 'cm' ? '센티미터' : unit === 'kg' ? '킬로그램' : unit}`), 700); return () => window.clearTimeout(t) }, [value, label, unit])
   const [pos, setPos] = useState(value)
   const drag = useRef<{ x: number; p: number; vx: number; t: number } | null>(null)
   const raf = useRef(0)
@@ -112,7 +124,7 @@ function Dial({ label, unit, min, max, value, onChange, delay }: { label: string
       <label>{label}</label>
       <div className="dial">
         <button type="button" className="pm" aria-label={`${label} 줄이기`} onPointerDown={() => press(-1)} onPointerUp={release} onPointerLeave={release} onPointerCancel={release} onClick={(e) => { if (!e.detail) set(v.current - 1) }}>−</button>
-        <div className="read"><b>{value}</b><small>{unit}</small></div>
+        <button type="button" className="read" aria-label={`${label} ${value}${unit}. 눌러서 숫자로 넣기`} onClick={() => { cancelAnimationFrame(raf.current); sound.tap(); setPad(true) }}><b>{value}</b><small>{unit}</small></button>
         <button type="button" className="pm" aria-label={`${label} 늘리기`} onPointerDown={() => press(1)} onPointerUp={release} onPointerLeave={release} onPointerCancel={release} onClick={(e) => { if (!e.detail) set(v.current + 1) }}>+</button>
         <div className="rule" role="slider" tabIndex={0} aria-label={label} aria-valuemin={min} aria-valuemax={max} aria-valuenow={value} aria-valuetext={`${value}${unit}`}
           onKeyDown={(e) => { const d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageUp: 10, PageDown: -10 }[e.key]; if (d) { e.preventDefault(); set(v.current + d) } }}
@@ -131,8 +143,28 @@ function Dial({ label, unit, min, max, value, onChange, delay }: { label: string
           <s />
         </div>
       </div>
+      {pad && <Pad label={label} unit={unit} min={min} max={max} onClose={(n) => { setPad(false); if (n != null) set(n) }} />}
     </div>
   )
+}
+
+/** 숫자판: 눈금을 끌기 어려우면 숫자를 눌러 넣는다 */
+function Pad({ label, unit, min, max, onClose }: { label: string; unit: string; min: number; max: number; onClose: (n?: number) => void }) {
+  const [t, setT] = useState('')
+  const n = Number(t), ok = t !== '' && n >= min && n <= max
+  const put = (k: string) => { sound.tick(); setT((x) => (k === '←' ? x.slice(0, -1) : (x + k).replace(/^0+/, '').slice(0, 3))) }
+  const key = useRef((_: KeyboardEvent) => {})
+  useEffect(() => { key.current = (e) => { if (/^\d$/.test(e.key)) put(e.key); else if (e.key === 'Backspace') put('←'); else if (e.key === 'Enter' && ok) onClose(n); else if (e.key === 'Escape') onClose() } })
+  useEffect(() => { const f = (e: KeyboardEvent) => { if (/^\d$|Backspace|Enter|Escape/.test(e.key)) { e.preventDefault(); key.current(e) } }; window.addEventListener('keydown', f); return () => window.removeEventListener('keydown', f) }, [])
+  return createPortal(
+    <div className="modal" role="dialog" aria-modal="true" aria-label={`${label} 숫자로 넣기`} onClick={() => onClose()}>
+      <div className="card pad" onClick={(e) => e.stopPropagation()}>
+        <h3>{label}</h3>
+        <output className={t && !ok && t.length >= String(min).length ? 'no' : ''}><b>{t || '–'}</b><small>{unit}</small></output>
+        <p>{min}부터 {max}까지 넣을 수 있습니다</p>
+        <div className="keys">{['1', '2', '3', '4', '5', '6', '7', '8', '9', '←', '0'].map((k) => <button key={k} type="button" aria-label={k === '←' ? '지우기' : k} onClick={() => put(k)}>{k}</button>)}<button type="button" className="go" disabled={!ok} onClick={() => onClose(n)}>확인</button></div>
+      </div>
+    </div>, document.querySelector('.stage')!)
 }
 
 /** 한지 자 위의 먹 그림: 도포·치마 차림의 사람이 키에 맞춰 선다 */
@@ -152,7 +184,7 @@ function Figure({ profile, bmi }: { profile: Profile; bmi: number }) {
           <g key={cm}><line x1={392 - (cm % 50 === 0 ? 42 : 20)} x2={392} y1={yOf(cm)} y2={yOf(cm)} stroke="#2a2119" strokeWidth={cm % 50 === 0 ? 2.4 : 1.4} opacity=".7" />{cm % 50 === 0 && cm > 0 && <text x="342" y={yOf(cm) + 8} textAnchor="end" className="tk">{cm}</text>}</g>
         ))}
         <g style={{ transform: `translate(189px, ${FLOOR}px) scale(1, ${h / 750})`, transition: 'transform .45s cubic-bezier(.2,.8,.2,1)' }}>
-          {profile.sex === 'M' ? <Man wide={wide} /> : <Woman wide={wide} />}
+          <g filter="url(#f-shade)">{profile.sex === 'M' ? <Man wide={wide} /> : <Woman wide={wide} />}</g>
         </g>
         {/* 앰버 수평선이 정수리를 짚는다 */}
         <g style={{ transform: `translateY(${y}px)`, transition: 'transform .45s cubic-bezier(.2,.8,.2,1)' }}>

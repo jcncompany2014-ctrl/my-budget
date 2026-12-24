@@ -1,3 +1,4 @@
+import { medal, medalFace } from './Survey'
 import { useEffect, useRef, useState } from 'react'
 import { Ghost, Head, Lamp, useLeave, useScene, world } from '../ui/stage'
 import { say, sound } from '../audio/sound'
@@ -28,6 +29,7 @@ export function Scan({ sex, onNext, onBack, onSkip }: { sex: 'M' | 'F'; onNext: 
   const [result, setResult] = useState<ScanResult | null>(null)
   const [tryN, setTry] = useState(0)
   const [forceDemo, setForceDemo] = useState(false)
+  const [slow, setSlow] = useState(false)
   const over = useRef<HTMLCanvasElement>(null)
   const { out, leave, busy } = useLeave()
   const demo = config.demo || forceDemo
@@ -38,7 +40,7 @@ export function Scan({ sex, onNext, onBack, onSkip }: { sex: 'M' | 'F'; onNext: 
     const w = world, cv = over.current
     let tr: Tracker | null = null, dead = false
     let ph: Phase = 'open'
-    let okFor = 0, softFor = 0, offFor = 0, t0 = 0, prev = w.time, scanned = 0, lostFor = 0, hudAt = 0, nSum = 0
+    let okFor = 0, softFor = 0, offFor = 0, t0 = 0, prev = w.time, scanned = 0, lostFor = 0, hudAt = 0, nSum = 0, seekT = -1, saidAt = 0, saidMsg = ''
     const samples: FaceMetrics[] = [], sum = new Float64Array(468 * 3)
     let pose: Pose | null = null
     const cancels: (() => void)[] = []
@@ -51,7 +53,7 @@ export function Scan({ sex, onNext, onBack, onSkip }: { sex: 'M' | 'F'; onNext: 
       go('search')
       say('렌즈 가운데에 얼굴을 맞춰 주세요.')
     }
-    setPhase('open'); setResult(null); setHud(HUD)
+    setPhase('open'); setResult(null); setHud(HUD); setSlow(false)
     w.forget()
     lensStage()
     w.set({ persp: 0, ink: 0, rev: 1, amber: 0, lat: 0, video: 0, past: 0, scan: 0, tick: 0, scanY: 300, yaw: 0, pitch: 0, mSx: 1, mTp: 0, mSy: 1, fblur: 0 })
@@ -65,7 +67,7 @@ export function Scan({ sex, onNext, onBack, onSkip }: { sex: 'M' | 'F'; onNext: 
       w.to({ apOpen: 1 }, 1.7, ease.inOut, 0.15)
       w.to({ glow: 0.98 }, 1.4, ease.sine, 0.2)
       w.to(x.video || w.photo ? { video: 1 } : { ink: 1 }, 1.2, ease.sine, 0.4)
-      cue(1.5, () => { if (ph === 'open') { go('search'); say('렌즈 가운데에 얼굴을 맞춰 주세요.') } })
+      cue(1.5, () => { if (ph === 'open') { go('search'); say('렌즈 가운데에 얼굴을 맞춰 주세요. 마스크와 모자는 잠시 벗어 주세요.') } })
     }).catch((e: unknown) => {
       if (dead) return
       console.warn('[scan]', e)
@@ -90,6 +92,8 @@ export function Scan({ sex, onNext, onBack, onSkip }: { sex: 'M' | 'F'; onNext: 
         setErr(gone ? '카메라 연결이 끊겼습니다' : '형상 판독기가 잠시 멈췄습니다'); go('error')
         return
       }
+      // 재는 동안 얼굴이 훌쩍 건너뛰면 다른 사람이 들어온 것이다. 두 사람의 얼굴이 섞이지 않게 처음부터 잰다
+      if (p && pose && p !== pose && (ph === 'lock' || ph === 'scan' || ph === 'measure') && (Math.hypot(p.x - pose.x, p.y - pose.y) > pose.s || Math.max(p.s / pose.s, pose.s / p.s) > 1.35)) { restart(); return }
       if (p) {
         pose = p
         w.setFace(p.unit)
@@ -100,7 +104,7 @@ export function Scan({ sex, onNext, onBack, onSkip }: { sex: 'M' | 'F'; onNext: 
       const q = p?.quality
       offFor = ph === 'align' && q && q.off >= 1 ? offFor + dt : 0
       softFor = q?.soft ? softFor + dt : q?.ok ? softFor : 0
-      const good = !!q && (q.ok || (q.soft && softFor > 5))
+      const good = !!q && (q.ok || (q.soft && softFor > 6))
       if (ph === 'search' && p) go('align')
       if (ph === 'align') {
         if (!p && lostFor > 0.6) go('search')
@@ -154,11 +158,18 @@ export function Scan({ sex, onNext, onBack, onSkip }: { sex: 'M' | 'F'; onNext: 
           })
         }
       }
+      if (ph === 'search' || ph === 'align') {
+        if (seekT < 0) seekT = t
+        // 오래 맞지 않으면 얼굴 없이 가는 길을 먼저 권한다
+        if (t - seekT > 22) { seekT = Infinity; setSlow(true); say('잘 맞지 않으면 얼굴 없이 문진만 하셔도 됩니다. 아래 단추를 눌러 주세요.'); saidAt = t + 6 }
+        const m = ph === 'align' && q && !q.ok ? q.message : ''
+        if (m && t > saidAt && (m !== saidMsg || t > saidAt + 5)) { say(m); saidMsg = m; saidAt = t + 4 }
+      }
       if (t > hudAt) {
         hudAt = t + 0.09
         setHud({
           msg: ph === 'search' ? '렌즈 가운데에 얼굴을 비춰 주세요' : ph === 'align' ? (offFor > 5 ? '한 분만 렌즈 앞에 서 주세요' : q?.message ?? '얼굴을 찾고 있습니다') : ph === 'scan' ? (good ? '빛이 얼굴을 지나갑니다' : q?.message ?? '얼굴이 보이지 않습니다') : ph === 'lock' ? '그대로 계세요' : '형상을 재고 있습니다',
-          size: q?.size ?? 0, off: q?.off ?? 1.6, turn: q ? Math.max(Math.abs(q.yaw) / 0.14, q.tilt / 8) : 1.6, found: !!p,
+          size: q?.size ?? 0, off: q?.off ?? 1.6, turn: q ? Math.max(Math.abs(q.yaw) / 0.14, q.tilt / 9) : 1.6, found: !!p,
           points: Math.round(478 * (ph === 'scan' ? scanned : ph === 'measure' ? 1 : 0)), pct: scanned,
         })
       }
@@ -170,13 +181,12 @@ export function Scan({ sex, onNext, onBack, onSkip }: { sex: 'M' | 'F'; onNext: 
 
   const next = () => result && (sound.paper(), leave(1.2, () => onNext(result), () => {
     result.portrait = world.print() || world.capture(LENS.x, LENS.y, LENS.r - 14)
-    // 렌즈가 줄어들며 족자가 된다
+    // 렌즈가 줄어들어 윤도의 한가운데에 앉는다
     world.lampsOff(0.4)
-    world.to({ ring: 0, glass: 0 }, 0.7)
-    world.to({ px: 540, py: 404, pw: 124, ph: 152, pr: 3 }, 1.25, ease.inOut, 0.1)
-    world.to({ fx: 540, fy: world.photo ? 402 : 408, fs: world.photo ? 62 : 74 }, 1.25, ease.inOut, 0.1)
-    world.to({ silk: 1, roll: 1 }, 0.7, ease.sine, 0.6)
-    world.to({ beam: 0.7, beamDrop: 0.07, beamW: 0.16, floor: 0, glow: 0.92 }, 1.2)
+    const { ring, glass, ap, ...to } = medal()
+    world.to({ ring, glass, ap }, 0.7, ease.sine, 0.3)
+    world.to({ ...to, ...medalFace() }, 1.25, ease.inOut, 0.1)
+    world.to({ beam: 0.9, beamDrop: 0.5, beamW: 0.24, floor: 0.3, glow: 0.95 }, 1.2)
   }))
   const m = result?.metrics
 
@@ -187,7 +197,7 @@ export function Scan({ sex, onNext, onBack, onSkip }: { sex: 'M' | 'F'; onNext: 
       {(phase === 'search' || phase === 'align') && <div className="eye" aria-hidden="true"><i />이곳을 바라보세요</div>}
 
       <div className="sc-foot">
-        {phase === 'open' && <p className="say" key="o">조리개를 여는 중입니다</p>}
+        {phase === 'open' && <><p className="say" key="o">조리개를 여는 중입니다</p><p className="sub">마스크와 모자는 잠시 벗어 주세요</p></>}
         {phase !== 'open' && phase !== 'error' && phase !== 'done' && <p className="say" key={hud.msg} role="status">{hud.msg}</p>}
         {(phase === 'search' || phase === 'align') && (
           <div className="gauges" aria-hidden="true">
@@ -196,6 +206,7 @@ export function Scan({ sex, onNext, onBack, onSkip }: { sex: 'M' | 'F'; onNext: 
             <Gauge label="정면" v={hud.found ? 1 - clamp(hud.turn / 2.4) : 0} lo={0.58} hi={1} ok={hud.found && hud.turn < 1} text={hud.found ? (hud.turn < 1 ? '알맞음' : '돌아감') : '—'} />
           </div>
         )}
+        {phase === 'search' && <p className="sub">{slow ? '잘 맞지 않으면 얼굴 없이 문진만 하셔도 됩니다' : '마스크와 모자는 잠시 벗어 주세요'}</p>}
         {phase === 'lock' && <p className="big" key="l"><em>고정</em></p>}
         {(phase === 'scan' || phase === 'measure') && (
           <div className="count" aria-hidden="true"><b>{hud.points}</b><span>/ 478점 판독</span><i><s style={{ transform: `scaleX(${phase === 'measure' ? 1 : hud.pct})` }} /></i></div>
@@ -217,9 +228,9 @@ export function Scan({ sex, onNext, onBack, onSkip }: { sex: 'M' | 'F'; onNext: 
         {phase === 'done' ? (
           <><Ghost onPress={() => setTry((n) => n + 1)}>다시 담기</Ghost><Lamp i={2} glow={0.95} className="cta" onPress={next}>문진으로</Lamp></>
         ) : phase === 'error' ? (
-          <><Ghost onPress={() => { setTry((n) => n + 1) }}>다시 시도</Ghost>{SHOWCASE && <Ghost onPress={() => { config.demo = true; setForceDemo(true) }}>시연 얼굴로 보기</Ghost>}<Lamp i={2} glow={0.95} className="cta" onPress={() => leave(1, onSkip, toScroll)}>문진만 하기</Lamp></>
+          <><Ghost onPress={() => { setTry((n) => n + 1) }}>다시 시도</Ghost>{SHOWCASE && <Ghost onPress={() => { config.demo = true; setForceDemo(true) }}>시연 얼굴로 보기</Ghost>}<Lamp i={2} glow={0.95} className="cta" onPress={() => leave(1, onSkip, toDial)}>문진만 하기</Lamp></>
         ) : (
-          <><Ghost onPress={() => leave(0.6, onBack)}>이전</Ghost><Ghost onPress={() => leave(1, onSkip, toScroll)}>촬영 건너뛰기</Ghost></>
+          <><Ghost onPress={() => leave(0.6, onBack)}>이전</Ghost>{slow && (phase === 'search' || phase === 'align') ? <Lamp i={2} glow={0.95} className="cta" onPress={() => leave(1, onSkip, toDial)}>얼굴 없이 하기</Lamp> : <Ghost onPress={() => leave(1, onSkip, toDial)}>얼굴 없이 하기</Ghost>}</>
         )}
       </div>
     </section>
@@ -231,11 +242,12 @@ function lensStage() {
   world.set({ px: LENS.x, py: LENS.y, pw: LENS.r, ph: LENS.r, pr: LENS.r, ringR: LENS.r, apOpen: 0, wood: 0, branch: 0, silk: 0, roll: 0, flat: 0 })
   world.to({ ring: 1, ap: 1, glass: 1, floor: 0.75, floorY: 1500, beam: 0.85, beamDrop: 0.21, beamW: 0.2, beamX: 540, bokeh: 0.8, zoom: 1, expo: 1, swallow: 0 }, 0.9)
 }
-function toScroll() {
+function toDial() {
   world.lampsOff(0.4)
   world.forget()
-  world.to({ ring: 0, glass: 0, ap: 0, ink: 0, video: 0, amber: 0, lat: 0, scan: 0, past: 0 }, 0.6)
-  world.to({ px: 540, py: 404, pw: 124, ph: 152, pr: 3, glow: 0.5, silk: 1, roll: 1, floor: 0, beam: 0.6, beamDrop: 0.07 }, 1, ease.inOut)
+  const { ring, glass, ap, ...to } = medal()
+  world.to({ ring, glass, ap, ink: 0, video: 0, amber: 0, lat: 0, scan: 0, past: 0 }, 0.6)
+  world.to({ ...to, glow: 0.6, floor: 0.3, beam: 0.8, beamDrop: 0.5 }, 1, ease.inOut)
 }
 /** 벌어진 입을 다문다(흉상이 웃는 가면처럼 굳지 않게). 윗입술은 조금 내려오고 아랫입술·턱은 따라 올라온다 */
 function relax(u: Float32Array) {
@@ -286,7 +298,7 @@ function overlay(cv: HTMLCanvasElement | null, p: Pose | null, ph: Phase, k: num
   const P = (i: number) => [p.px[i * 2], p.px[i * 2 + 1]] as const
   const [, top] = P(10), [, brow] = P(9), [, base] = P(2), [, chin] = P(152), [l] = P(234), [r] = P(454)
   const x0 = Math.min(l, r), x1 = Math.max(l, r)
-  const cel = '#A9D2C0', amb = '#FFC774'
+  const cel = '#E4C48C', amb = '#FFC774'
   x.lineCap = 'butt'
   const line = (a: number, b: number, c: number, d: number, col: string, w = 1.5, al = 1) => { x.globalAlpha = al; x.strokeStyle = col; x.lineWidth = w; x.beginPath(); x.moveTo(a, b); x.lineTo(c, d); x.stroke(); x.globalAlpha = 1 }
   const text = (s: string, a: number, b: number, f: string, col: string, al = 1, align: CanvasTextAlign = 'left') => { x.globalAlpha = al; x.font = f; x.textAlign = align; x.textBaseline = 'middle'; x.shadowColor = 'rgba(0,0,0,.85)'; x.shadowBlur = 10; x.fillStyle = col; x.fillText(s, a, b); x.shadowBlur = 0; x.globalAlpha = 1 }

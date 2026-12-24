@@ -9,6 +9,7 @@ import type { Model } from './models'
 import type { VideoMap } from '../world/world'
 import { clamp, ease, lerp, smooth } from '../world/math'
 import { config } from '../config'
+import { openStream, shut, upright } from './camera'
 
 export const LENS = { x: 540, y: 790, r: 400 }
 
@@ -26,9 +27,11 @@ export interface Pose {
   /** 시연 초상을 돌리는 정도 */
   yaw?: number
 }
+/** 카메라 장면 한 장. at이 바뀌면 새 장면이다 */
+export interface Frame { src: HTMLVideoElement | HTMLCanvasElement; w: number; h: number; at: number }
 export interface Tracker {
   demo: boolean
-  video: HTMLVideoElement | null
+  video: Frame | null
   map: VideoMap
   /** 이번 프레임의 얼굴. 없으면 null */
   read: (t: number) => Pose | null
@@ -42,6 +45,7 @@ export function cameraMessage(e: unknown) {
   const n = (e as { name?: string })?.name
   if (n === 'NotAllowedError' || n === 'SecurityError') return '카메라 사용이 허용되지 않았습니다'
   if (n === 'NotFoundError' || n === 'OverconstrainedError') return '연결된 카메라가 없습니다'
+  if (n === 'Timeout') return '카메라가 응답하지 않습니다'
   if (n === 'NotReadableError') return '다른 프로그램이 카메라를 쓰고 있습니다'
   return '형상 판독기를 준비하지 못했습니다'
 }
@@ -63,25 +67,16 @@ function toUnit(px: Float32Array, zpx: Float32Array, out: Float32Array) {
 }
 
 export async function openCamera(): Promise<Tracker> {
-  if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no camera api'), { name: 'NotFoundError' })
   // 모델을 먼저 받는다: 모델이 실패했는데 카메라만 켜진 채 남는 일이 없게
   const lmk = await getLandmarker()
   const segP = getSegmenter()
-  const ask = (id: string) => navigator.mediaDevices.getUserMedia({
-    video: { ...(id ? { deviceId: { exact: id } } : { facingMode: 'user' }), width: { ideal: 1280 }, height: { ideal: 960 }, frameRate: { ideal: 30 } }, audio: false,
-  })
-  // 골라 둔 카메라가 사라졌으면(다른 단자에 꽂아 번호가 바뀐 경우) 기본 카메라로 잇는다
-  const stream = await ask(config.cameraId).catch((e: unknown) => {
-    if (config.cameraId && ['OverconstrainedError', 'NotFoundError'].includes((e as { name?: string })?.name ?? '')) return ask('')
-    throw e
-  })
+  const { stream, video: v } = await openStream()
   let gone = false, over = false
   stream.getVideoTracks()[0]?.addEventListener('ended', () => { gone = true })
-  const v = document.createElement('video')
-  v.muted = true
-  v.playsInline = true
-  v.srcObject = stream
-  try { await v.play() } catch (e) { stream.getTracks().forEach((t) => t.stop()); throw e }
+  const turn = config.turn, flat = document.createElement('canvas')
+  const frame: Frame = { src: turn ? flat : v, w: 0, h: 0, at: -1 }
+  // 화면을 옮기고 당기는 정도: 앉은 분이나 키가 작은 분도 렌즈 가운데에 오게
+  let panX = 0, panY = 0, zoom = 1, fresh = performance.now(), called = fresh
   const map: VideoMap = { ax: 0, bx: 0.5, cy: 0, dy: 0.5, expo: 1 }
   const px = new Float32Array(468 * 2), zpx = new Float32Array(468), sp = new Float32Array(468 * 2), sz = new Float32Array(468)
   const unit = new Float32Array(468 * 3)
@@ -95,20 +90,40 @@ export async function openCamera(): Promise<Tracker> {
 
   const read = (t: number): Pose | null => {
     if (gone) throw Object.assign(new Error('camera ended'), { name: 'CameraGone' })
-    const vw = v.videoWidth, vh = v.videoHeight
-    if (!vw || !vh || v.readyState < 2) return null
-    const sc = 880 / Math.min(vw, vh), sg = config.mirror ? -1 : 1
-    map.ax = sg / (vw * sc); map.bx = 0.5 - (sg * LENS.x) / (vw * sc)
-    map.cy = 1 / (vh * sc); map.dy = 0.5 - LENS.y / (vh * sc)
+    // 끊겼다는 말 없이 장면만 멈추는 카메라도 있다(가림막, 다른 프로그램, 느슨한 선)
+    const now = performance.now()
+    if (now - called > 1000) fresh = now
+    called = now
+    const ready = v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0
+    if (ready && v.currentTime !== lastT) fresh = now
+    else if (now - fresh > 4000) throw Object.assign(new Error('camera stalled'), { name: 'CameraGone' })
+    if (!ready) return null
     if (v.currentTime === lastT) return t - lastSeen < 0.5 ? lastPose : null
     lastT = v.currentTime
-    ts = Math.max(ts + 1, performance.now())
-    const lm = lmk.detectForVideo(v, ts).faceLandmarks?.[0]
+    if (turn) upright(v, turn, flat)
+    const vw = (frame.w = turn ? flat.width : v.videoWidth), vh = (frame.h = turn ? flat.height : v.videoHeight), min = Math.min(vw, vh)
+    ts = Math.max(ts + 1, now)
+    const lm = lmk.detectForVideo(frame.src, ts).faceLandmarks?.[0]
+    if (lm) {
+      const over1 = (d: number) => Math.sign(d) * Math.max(0, Math.abs(d) - min * 0.09)
+      const dx = over1(((lm[234].x + lm[454].x) / 2 - 0.5) * vw), dy = over1(((lm[10].y + lm[152].y) / 2 - 0.5) * vh)
+      const need = (d: number, side: number) => (LENS.r / 880) * min / Math.max(1, side / 2 - Math.abs(d))
+      const z = clamp(Math.max(need(dx, vw), need(dy, vh)), 1, 1.6)
+      zoom += (z - zoom) * 0.07
+      const room = (side: number) => Math.max(0, side / 2 - ((LENS.r / 880) * min) / zoom)
+      panX += (clamp(dx, -room(vw), room(vw)) - panX) * 0.09
+      panY += (clamp(dy, -room(vh), room(vh)) - panY) * 0.09
+      panX = clamp(panX, -room(vw), room(vw)); panY = clamp(panY, -room(vh), room(vh))
+    }
+    const sc = (880 / min) * zoom, sg = config.mirror ? -1 : 1
+    map.ax = sg / (vw * sc); map.bx = 0.5 + panX / vw - (sg * LENS.x) / (vw * sc)
+    map.cy = 1 / (vh * sc); map.dy = 0.5 + panY / vh - LENS.y / (vh * sc)
+    frame.at = lastT
     if (seg && t > segAt) {
       const t0 = performance.now()
       // 분리기는 거들 뿐이다: 고장 나면 이번에는 없이 가고, 다음 방문자 때 새로 만든다
       try {
-        const r = seg.segmentForVideo(v, ts), m = r.confidenceMasks?.[0]
+        const r = seg.segmentForVideo(frame.src, ts), m = r.confidenceMasks?.[0]
         if (m) {
           const a = m.getAsFloat32Array()
           const first = mask?.length !== a.length
@@ -125,8 +140,8 @@ export async function openCamera(): Promise<Tracker> {
     if (!lm) { if (t - lastSeen > 0.5) { have = false; lastPose = null } return lastPose }
     lastSeen = t
     for (let i = 0; i < 468; i++) {
-      px[i * 2] = LENS.x + sg * (lm[i].x - 0.5) * vw * sc
-      px[i * 2 + 1] = LENS.y + (lm[i].y - 0.5) * vh * sc
+      px[i * 2] = LENS.x + sg * ((lm[i].x - 0.5) * vw - panX) * sc
+      px[i * 2 + 1] = LENS.y + ((lm[i].y - 0.5) * vh - panY) * sc
       zpx[i] = lm[i].z * vw * sc
     }
     if (!have) { sp.set(px); sz.set(zpx); have = true } else {
@@ -142,7 +157,7 @@ export async function openCamera(): Promise<Tracker> {
     if (t > probeAt) {
       probeAt = t + 0.3
       const w = c.hw / sc
-      pc.drawImage(v, vw / 2 + (sg * (c.cx - LENS.x)) / sc - w * 0.7, vh / 2 + (c.cy - LENS.y) / sc - w * 0.8, w * 1.4, w * 1.7, 0, 0, 16, 16)
+      pc.drawImage(frame.src, vw / 2 + panX + (sg * (c.cx - LENS.x)) / sc - w * 0.7, vh / 2 + panY + (c.cy - LENS.y) / sc - w * 0.8, w * 1.4, w * 1.7, 0, 0, 16, 16)
       const d = pc.getImageData(0, 0, 16, 16).data, L: number[] = []
       for (let i = 0; i < d.length; i += 4) if (d[i + 3]) L.push((d[i] * 0.52 + d[i + 1] * 0.4 + d[i + 2] * 0.08) / 255)
       L.sort((a, b) => a - b)
@@ -150,15 +165,16 @@ export async function openCamera(): Promise<Tracker> {
       map.expo += (e - map.expo) * (first ? 1 : 0.4)
       first = false
     }
-    return (lastPose = { unit, x: c.cx, y: c.cy, s: c.hw, roll: c.roll, px: sp, metrics: computeMetrics(lm, vw, vh), quality: assessQuality(lm, vw, vh) })
+    return (lastPose = { unit, x: c.cx, y: c.cy, s: c.hw, roll: c.roll, px: sp, metrics: computeMetrics(lm, vw, vh), quality: assessQuality(lm, vw, vh, 0.5 + panX / vw, 0.5 + panY / vh, zoom) })
   }
   const stop = () => {
     if (over) return
     over = true
     const blank = document.createElement('canvas')
-    blank.width = v.videoWidth || 2; blank.height = v.videoHeight || 2
-    stream.getTracks().forEach((t) => t.stop())
+    blank.width = frame.w || 2; blank.height = frame.h || 2
+    shut(stream)
     v.srcObject = null
+    if (turn) flat.width = flat.height = 1
     // 인식기 안의 그래픽 메모리에 남은 마지막 장면까지 빈 장면으로 덮는다
     blank.getContext('2d')!.fillRect(0, 0, blank.width, blank.height)
     pc.fillRect(0, 0, 16, 16)
@@ -167,7 +183,7 @@ export async function openCamera(): Promise<Tracker> {
     try { lmk.detectForVideo(blank, ts) } catch { /* 이미 닫힌 인식기 */ }
     try { seg?.segmentForVideo(blank, ts).close() } catch { /* 이미 닫힌 분리기 */ }
   }
-  const self: Tracker = { demo: false, video: v, map, read, stop }
+  const self: Tracker = { demo: false, video: frame, map, read, stop }
   return self
 }
 
