@@ -42,7 +42,7 @@ NAP=3
 while [ ! -f "$STATE/stop" ]; do
   T0=$SECONDS
   "$BROWSER" --kiosk --user-data-dir="$PROFILE" --no-first-run --no-default-browser-check --noerrdialogs --disable-session-crashed-bubble \
-    --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required --disable-pinch --overscroll-history-navigation=0 \
+    --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required --disable-pinch --overscroll-history-navigation=0 --disable-background-networking --disable-component-update --disable-sync \
     --disable-features=Translate --password-store=basic --ignore-gpu-blocklist ${EXTRA_FLAGS:-} "http://localhost:$PORT/${QUERY:-}" 9>&- &
   CHILD=$!; wait $CHILD; CHILD=""
   # 열리자마자 닫히기를 되풀이하면 점점 천천히 연다

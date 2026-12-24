@@ -50,7 +50,7 @@ try {
   }
   if (-not $Browser) { Write-Host 'Chrome 또는 Edge를 찾지 못했습니다.'; return }
   $profileDir = Join-Path $env:LocalAppData 'Mukgwang\profile'
-  $flags = @('--kiosk', "--user-data-dir=`"$profileDir`"", '--no-first-run', '--no-default-browser-check', '--noerrdialogs', '--disable-session-crashed-bubble', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--disable-pinch', '--overscroll-history-navigation=0', '--disable-features=Translate', '--ignore-gpu-blocklist', "http://localhost:$Port/$Query")
+  $flags = @('--kiosk', "--user-data-dir=`"$profileDir`"", '--no-first-run', '--no-default-browser-check', '--noerrdialogs', '--disable-session-crashed-bubble', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--disable-pinch', '--overscroll-history-navigation=0', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-features=Translate', '--ignore-gpu-blocklist', "http://localhost:$Port/$Query")
   # 지난번에 창만 닫혀 남은 브라우저를 정리한다(이 키오스크의 프로필로 연 것만). 남아 있으면 새 창이 그쪽에 붙어 탭만 늘어난다
   try { Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profileDir) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep 1 } catch { }
   $nap = 3
