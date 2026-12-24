@@ -36,7 +36,7 @@ export default class ErrorBoundary extends Component<Props, State> {
             <span
               aria-hidden
               className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full"
-              style={{ background: 'var(--color-danger-soft)', color: 'var(--color-danger)' }}
+              style={{ background: 'var(--color-danger-soft)', color: 'var(--color-danger-ink)' }}
             >
               <AlertTriangle size={28} strokeWidth={2.2} />
             </span>
@@ -45,7 +45,7 @@ export default class ErrorBoundary extends Component<Props, State> {
               style={{
                 color: 'var(--color-text-1)',
                 fontSize: 'var(--text-base)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             >
               앗, 화면을 그리는 중에 오류가 발생했어요
@@ -77,7 +77,7 @@ export default class ErrorBoundary extends Component<Props, State> {
                   background: 'var(--color-gray-100)',
                   color: 'var(--color-text-1)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 다시 시도
@@ -92,7 +92,7 @@ export default class ErrorBoundary extends Component<Props, State> {
                   background: 'var(--color-primary)',
                   color: '#fff',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 홈으로

@@ -58,6 +58,8 @@ export type SkeletonRow = {
   href: string;
   /** The figure rests on an estimate, not on recorded months. */
   estimate?: boolean;
+  /** 0–1 toward the rule's goal, for the rules that have one: 비상금 (its floor), 자동 저축, 투자 계좌. */
+  progress?: number;
   /** Open the search screen on these rows (presetSearch) before following `href`. */
   search?: Pick<SearchView, 'query' | 'datePreset' | 'dateFrom' | 'dateTo'>;
 };
@@ -351,9 +353,15 @@ function emergencyRow(ctx: Ctx): SkeletonRow {
     value: `${months.toFixed(1)}개월치`,
     sub: parts.join(' · '),
     tone: months < floor ? 'warn' : months >= target ? 'ok' : 'muted',
+    // Toward the floor first; once that holds, toward the target.
+    progress: share(months, months < floor ? floor : target),
     ...(fund.estimated ? { estimate: true } : {}),
   };
 }
+
+/** `have` of `goal`, kept inside 0–1 for a bar. */
+const share = (have: number, goal: number) =>
+  goal > 0 ? Math.max(0, Math.min(1, have / goal)) : 0;
 
 /** This month's automatic savings: expected against what has been posted. */
 function autoSavingRow(ctx: Ctx): SkeletonRow {
@@ -375,12 +383,14 @@ function autoSavingRow(ctx: Ctx): SkeletonRow {
   }
   if (expected <= 0) return { ...base, value: '—', sub: '정기 저축이 없어요', tone: 'muted' };
   const head = `${m + 1}월 ${manPair(posted, expected)}`;
-  if (!pending) return { ...base, value: `${head} ✓`, tone: 'ok' };
+  const progress = share(posted, expected);
+  if (!pending) return { ...base, value: `${head} ✓`, tone: 'ok', progress };
   const late = pending < ctx.startOfToday;
   return {
     ...base,
     value: `${head} · ${pending.getDate()}일 ${late ? '미반영' : '예정'}`,
     tone: late ? 'warn' : 'muted',
+    progress,
   };
 }
 
@@ -400,6 +410,7 @@ function investRow(ctx: Ctx): SkeletonRow {
     ...base,
     value: `${manPair(value, target)} · ${pct}%`,
     tone: value >= target ? 'ok' : 'muted',
+    progress: share(value, target),
   };
 }
 

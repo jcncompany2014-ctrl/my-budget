@@ -12,20 +12,21 @@ type Tab = {
   icon: (active: boolean) => React.ReactNode;
 };
 
-const stroke = (active: boolean) => (active ? 'var(--color-primary)' : 'var(--color-text-3)');
+/** The open tab is drawn filled, in ink; colour is left to the money on the screen. */
+const ink = (active: boolean) => (active ? 'var(--color-text-1)' : 'var(--color-text-4)');
 
 const TABS: Tab[] = [
   {
     href: '/',
     label: '홈',
     icon: (active) => (
-      <svg viewBox="0 0 24 24" fill="none" width={24} height={24}>
+      <svg viewBox="0 0 24 24" fill="none" width={26} height={26} aria-hidden>
         <path
-          d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1v-9z"
-          stroke={stroke(active)}
+          d="M4 10.6 12 4l8 6.6V19a1.6 1.6 0 0 1-1.6 1.6h-3.6V15a1 1 0 0 0-1-1h-3.6a1 1 0 0 0-1 1v5.6H5.6A1.6 1.6 0 0 1 4 19v-8.4Z"
+          fill={active ? ink(true) : 'none'}
+          stroke={ink(active)}
           strokeWidth={1.8}
           strokeLinejoin="round"
-          fill={active ? 'var(--color-primary-soft)' : 'none'}
         />
       </svg>
     ),
@@ -34,10 +35,17 @@ const TABS: Tab[] = [
     href: '/list',
     label: '내역',
     icon: (active) => (
-      <svg viewBox="0 0 24 24" fill="none" width={24} height={24}>
+      <svg viewBox="0 0 24 24" fill="none" width={26} height={26} aria-hidden>
         <path
-          d="M5 7h14M5 12h14M5 17h14"
-          stroke={stroke(active)}
+          d="M5.5 3.8h13v16.6l-2.2-1.5-2.1 1.5-2.2-1.5-2.2 1.5-2.1-1.5-2.2 1.5V3.8Z"
+          fill={active ? ink(true) : 'none'}
+          stroke={ink(active)}
+          strokeWidth={1.8}
+          strokeLinejoin="round"
+        />
+        <path
+          d="M9 8.6h6M9 12.4h6"
+          stroke={active ? 'var(--color-card)' : ink(false)}
           strokeWidth={1.8}
           strokeLinecap="round"
         />
@@ -48,13 +56,24 @@ const TABS: Tab[] = [
     href: '/stats',
     label: '통계',
     icon: (active) => (
-      <svg viewBox="0 0 24 24" fill="none" width={24} height={24}>
-        <path
-          d="M5 19V10M12 19V5M19 19v-7"
-          stroke={stroke(active)}
-          strokeWidth={1.8}
-          strokeLinecap="round"
-        />
+      <svg viewBox="0 0 24 24" fill="none" width={26} height={26} aria-hidden>
+        {[
+          [4.4, 12],
+          [10.1, 4.2],
+          [15.8, 8.6],
+        ].map(([x, y]) => (
+          <rect
+            key={x}
+            x={x}
+            y={y}
+            width={3.8}
+            height={19.8 - y}
+            rx={1.3}
+            fill={active ? ink(true) : 'none'}
+            stroke={ink(active)}
+            strokeWidth={1.8}
+          />
+        ))}
       </svg>
     ),
   },
@@ -62,17 +81,23 @@ const TABS: Tab[] = [
     href: '/wallet',
     label: '자산',
     icon: (active) => (
-      <svg viewBox="0 0 24 24" fill="none" width={24} height={24}>
+      <svg viewBox="0 0 24 24" fill="none" width={26} height={26} aria-hidden>
         <rect
-          x={3}
-          y={6}
-          width={18}
-          height={13}
-          rx={2.5}
-          stroke={stroke(active)}
+          x={3.4}
+          y={5.6}
+          width={17.2}
+          height={13.6}
+          rx={3}
+          fill={active ? ink(true) : 'none'}
+          stroke={ink(active)}
           strokeWidth={1.8}
         />
-        <path d="M16 12.5h2" stroke={stroke(active)} strokeWidth={1.8} strokeLinecap="round" />
+        <path
+          d="M15.2 12.4h2"
+          stroke={active ? 'var(--color-card)' : ink(false)}
+          strokeWidth={2}
+          strokeLinecap="round"
+        />
       </svg>
     ),
   },
@@ -146,13 +171,9 @@ export default function BottomNav() {
             haptics.light();
             router.push(ADD_HREF);
           }}
-          className="tap relative -mt-6 flex h-14 w-14 items-center justify-center rounded-full"
-          style={{
-            background:
-              'linear-gradient(135deg, var(--color-primary-grad-from), var(--color-primary-grad-to))',
-            boxShadow:
-              '0 4px 14px rgba(0, 0, 0, 0.18), 0 8px 24px var(--color-primary-soft), inset 0 1px 0 rgba(255,255,255,0.18)',
-          }}
+          // In the bar, not over it: nothing on the page sits under the button.
+          className="tap mx-1 flex h-11 w-14 shrink-0 items-center justify-center rounded-xl"
+          style={{ background: 'var(--color-primary)' }}
           aria-label="추가"
         >
           <svg viewBox="0 0 24 24" fill="none" width={26} height={26}>
@@ -188,36 +209,12 @@ function NavItem({ tab, active }: { tab: Tab; active: boolean }) {
       }}
       className="tap relative flex flex-1 flex-col items-center justify-center gap-0.5"
     >
-      <span
-        aria-hidden
-        style={{
-          position: 'absolute',
-          top: 4,
-          width: 4,
-          height: 4,
-          borderRadius: 999,
-          background: 'var(--color-primary)',
-          opacity: active ? 1 : 0,
-          transform: active ? 'scale(1)' : 'scale(0.4)',
-          transition: 'opacity 240ms var(--ease-out), transform 320ms var(--ease-spring)',
-        }}
-      />
-      <span
-        style={{
-          display: 'inline-flex',
-          transition: 'transform 280ms var(--ease-spring)',
-          transform: active ? 'translateY(-1px) scale(1.06)' : 'translateY(0) scale(1)',
-        }}
-      >
-        {tab.icon(active)}
-      </span>
+      {tab.icon(active)}
       <span
         style={{
           fontSize: 'var(--text-xxs)',
-          fontWeight: active ? 800 : 600,
-          color: active ? 'var(--color-primary)' : 'var(--color-text-3)',
-          letterSpacing: active ? '-0.02em' : '0',
-          transition: 'color 240ms var(--ease-out)',
+          fontWeight: active ? 700 : 500,
+          color: active ? 'var(--color-text-1)' : 'var(--color-text-3)',
         }}
       >
         {tab.label}
@@ -229,13 +226,14 @@ function NavItem({ tab, active }: { tab: Tab; active: boolean }) {
 function ActionMenu({ onClose, onPick }: { onClose: () => void; onPick: (href: string) => void }) {
   return (
     <div
-      className="fixed inset-0 z-[90] flex items-end justify-center bg-black/40"
+      className="fixed inset-0 z-[90] flex items-end justify-center"
+      style={{ background: 'var(--color-scrim)' }}
       onClick={onClose}
     >
       <div
         className="w-full max-w-[440px] rounded-t-3xl p-5 pt-4"
         style={{
-          background: 'var(--color-card)',
+          background: 'var(--color-elev)',
           paddingBottom: 'calc(env(safe-area-inset-bottom) + 20px)',
           animation: 'slide-up 180ms var(--ease-out)',
         }}
@@ -281,7 +279,7 @@ function ActionMenu({ onClose, onPick }: { onClose: () => void; onPick: (href: s
             background: 'var(--color-gray-100)',
             color: 'var(--color-text-1)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           닫기
@@ -302,38 +300,34 @@ function Action({
   tone: 'primary' | 'danger' | 'neutral';
   onClick: () => void;
 }) {
-  const bg =
-    tone === 'primary'
-      ? 'var(--color-primary-soft)'
-      : tone === 'danger'
-        ? 'var(--color-danger-soft)'
-        : 'var(--color-gray-100)';
-  const fg =
+  const mark =
     tone === 'primary'
       ? 'var(--color-primary)'
       : tone === 'danger'
         ? 'var(--color-danger)'
-        : 'var(--color-text-1)';
+        : 'var(--color-gray-500)';
   return (
     <button
       type="button"
       onClick={onClick}
       className="tap flex flex-col items-center justify-center gap-2 rounded-2xl py-5"
-      style={{ background: bg }}
+      style={{ background: 'var(--color-gray-100)' }}
     >
       <span
         className="inline-flex shrink-0 items-center justify-center rounded-full"
         style={{
           width: 44,
           height: 44,
-          background: fg,
+          background: mark,
           color: '#fff',
           lineHeight: 1,
         }}
       >
         {icon}
       </span>
-      <span style={{ color: fg, fontSize: 'var(--text-sm)', fontWeight: 700 }}>{label}</span>
+      <span style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 600 }}>
+        {label}
+      </span>
     </button>
   );
 }

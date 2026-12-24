@@ -1,7 +1,6 @@
 'use client';
 
 import { Ellipsis } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import CategoryIcon from '@/components/icons/CategoryIcon';
 import { useMode } from '@/components/ModeProvider';
@@ -29,7 +28,6 @@ type Row = { key: string; name: string };
 const OLD_PLAN_TOTAL = Object.values(OLD_PLAN).reduce((s, v) => s + v, 0);
 
 export default function BudgetsSettingsPage() {
-  const router = useRouter();
   const toast = useToast();
   const { mode } = useMode();
   const { budgets, ready } = useBudgets();
@@ -83,19 +81,7 @@ export default function BudgetsSettingsPage() {
 
   return (
     <>
-      <TopBar
-        title={mode === 'business' ? '사업 예산 설정' : '예산 설정'}
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title={mode === 'business' ? '사업 예산 설정' : '예산 설정'} back />
 
       {mode === 'personal' && empty && (
         <section className="px-5 pb-3 pt-1">
@@ -109,9 +95,9 @@ export default function BudgetsSettingsPage() {
               <span
                 className="block"
                 style={{
-                  color: 'var(--color-primary)',
+                  color: 'var(--color-primary-ink)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 800,
+                  fontWeight: 700,
                 }}
               >
                 예전 예산 넣기
@@ -125,7 +111,11 @@ export default function BudgetsSettingsPage() {
             </span>
             <span
               className="tnum shrink-0"
-              style={{ color: 'var(--color-primary)', fontSize: 'var(--text-sm)', fontWeight: 800 }}
+              style={{
+                color: 'var(--color-primary-ink)',
+                fontSize: 'var(--text-sm)',
+                fontWeight: 700,
+              }}
             >
               {fmtShort(OLD_PLAN_TOTAL)}원
             </span>
@@ -135,15 +125,18 @@ export default function BudgetsSettingsPage() {
 
       <section className="px-5 pb-10 pt-1">
         <div className="mb-2 flex items-baseline justify-between px-1">
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 700 }}>
+          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}>
             한 달 한도
             {lastThin && (
-              <span style={{ color: '#B45309', fontWeight: 600 }}> · 지난달은 기록이 적어요</span>
+              <span style={{ color: 'var(--color-warn-ink)', fontWeight: 500 }}>
+                {' '}
+                · 지난달은 기록이 적어요
+              </span>
             )}
           </p>
           <p
             className="tnum"
-            style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
           >
             합계 {fmt(total)}원
           </p>
@@ -173,7 +166,7 @@ export default function BudgetsSettingsPage() {
                     style={{
                       color: 'var(--color-text-1)',
                       fontSize: 'var(--text-sm)',
-                      fontWeight: 600,
+                      fontWeight: 500,
                     }}
                   >
                     {r.name}
@@ -191,7 +184,7 @@ export default function BudgetsSettingsPage() {
                   style={{
                     color: limit > 0 ? 'var(--color-text-1)' : 'var(--color-text-4)',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   {limit > 0 ? `${fmt(limit)}원` : '—'}
@@ -254,7 +247,7 @@ function BudgetEditor({
         {row.key === REST_KEY ? <RestIcon size={44} /> : <CategoryIcon catId={row.key} size={44} />}
         <div className="min-w-0">
           <p
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 600 }}
           >
             {row.name}
           </p>
@@ -276,8 +269,8 @@ function BudgetEditor({
         style={{
           background: 'var(--color-gray-100)',
           color: 'var(--color-text-1)',
-          fontSize: 20,
-          fontWeight: 700,
+          fontSize: 'var(--text-xl)',
+          fontWeight: 600,
         }}
       />
       <div
@@ -293,7 +286,7 @@ function BudgetEditor({
             style={{
               background: 'var(--color-gray-100)',
               color: 'var(--color-text-2)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             지난달 {fmtShort(lastSpent)}원
@@ -309,9 +302,9 @@ function BudgetEditor({
             className="tap h-12 rounded-xl px-4"
             style={{
               background: 'var(--color-danger-soft)',
-              color: 'var(--color-danger)',
+              color: 'var(--color-danger-ink)',
               fontSize: 'var(--text-sm)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             빼기
@@ -325,7 +318,7 @@ function BudgetEditor({
             background: 'var(--color-gray-100)',
             color: 'var(--color-text-1)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           취소
@@ -339,7 +332,7 @@ function BudgetEditor({
             background: dirty ? 'var(--color-primary)' : 'var(--color-gray-200)',
             color: dirty ? '#fff' : 'var(--color-text-4)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           저장

@@ -1,7 +1,6 @@
 'use client';
 
 import { CreditCard } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useMode } from '@/components/ModeProvider';
 import Money from '@/components/Money';
@@ -15,12 +14,12 @@ import Sheet from '@/components/ui/Sheet';
 import { linkMissing, useAccounts } from '@/lib/accounts';
 import { computeMonthlyInterest, useCreditLines } from '@/lib/credit-lines';
 import { fmt } from '@/lib/format';
+import { tint } from '@/lib/tint';
 import type { LineOfCredit } from '@/lib/types';
 
 const COLORS = ['#DC2626', '#BE185D', '#7C3AED', '#3182F6', '#0891B2', '#EA580C'];
 
 export default function CreditLinePage() {
-  const router = useRouter();
   const toast = useToast();
   const { mode } = useMode();
   const { items, ready, add, update, remove } = useCreditLines();
@@ -58,19 +57,7 @@ export default function CreditLinePage() {
 
   return (
     <>
-      <TopBar
-        title={mode === 'business' ? '사업 마이너스 통장' : '마이너스 통장'}
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title={mode === 'business' ? '사업 마이너스 통장' : '마이너스 통장'} back />
 
       <section className="px-5 pb-3 pt-1">
         <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
@@ -81,7 +68,11 @@ export default function CreditLinePage() {
             value={-totalUsed}
             sign="negative"
             className="mt-1 block tracking-tight"
-            style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--color-danger)' }}
+            style={{
+              fontSize: 'var(--text-xl)',
+              fontWeight: 700,
+              color: 'var(--color-danger-ink)',
+            }}
           />
           <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 4 }}>
             한도 합계 {fmt(totalLimit)}원 · {list.length}건
@@ -91,7 +82,7 @@ export default function CreditLinePage() {
 
       <section className="px-5 pb-3 pt-2">
         {list.length === 0 ? (
-          <EmptyState icon={CreditCard} iconColor="#DC2626" title="마이너스 통장이 없어요" />
+          <EmptyState icon={CreditCard} title="마이너스 통장이 없어요" />
         ) : (
           <div className="space-y-2">
             {list.map((l) => {
@@ -116,7 +107,7 @@ export default function CreditLinePage() {
                   <div className="flex items-center gap-3">
                     <div
                       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
-                      style={{ background: `${l.color}1f`, color: l.color }}
+                      style={{ background: tint(l.color), color: l.color }}
                     >
                       <IconDisplay value={l.emoji} size={22} color={l.color} />
                     </div>
@@ -126,7 +117,7 @@ export default function CreditLinePage() {
                         style={{
                           color: 'var(--color-text-1)',
                           fontSize: 'var(--text-base)',
-                          fontWeight: 700,
+                          fontWeight: 600,
                         }}
                       >
                         <span className="truncate">{l.name}</span>
@@ -137,8 +128,8 @@ export default function CreditLinePage() {
                             style={{
                               background: 'var(--color-gray-100)',
                               color: 'var(--color-text-2)',
-                              fontSize: 10,
-                              fontWeight: 800,
+                              fontSize: 'var(--text-xxs)',
+                              fontWeight: 700,
                             }}
                           >
                             조건 미입력
@@ -150,8 +141,8 @@ export default function CreditLinePage() {
                             style={{
                               background: 'var(--color-gray-100)',
                               color: 'var(--color-text-2)',
-                              fontSize: 10,
-                              fontWeight: 800,
+                              fontSize: 'var(--text-xxs)',
+                              fontWeight: 700,
                             }}
                           >
                             출금 계좌 정하기
@@ -160,14 +151,18 @@ export default function CreditLinePage() {
                       </p>
                       <p
                         className="truncate"
-                        style={{ color: 'var(--color-text-3)', fontSize: 11 }}
+                        style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
                       >
                         {l.bank} · 연 {l.rate}%
                       </p>
                       {waiting && (
                         <p
                           className="truncate"
-                          style={{ color: 'var(--color-danger)', fontSize: 11, fontWeight: 700 }}
+                          style={{
+                            color: 'var(--color-danger-ink)',
+                            fontSize: 'var(--text-xxs)',
+                            fontWeight: 600,
+                          }}
                         >
                           연결 계좌를 다시 골라 주세요
                         </p>
@@ -177,9 +172,9 @@ export default function CreditLinePage() {
                       <p
                         className="tnum tracking-tight"
                         style={{
-                          color: 'var(--color-danger)',
-                          fontSize: 18,
-                          fontWeight: 900,
+                          color: 'var(--color-danger-ink)',
+                          fontSize: 'var(--text-lg)',
+                          fontWeight: 700,
                           letterSpacing: '-0.025em',
                           lineHeight: 1.1,
                         }}
@@ -188,7 +183,11 @@ export default function CreditLinePage() {
                       </p>
                       <p
                         className="tnum mt-0.5"
-                        style={{ color: 'var(--color-text-3)', fontSize: 10, fontWeight: 600 }}
+                        style={{
+                          color: 'var(--color-text-3)',
+                          fontSize: 'var(--text-xxs)',
+                          fontWeight: 500,
+                        }}
                       >
                         {l.rate > 0 ? `월 이자 약 ${fmt(monthlyInterest)}원` : '월 이자 —'}
                       </p>
@@ -209,14 +208,14 @@ export default function CreditLinePage() {
                   </div>
                   <div
                     className="mt-1.5 flex items-baseline justify-between tnum"
-                    style={{ fontSize: 11, color: 'var(--color-text-3)' }}
+                    style={{ fontSize: 'var(--text-xxs)', color: 'var(--color-text-3)' }}
                   >
                     <span>
-                      <span style={{ color: l.color, fontWeight: 800 }}>{fmt(l.used)}</span>
+                      <span style={{ color: l.color, fontWeight: 700 }}>{fmt(l.used)}</span>
                       {' / '}
                       {fmt(l.limit)}원
                     </span>
-                    <span style={{ color: l.color, fontWeight: 800 }}>{pct}% 사용</span>
+                    <span style={{ color: l.color, fontWeight: 700 }}>{pct}% 사용</span>
                   </div>
                 </button>
               );
@@ -234,7 +233,7 @@ export default function CreditLinePage() {
             borderColor: 'var(--color-gray-300)',
             color: 'var(--color-text-2)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           + 마이너스 통장 추가
@@ -322,7 +321,7 @@ function Editor({
     <Sheet open onClose={onCancel} keep={draft !== item}>
       <h2
         className="mb-4"
-        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 700 }}
       >
         {isNew ? '마이너스 통장 추가' : '마이너스 통장 편집'}
       </h2>
@@ -441,9 +440,9 @@ function Editor({
         >
           <p
             style={{
-              color: 'var(--color-primary)',
+              color: 'var(--color-primary-ink)',
               fontSize: 'var(--text-xxs)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             예상 월 이자
@@ -452,7 +451,7 @@ function Editor({
             value={monthlyInterest}
             sign="never"
             className="mt-1 block"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 800 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 700 }}
           />
         </div>
       )}
@@ -466,7 +465,7 @@ function Editor({
         >
           <p
             className="text-left"
-            style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
           >
             매월 이자 자동 차감
           </p>
@@ -504,7 +503,7 @@ function Editor({
         <Field label="출금 계좌">
           <div className="flex gap-2 overflow-x-auto pb-1">
             {accounts.length === 0 ? (
-              <p style={{ color: 'var(--color-text-3)', fontSize: 12 }}>계좌 없음</p>
+              <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}>계좌 없음</p>
             ) : (
               accounts.map((a) => {
                 const sel = draft.linkedAccountId === a.id;
@@ -513,9 +512,9 @@ function Editor({
                     key={a.id}
                     type="button"
                     onClick={() => setDraft({ ...draft, linkedAccountId: a.id })}
-                    className="tap shrink-0 rounded-2xl px-4 py-2 text-[13px] font-semibold"
+                    className="tap shrink-0 rounded-2xl px-4 py-2 text-sm font-medium"
                     style={{
-                      background: sel ? `${a.color}22` : 'var(--color-gray-100)',
+                      background: sel ? tint(a.color) : 'var(--color-gray-100)',
                       color: sel ? a.color : 'var(--color-text-2)',
                       border: `1.5px solid ${sel ? a.color : 'transparent'}`,
                     }}
@@ -527,7 +526,10 @@ function Editor({
             )}
           </div>
           {relink && (
-            <p className="mt-1.5 text-xs font-bold" style={{ color: 'var(--color-danger)' }}>
+            <p
+              className="mt-1.5 text-xs font-semibold"
+              style={{ color: 'var(--color-danger-ink)' }}
+            >
               연결 계좌를 다시 골라 주세요
             </p>
           )}
@@ -542,9 +544,9 @@ function Editor({
             className="tap h-12 rounded-xl px-4"
             style={{
               background: 'var(--color-danger-soft)',
-              color: 'var(--color-danger)',
+              color: 'var(--color-danger-ink)',
               fontSize: 'var(--text-sm)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             삭제
@@ -558,7 +560,7 @@ function Editor({
             background: 'var(--color-gray-100)',
             color: 'var(--color-text-1)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           취소
@@ -572,7 +574,7 @@ function Editor({
             background: valid ? 'var(--color-primary)' : 'var(--color-gray-200)',
             color: valid ? '#fff' : 'var(--color-text-4)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           저장
@@ -590,7 +592,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
         style={{
           color: 'var(--color-text-2)',
           fontSize: 'var(--text-sm)',
-          fontWeight: 600,
+          fontWeight: 500,
         }}
       >
         {label}

@@ -97,7 +97,7 @@ export default function LineChart({ series, labels, height = 140, showAxis = tru
                   cx={x}
                   cy={y}
                   r={hovered === i ? 5 : 3}
-                  fill={hovered === i ? s.color : '#fff'}
+                  fill={hovered === i ? s.color : 'var(--color-card)'}
                   stroke={s.color}
                   strokeWidth={hovered === i ? 2 : 1.6}
                 />
@@ -123,9 +123,9 @@ export default function LineChart({ series, labels, height = 140, showAxis = tru
             x={xAt(i)}
             y={height - 2}
             textAnchor="middle"
-            fontSize={9}
+            fontSize={11}
             fill={hovered === i ? 'var(--color-text-1)' : 'var(--color-text-3)'}
-            fontWeight={hovered === i ? 700 : 500}
+            fontWeight={hovered === i ? 600 : 500}
           >
             {l}
           </text>
@@ -152,14 +152,19 @@ export default function LineChart({ series, labels, height = 140, showAxis = tru
                 style={{
                   background: 'var(--color-text-1)',
                   color: 'var(--color-card)',
-                  fontSize: 11,
-                  fontWeight: 700,
+                  fontSize: 'var(--text-xxs)',
+                  fontWeight: 600,
                   boxShadow: '0 6px 18px rgba(0,0,0,0.22)',
                   minWidth: 110,
                 }}
               >
                 <p
-                  style={{ opacity: 0.65, fontSize: 10, fontWeight: 700, letterSpacing: '0.04em' }}
+                  style={{
+                    opacity: 0.65,
+                    fontSize: 'var(--text-xxs)',
+                    fontWeight: 600,
+                    letterSpacing: '0.04em',
+                  }}
                 >
                   {labels[hovered]}
                 </p>
@@ -177,14 +182,16 @@ export default function LineChart({ series, labels, height = 140, showAxis = tru
                           }}
                         />
                         {s.label && (
-                          <span style={{ opacity: 0.85, fontSize: 10, fontWeight: 600 }}>
+                          <span
+                            style={{ opacity: 0.85, fontSize: 'var(--text-xxs)', fontWeight: 500 }}
+                          >
                             {s.label}
                           </span>
                         )}
                       </div>
                       <span
                         className="tnum"
-                        style={{ color: s.color, fontSize: 12, fontWeight: 800 }}
+                        style={{ color: s.color, fontSize: 'var(--text-xs)', fontWeight: 700 }}
                       >
                         {fmt(s.values[hovered])}
                       </span>

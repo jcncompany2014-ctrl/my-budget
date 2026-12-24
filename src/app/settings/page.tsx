@@ -214,93 +214,44 @@ export default function SettingsPage() {
 
   return (
     <>
-      <TopBar
-        title="설정"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2 text-sm font-semibold"
-            style={{ color: 'var(--color-text-3)' }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="설정" back />
 
       <Section title="돈의 골격">
-        <Row
-          icon={ScrollText}
-          iconBg="#2E3561"
-          label="내 돈 원칙"
-          onClick={go('/settings/principles')}
-        />
-        <Row icon={Target} iconBg="#F43F5E" label="목표" onClick={go('/goals')} />
-        <Row icon={ClipboardCheck} iconBg="#00B956" label="돈 점검" onClick={go('/check')} />
+        <Row icon={ScrollText} label="내 돈 원칙" onClick={go('/settings/principles')} />
+        <Row icon={Target} label="목표" onClick={go('/goals')} />
+        <Row icon={ClipboardCheck} label="돈 점검" onClick={go('/check')} />
         <Row
           icon={Hourglass}
-          iconBg="#F59E0B"
           label="보류함"
           onClick={go('/holds')}
           right={holdsWaiting > 0 ? <Count n={holdsWaiting} /> : undefined}
         />
-        <Row icon={Repeat} iconBg="#0EA5E9" label="구독 정리" onClick={go('/subscriptions')} />
-        <Row icon={HandCoins} iconBg="#8B5CF6" label="빌려준 돈" onClick={go('/receivables')} />
+        <Row icon={Repeat} label="구독 정리" onClick={go('/subscriptions')} />
+        <Row icon={HandCoins} label="빌려준 돈" onClick={go('/receivables')} />
       </Section>
 
       <Section title="계좌·자산">
-        <Row icon={Wallet} iconBg="#3182F6" label="계좌" onClick={go('/settings/accounts')} />
-        <Row icon={Banknote} iconBg="#EF4444" label="대출" onClick={go('/settings/loans')} />
-        <Row
-          icon={TrendingUp}
-          iconBg="#00B956"
-          label="투자"
-          onClick={go('/settings/investments')}
-        />
+        <Row icon={Wallet} label="계좌" onClick={go('/settings/accounts')} />
+        <Row icon={Banknote} label="대출" onClick={go('/settings/loans')} />
+        <Row icon={TrendingUp} label="투자" onClick={go('/settings/investments')} />
         {/* Always here: it is the only way to add the first one. */}
-        <Row
-          icon={CreditCard}
-          iconBg="#BE185D"
-          label="마이너스 통장"
-          onClick={go('/settings/credit-line')}
-        />
+        <Row icon={CreditCard} label="마이너스 통장" onClick={go('/settings/credit-line')} />
       </Section>
 
       <Section title="기록">
         <Row
           icon={BellRing}
-          iconBg="#2E3561"
           label="카드 알림 자동 기록"
           onClick={go('/settings/auto-record')}
           right={<State text={inboxOn ? '켜짐' : '꺼짐'} on={inboxOn} />}
         />
-        <Row
-          icon={WandSparkles}
-          iconBg="#EC4899"
-          label="자동 분류 규칙"
-          onClick={go('/settings/category-rules')}
-        />
-        <Row
-          icon={LayoutGrid}
-          iconBg="#8B5CF6"
-          label="카테고리"
-          onClick={go('/settings/categories')}
-        />
-        <Row icon={ChartPie} iconBg="#FF8A1F" label="예산" onClick={go('/settings/budgets')} />
-        <Row
-          icon={CalendarClock}
-          iconBg="#0EA5E9"
-          label="정기결제"
-          onClick={go('/settings/recurring')}
-        />
+        <Row icon={WandSparkles} label="자동 분류 규칙" onClick={go('/settings/category-rules')} />
+        <Row icon={LayoutGrid} label="카테고리" onClick={go('/settings/categories')} />
+        <Row icon={ChartPie} label="예산" onClick={go('/settings/budgets')} />
+        <Row icon={CalendarClock} label="정기결제" onClick={go('/settings/recurring')} />
         {/* Favorites are made on the entry screen; this is the only place to remove one. */}
         {favorites.length > 0 && (
-          <Row
-            icon={Star}
-            iconBg="#F59E0B"
-            label="즐겨찾기 거래"
-            onClick={go('/settings/favorites')}
-          />
+          <Row icon={Star} label="즐겨찾기 거래" onClick={go('/settings/favorites')} />
         )}
       </Section>
 
@@ -311,9 +262,9 @@ export default function SettingsPage() {
             <span
               className="tnum"
               style={{
-                color: full > 0.8 ? 'var(--color-danger)' : 'var(--color-text-3)',
+                color: full > 0.8 ? 'var(--color-danger-ink)' : 'var(--color-text-3)',
                 fontSize: 'var(--text-xxs)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             >
               {(storageBytes / 1024 / 1024).toFixed(1)}MB /{' '}
@@ -325,7 +276,6 @@ export default function SettingsPage() {
         {inboxOn && (
           <Row
             icon={CloudUpload}
-            iconBg="#2E3561"
             label="서버 백업"
             subtitle={
               serverBackup.off
@@ -349,17 +299,11 @@ export default function SettingsPage() {
           />
         )}
         {inboxOn && (
-          <Row
-            icon={CloudDownload}
-            iconBg="#0EA5E9"
-            label="서버 백업에서 복원"
-            onClick={openServerBackups}
-          />
+          <Row icon={CloudDownload} label="서버 백업에서 복원" onClick={openServerBackups} />
         )}
         {serverActive && serverBackup.lastAt ? (
           <Row
             icon={RefreshCw}
-            iconBg="#00B956"
             label="자동 백업"
             subtitle={`서버 · 최근 ${shortDateTime(serverBackup.lastAt)}`}
             right={<State text="변경 시" on />}
@@ -367,7 +311,6 @@ export default function SettingsPage() {
         ) : (
           <Row
             icon={RefreshCw}
-            iconBg="#00B956"
             label="자동 백업"
             subtitle={
               lastBackup ? `이 기기 · 최근 ${lastBackup.toLocaleDateString('ko-KR')}` : '아직 없음'
@@ -378,7 +321,6 @@ export default function SettingsPage() {
         )}
         <Row
           icon={Upload}
-          iconBg="#3182F6"
           label="백업 파일 저장"
           onClick={async () => {
             if (await downloadBackup()) toast.show('백업 파일을 저장했어요', 'success');
@@ -386,7 +328,6 @@ export default function SettingsPage() {
         />
         <Row
           icon={ArrowDownLeft}
-          iconBg="#0EA5E9"
           label="백업 파일로 복원"
           onClick={() => fileInput.current?.click()}
         />
@@ -401,18 +342,8 @@ export default function SettingsPage() {
             e.target.value = '';
           }}
         />
-        <Row
-          icon={FileSpreadsheet}
-          iconBg="#8B5CF6"
-          label="CSV 내보내기"
-          onClick={() => void exportCSV()}
-        />
-        <Row
-          icon={FileInput}
-          iconBg="#94A3B8"
-          label="CSV 가져오기"
-          onClick={() => csvInput.current?.click()}
-        />
+        <Row icon={FileSpreadsheet} label="CSV 내보내기" onClick={() => void exportCSV()} />
+        <Row icon={FileInput} label="CSV 가져오기" onClick={() => csvInput.current?.click()} />
         <input
           ref={csvInput}
           type="file"
@@ -424,15 +355,9 @@ export default function SettingsPage() {
             e.target.value = '';
           }}
         />
-        <Row
-          icon={ShieldCheck}
-          iconBg="#14B8A6"
-          label="데이터 점검"
-          onClick={go('/settings/data-check')}
-        />
+        <Row icon={ShieldCheck} label="데이터 점검" onClick={go('/settings/data-check')} />
         <Row
           icon={TriangleAlert}
-          iconBg="#F04452"
           label="모든 데이터 초기화"
           danger
           onClick={() => setConfirming('reset')}
@@ -441,37 +366,22 @@ export default function SettingsPage() {
 
       {mode === 'business' && (
         <Section title="사업">
-          <Row icon={Receipt} iconBg="#EF4444" label="세금" onClick={go('/business/tax')} />
-          <Row icon={BarChart3} iconBg="#8B5CF6" label="손익" onClick={go('/business/pnl')} />
-          <Row icon={Gauge} iconBg="#FF8A1F" label="예산 · 고정비" onClick={go('/budget')} />
-          <Row
-            icon={ArrowLeftRight}
-            iconBg="#3182F6"
-            label="대표 ↔ 사업 정산"
-            onClick={go('/reimburse')}
-          />
-          <Row
-            icon={BadgeCheck}
-            iconBg="#3182F6"
-            label="수수료 · 인건비"
-            onClick={go('/business/profile')}
-          />
-          <Row icon={Users} iconBg="#0EA5E9" label="거래처" onClick={go('/settings/vendors')} />
+          <Row icon={Receipt} label="세금" onClick={go('/business/tax')} />
+          <Row icon={BarChart3} label="손익" onClick={go('/business/pnl')} />
+          <Row icon={Gauge} label="예산 · 고정비" onClick={go('/budget')} />
+          <Row icon={ArrowLeftRight} label="대표 ↔ 사업 정산" onClick={go('/reimburse')} />
+          <Row icon={BadgeCheck} label="수수료 · 인건비" onClick={go('/business/profile')} />
+          <Row icon={Users} label="거래처" onClick={go('/settings/vendors')} />
           {/* Always here: it is the only way to add the first one. */}
-          <Row icon={UserIcon} iconBg="#3182F6" label="직원" onClick={go('/settings/employees')} />
+          <Row icon={UserIcon} label="직원" onClick={go('/settings/employees')} />
         </Section>
       )}
 
       <Section title="앱">
         {cloudSyncConfigured() && (
-          <Row
-            icon={Sparkles}
-            iconBg="#D97757"
-            label="Claude 연결"
-            onClick={go('/settings/claude')}
-          />
+          <Row icon={Sparkles} label="Claude 연결" onClick={go('/settings/claude')} />
         )}
-        <Row icon={Search} iconBg="#94A3B8" label="검색" onClick={go('/search')} />
+        <Row icon={Search} label="검색" onClick={go('/search')} />
       </Section>
       <div className="h-6" />
 
@@ -540,21 +450,30 @@ export default function SettingsPage() {
                   }}
                 >
                   <span className="min-w-0">
-                    <span style={{ color: 'var(--color-text-1)', fontSize: 15, fontWeight: 700 }}>
+                    <span
+                      style={{
+                        color: 'var(--color-text-1)',
+                        fontSize: 'var(--text-base)',
+                        fontWeight: 600,
+                      }}
+                    >
                       {shortDateTime(b.at)}
                     </span>
                     <span
                       className="ml-2"
                       style={{
-                        color: mine ? 'var(--color-primary)' : 'var(--color-text-3)',
-                        fontSize: 12,
-                        fontWeight: 700,
+                        color: mine ? 'var(--color-primary-ink)' : 'var(--color-text-3)',
+                        fontSize: 'var(--text-xs)',
+                        fontWeight: 600,
                       }}
                     >
                       {mine ? '이 기기' : '다른 기기'}
                     </span>
                   </span>
-                  <span className="tnum" style={{ color: 'var(--color-text-3)', fontSize: 12 }}>
+                  <span
+                    className="tnum"
+                    style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+                  >
                     {Math.max(1, Math.round(b.size / 1024)).toLocaleString('ko-KR')}KB
                   </span>
                 </button>
@@ -667,9 +586,9 @@ function State({ text, on }: { text: string; on?: boolean }) {
   return (
     <span
       style={{
-        color: on ? 'var(--color-primary)' : 'var(--color-text-3)',
+        color: on ? 'var(--color-primary-ink)' : 'var(--color-text-3)',
         fontSize: 'var(--text-xs)',
-        fontWeight: 700,
+        fontWeight: 600,
       }}
     >
       {text}
@@ -686,7 +605,7 @@ function Count({ n }: { n: number }) {
         background: 'var(--color-primary)',
         color: '#fff',
         fontSize: 'var(--text-xxs)',
-        fontWeight: 800,
+        fontWeight: 700,
       }}
     >
       {n}
@@ -706,10 +625,7 @@ function Section({
   return (
     <section className="px-5 pb-2 pt-4">
       <div className="mb-2 flex items-center justify-between">
-        <h2
-          className="text-xs font-bold uppercase tracking-wider"
-          style={{ color: 'var(--color-text-3)' }}
-        >
+        <h2 style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 500 }}>
           {title}
         </h2>
         {aside}
@@ -721,35 +637,13 @@ function Section({
   );
 }
 
-function RowIcon({ icon: Icon, tint }: { icon: LucideIcon; tint: string }) {
-  return (
-    <span
-      aria-hidden
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        width: 32,
-        height: 32,
-        borderRadius: 8,
-        background: `${tint}1f`,
-        color: tint,
-        flexShrink: 0,
-      }}
-    >
-      <Icon size={18} strokeWidth={2.2} />
-    </span>
-  );
-}
-
 function Row({
   label,
   subtitle,
   onClick,
   right,
   danger,
-  icon,
-  iconBg,
+  icon: Icon,
 }: {
   label: string;
   subtitle?: string;
@@ -757,22 +651,27 @@ function Row({
   right?: React.ReactNode;
   danger?: boolean;
   icon?: LucideIcon;
-  iconBg?: string;
 }) {
   const Component = onClick ? 'button' : 'div';
-  const tint = iconBg ?? (danger ? 'var(--color-danger)' : 'var(--color-text-2)');
   return (
     <Component
       type={onClick ? 'button' : undefined}
       onClick={onClick}
-      className={`${onClick ? 'tap ' : ''}flex w-full items-center gap-3 px-4 py-3.5 text-left`}
-      style={{ borderBottom: '1px solid var(--color-divider)' }}
+      className={`${onClick ? 'tap ' : ''}flex min-h-14 w-full items-center gap-3.5 px-5 py-3 text-left`}
     >
-      {icon && <RowIcon icon={icon} tint={tint} />}
+      {Icon && (
+        <Icon
+          size={22}
+          strokeWidth={2}
+          color={danger ? 'var(--color-danger-ink)' : 'var(--color-text-3)'}
+          className="shrink-0"
+          aria-hidden
+        />
+      )}
       <div className="min-w-0 flex-1">
         <p
-          className="text-[15px] font-semibold"
-          style={{ color: danger ? 'var(--color-danger)' : 'var(--color-text-1)' }}
+          className="text-base font-medium"
+          style={{ color: danger ? 'var(--color-danger-ink)' : 'var(--color-text-1)' }}
         >
           {label}
         </p>

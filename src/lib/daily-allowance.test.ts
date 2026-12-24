@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RecurringItem, Transaction } from '@/lib/types';
-import { dailyAllowance, fixedCosts } from './daily-allowance';
+import { budgetPace, dailyAllowance, fixedCosts } from './daily-allowance';
 
 // Nov 2026 has 30 days. On Nov 21 there are 10 days left including today.
 const NOV21 = new Date(2026, 10, 21, 15, 0, 0);
@@ -195,5 +195,28 @@ describe('dailyAllowance', () => {
     });
     expect(r.daysLeft).toBe(1);
     expect(r.todayAllowance).toBe(30_000);
+  });
+});
+
+describe('budgetPace — the month’s budget against an even daily pace', () => {
+  // Nov 21 of 30 days: an even pace has used 70%.
+  it('puts today’s mark where the month is, counting today', () => {
+    expect(budgetPace(0, 1_000_000, NOV21).mark).toBeCloseTo(0.7);
+    expect(budgetPace(0, 1_000_000, new Date(2026, 10, 30, 1)).mark).toBe(1);
+  });
+
+  it('says how much less or more than the even pace was used', () => {
+    expect(budgetPace(600_000, 1_000_000, NOV21)).toMatchObject({ ahead: 100_000, state: 'under' });
+    expect(budgetPace(850_000, 1_000_000, NOV21)).toMatchObject({
+      ahead: -150_000,
+      state: 'over',
+    });
+  });
+
+  it('calls a difference under 10,000원 even, either way', () => {
+    expect(budgetPace(690_001, 1_000_000, NOV21).state).toBe('even');
+    expect(budgetPace(709_999, 1_000_000, NOV21).state).toBe('even');
+    expect(budgetPace(690_000, 1_000_000, NOV21).state).toBe('under');
+    expect(budgetPace(710_000, 1_000_000, NOV21).state).toBe('over');
   });
 });

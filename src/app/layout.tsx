@@ -3,7 +3,6 @@ import './globals.css';
 import AppShell from '@/components/AppShell';
 import ErrorBoundary from '@/components/ErrorBoundary';
 import { ModeProvider } from '@/components/ModeProvider';
-import { ThemeProvider } from '@/components/ThemeProvider';
 import { ToastProvider } from '@/components/Toast';
 
 export const metadata: Metadata = {
@@ -17,7 +16,12 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#00B956',
+  // The page background, so the status bar reads as part of the screen.
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#F2F4F6' },
+    { media: '(prefers-color-scheme: dark)', color: '#0F1216' },
+  ],
+  colorScheme: 'light dark',
   width: 'device-width',
   initialScale: 1,
   maximumScale: 1,
@@ -36,13 +40,11 @@ export default function RootLayout({
     <html lang="ko" className="h-full antialiased">
       <body className="min-h-full">
         <ErrorBoundary>
-          <ThemeProvider>
-            <ModeProvider>
-              <ToastProvider>
-                <AppShell>{children}</AppShell>
-              </ToastProvider>
-            </ModeProvider>
-          </ThemeProvider>
+          <ModeProvider>
+            <ToastProvider>
+              <AppShell>{children}</AppShell>
+            </ToastProvider>
+          </ModeProvider>
         </ErrorBoundary>
       </body>
     </html>

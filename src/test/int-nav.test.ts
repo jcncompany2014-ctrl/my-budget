@@ -158,7 +158,12 @@ describe('every screen can be reached', () => {
 
   it('puts each business screen on the business home once', () => {
     const src = readFileSync(path.join(SRC, 'components', 'BusinessHome.tsx'), 'utf8');
-    const tiles = [...src.matchAll(/<BizTile href="([^"]+)"/g)].map((m) => m[1]);
+    const list = src.slice(
+      src.indexOf('const SCREENS'),
+      src.indexOf('];', src.indexOf('const SCREENS')),
+    );
+    const tiles = [...list.matchAll(/href: '([^']+)'/g)].map((m) => m[1]);
+    expect(src).toContain('SCREENS.map(');
     expect(tiles.sort()).toEqual(
       ['/budget', '/business/cashflow', '/business/pnl', '/business/tax', '/reimburse'].sort(),
     );
@@ -442,8 +447,8 @@ describe('service worker', () => {
     expect(w.self.skipWaiting).toHaveBeenCalled();
     await install.settled();
 
-    const pages = await w.caches.open('pages-v2');
-    const statics = await w.caches.open('static-v2');
+    const pages = await w.caches.open('pages-v3');
+    const statics = await w.caches.open('static-v3');
     const saved = [...pages.entries.keys()].map((k) => new URL(k).pathname);
     expect(saved).toEqual(w.core.filter((p) => p !== '/settings'));
     expect(statics.has('/_next/static/css/app.css')).toBe(true);
@@ -455,7 +460,7 @@ describe('service worker', () => {
     const activate = w.dispatch('activate');
     await activate.settled();
     expect(w.fetched.length).toBe(before);
-    expect((await w.caches.keys()).sort()).toEqual(['pages-v2', 'static-v2']);
+    expect((await w.caches.keys()).sort()).toEqual(['pages-v3', 'static-v3']);
     expect(w.self.clients.claim).toHaveBeenCalled();
   });
 
@@ -467,7 +472,7 @@ describe('service worker', () => {
       if (p.startsWith('/_next/static/')) return net('js');
       return undefined;
     });
-    const pages = await w.caches.open('pages-v2');
+    const pages = await w.caches.open('pages-v3');
     await pages.put(`${ORIGIN}/tx`, net('<p>old</p>'));
 
     const e = w.dispatch('fetch', navigation('/tx?id=a'));
@@ -480,7 +485,7 @@ describe('service worker', () => {
     await e.settled();
     expect(e.lateWaitUntil).toBe(0);
     expect(await (await pages.match(`${ORIGIN}/tx`))?.text()).toContain('new');
-    expect((await w.caches.open('static-v2')).has('/_next/static/chunks/new.js')).toBe(true);
+    expect((await w.caches.open('static-v3')).has('/_next/static/chunks/new.js')).toBe(true);
   });
 
   it('answers from the network when it is quick, and offline with nothing saved', async () => {
@@ -493,7 +498,7 @@ describe('service worker', () => {
     const quick = w.dispatch('fetch', navigation('/stats'));
     expect(await (await quick.response)?.text()).toBe('<p>stats</p>');
     await quick.settled();
-    expect((await w.caches.open('pages-v2')).has('/stats')).toBe(true);
+    expect((await w.caches.open('pages-v3')).has('/stats')).toBe(true);
 
     online = false;
     const offline = w.dispatch('fetch', navigation('/goals'));
@@ -517,8 +522,8 @@ describe('service worker', () => {
 
   it('drops the oldest files past the limit, never one a saved page loads', async () => {
     const w = loadWorker(() => undefined);
-    const pages = await w.caches.open('pages-v2');
-    const statics = await w.caches.open('static-v2');
+    const pages = await w.caches.open('pages-v3');
+    const statics = await w.caches.open('static-v3');
     // Every screen is saved already, so installing fetches nothing and only trims.
     for (const p of w.core) {
       const html =

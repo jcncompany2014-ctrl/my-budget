@@ -57,6 +57,7 @@ import {
 import { isActiveAt, useAllRecurring } from '@/lib/recurring';
 import { presetSearch } from '@/lib/search-view';
 import { addTransactions, removeTransaction, useAllTransactions } from '@/lib/storage';
+import { tint } from '@/lib/tint';
 import type {
   Account,
   Investment,
@@ -229,7 +230,6 @@ export default function WalletPage() {
         <section className="px-5 pt-3">
           <EmptyState
             icon={Landmark}
-            iconColor="#3182F6"
             title={`${mode === 'business' ? '사업 계좌' : '개인 계좌'}가 없어요`}
           />
         </section>
@@ -282,11 +282,7 @@ export default function WalletPage() {
         <Section title="받을 돈">
           {owed.total > 0 && <ReimburseCard label="사업이 갚을 돈" owed={owed} tone="text" />}
           {friends.length > 0 && (
-            <Link
-              href="/receivables"
-              className="tap flex items-center gap-3 rounded-2xl px-4 py-4"
-              style={{ background: 'var(--color-card)' }}
-            >
+            <Link href="/receivables" className="tap flex items-center gap-3 px-5 py-3">
               <RoundIcon>
                 <HandCoins size={20} strokeWidth={2.2} />
               </RoundIcon>
@@ -343,7 +339,11 @@ export default function WalletPage() {
           right={
             <Link
               href="/settings/loans"
-              style={{ color: 'var(--color-primary)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+              style={{
+                color: 'var(--color-primary-ink)',
+                fontSize: 'var(--text-sm)',
+                fontWeight: 600,
+              }}
             >
               관리
             </Link>
@@ -378,7 +378,11 @@ export default function WalletPage() {
           <Link
             href="/settings/accounts"
             className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-primary)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            style={{
+              color: 'var(--color-primary-ink)',
+              fontSize: 'var(--text-sm)',
+              fontWeight: 600,
+            }}
           >
             관리
           </Link>
@@ -390,7 +394,6 @@ export default function WalletPage() {
         accounts={accounts}
         investments={modeInvestments}
         loans={modeLoans}
-        listedLoans={loanSplit.listed.length}
         ownerLoanDebt={loanSplit.inOwner}
         creditLines={creditLines}
         reimburseDue={owed.reimburse}
@@ -427,7 +430,6 @@ function LiveWallet({
   accounts,
   investments,
   loans,
-  listedLoans,
   ownerLoanDebt,
   creditLines,
   reimburseDue,
@@ -446,8 +448,6 @@ function LiveWallet({
   accounts: Account[];
   /** Every loan of the ledger — net worth counts them all. */
   loans: Loan[];
-  /** How many of them the 대출 list shows. */
-  listedLoans: number;
   /** What the business owes on the owner's loan, shown with 대표에게 갚을 돈 rather than 대출. */
   ownerLoanDebt: number;
   investments: Investment[];
@@ -477,71 +477,62 @@ function LiveWallet({
     owedToOwner: mode === 'business' ? reimburseDue : 0,
     equipment,
   });
-  const cards = accounts.some((a) => a.type === 'card');
   const locLimit = creditLines.reduce((s, l) => s + l.limit, 0);
-  // The tiles add up to 순자산: each is what it adds (or takes away, negative).
+  // The parts add up to 순자산: each is what it adds (or takes away, negative).
   const bankLoans = nw.loanDebt - ownerLoanDebt;
   const toOwner = nw.ownerPayable + ownerLoanDebt;
   // Personal 받을 돈 in home's two rows (빌려준 돈 · 사업이 갚을 돈), and anything else apart.
   const owedParts = mode === 'personal' ? receivableParts(accounts, reimburseDue) : null;
+  const parts: Part[] = [
+    { label: '통장·현금', value: split.spendableTotal },
+    { label: '묶인 돈', value: split.lockedTotal },
+    { label: '투자', value: nw.investment },
+    { label: `설비 (감가 ${DEPRECIATION_YEARS}년 추정)`, value: nw.equipment },
+    // Owed on cards is negative; a card in credit after a refund adds.
+    { label: '카드', value: nw.cardDebt },
+    { label: '대출', value: -bankLoans },
+    ...(owedParts
+      ? [
+          { label: '빌려준 돈', value: owedParts.lent },
+          { label: '사업이 갚을 돈', value: owedParts.business },
+          { label: '돌려줄 돈', value: owedParts.other },
+        ]
+      : [{ label: '받을 돈', value: nw.receivable }]),
+    { label: '대표에게 갚을 돈', value: -toOwner },
+    { label: `마이너스 통장 (한도 ${fmtShort(locLimit)})`, value: -nw.creditLineUsed },
+  ].filter((p) => Math.round(p.value) !== 0);
 
   return (
     <>
-      <section className="px-5 pb-2 pt-1">
-        <p
-          className="flex items-center gap-1.5"
-          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
-        >
-          순자산
-          {nw.fxWaiting > 0 && <Chip>환율 대기</Chip>}
-        </p>
-        <p
-          className="tnum mt-1 block tracking-tight"
-          style={{
-            fontSize: 'var(--text-3xl)',
-            fontWeight: 800,
-            color: nw.net >= 0 ? 'var(--color-text-1)' : 'var(--color-danger)',
-            letterSpacing: '-0.025em',
-          }}
-        >
-          {signed(nw.net)}원
-        </p>
-        <NetWorthTrend scope={mode} current={nw.net} />
+      <section className="px-5 pb-3 pt-1">
+        <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
+          <p
+            className="flex items-center gap-1.5"
+            style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
+          >
+            순자산
+            {nw.fxWaiting > 0 && <Chip>환율 대기</Chip>}
+          </p>
+          <p
+            className="tnum mt-0.5 flex items-baseline"
+            style={{
+              fontSize: 'var(--text-3xl)',
+              fontWeight: 700,
+              color: nw.net >= 0 ? 'var(--color-text-1)' : 'var(--color-danger-ink)',
+              letterSpacing: '-0.035em',
+              lineHeight: 1.2,
+            }}
+          >
+            {signed(nw.net)}
+            <span className="ml-0.5" style={{ fontSize: 'var(--text-xl)', letterSpacing: 0 }}>
+              원
+            </span>
+          </p>
+          <NetWorthTrend scope={mode} current={nw.net} />
+        </div>
       </section>
 
-      <section className="grid grid-cols-2 gap-2 px-5 pb-3 pt-1 tabular-nums">
-        <SummaryRow label="통장·현금" value={split.spendableTotal} />
-        {split.locked.length > 0 && <SummaryRow label="묶인 돈" value={split.lockedTotal} />}
-        {(invAccounts.length > 0 || investments.length > 0) && (
-          <SummaryRow label="투자" value={nw.investment} />
-        )}
-        {nw.equipment > 0 && (
-          <SummaryRow label={`설비 (감가 ${DEPRECIATION_YEARS}년 추정)`} value={nw.equipment} />
-        )}
-        {/* Owed on cards is negative; a card in credit after a refund adds. */}
-        {cards && <SummaryRow label="카드 사용" value={nw.cardDebt} />}
-        {(listedLoans > 0 || bankLoans !== 0) && (
-          <SummaryRow label="대출 잔액" value={-bankLoans} />
-        )}
-        {owedParts ? (
-          <>
-            {owedParts.lent !== 0 && <SummaryRow label="빌려준 돈" value={owedParts.lent} />}
-            {owedParts.business !== 0 && (
-              <SummaryRow label="사업이 갚을 돈" value={owedParts.business} />
-            )}
-            {owedParts.other !== 0 && <SummaryRow label="돌려줄 돈" value={owedParts.other} />}
-          </>
-        ) : (
-          nw.receivable !== 0 && <SummaryRow label="받을 돈" value={nw.receivable} />
-        )}
-        {toOwner !== 0 && <SummaryRow label="대표에게 갚을 돈" value={-toOwner} />}
-        {nw.creditLineUsed > 0 && (
-          <SummaryRow
-            label={`마이너스 사용 (한도 ${fmtShort(locLimit)})`}
-            value={-nw.creditLineUsed}
-          />
-        )}
-      </section>
+      <Composition parts={parts} />
 
       {(nw.pnl || nw.fxWaiting > 0) && <PnlCard nw={nw} />}
 
@@ -563,8 +554,7 @@ function LiveWallet({
           {nw.unlinked.length > 0 && (
             <Link
               href="/settings/investments"
-              className="tap flex w-full items-center gap-3 rounded-2xl px-4 py-4 text-left"
-              style={{ background: 'var(--color-card)' }}
+              className="tap flex w-full items-center gap-3 px-5 py-3 text-left"
             >
               <div
                 className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white"
@@ -600,26 +590,22 @@ function PnlCard({ nw }: { nw: NetWorth }) {
   const tone = waiting
     ? 'var(--color-text-2)'
     : up
-      ? 'var(--color-primary)'
-      : 'var(--color-danger)';
+      ? 'var(--color-primary-ink)'
+      : 'var(--color-danger-ink)';
   return (
     <section className="px-5 pb-3">
       <Link
         href="/settings/investments"
-        className="tap flex items-center justify-between rounded-2xl px-4 py-3"
-        style={{
-          background: waiting
-            ? 'var(--color-card)'
-            : up
-              ? 'var(--color-primary-soft)'
-              : 'var(--color-danger-soft)',
-        }}
+        className="tap flex items-center justify-between rounded-2xl px-5 py-4"
+        style={{ background: 'var(--color-card)' }}
       >
         <div>
-          <p style={{ color: tone, fontSize: 11, fontWeight: 800 }}>투자 손익</p>
+          <p style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}>
+            투자 손익
+          </p>
           <p
             className="tnum mt-0.5"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 800 }}
+            style={{ color: tone, fontSize: 'var(--text-lg)', fontWeight: 700 }}
           >
             {waiting ? '—' : `${up ? '+' : '−'}${fmt(pnl)}원`}
           </p>
@@ -629,13 +615,8 @@ function PnlCard({ nw }: { nw: NetWorth }) {
             <Chip>환율 대기</Chip>
           ) : (
             <span
-              className="rounded-full px-2.5 py-1 tnum"
-              style={{
-                background: 'rgba(255,255,255,0.6)',
-                color: tone,
-                fontSize: 12,
-                fontWeight: 800,
-              }}
+              className="tnum"
+              style={{ color: tone, fontSize: 'var(--text-sm)', fontWeight: 600 }}
             >
               {up ? '+' : '−'}
               {Math.abs(pct).toFixed(2)}%
@@ -644,7 +625,7 @@ function PnlCard({ nw }: { nw: NetWorth }) {
           {nw.pnl && !waiting && (
             <p
               className="tnum mt-1"
-              style={{ color: 'var(--color-text-3)', fontSize: 10, fontWeight: 600 }}
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}
             >
               원금 {man(nw.pnl.cost)}만 → 평가 {man(nw.pnl.value)}만
             </p>
@@ -702,9 +683,9 @@ function InvestmentRow({
             <p
               className="tnum"
               style={{
-                fontSize: 11,
-                color: pnl >= 0 ? 'var(--color-primary)' : 'var(--color-danger)',
-                fontWeight: 700,
+                fontSize: 'var(--text-xxs)',
+                color: pnl >= 0 ? 'var(--color-primary-ink)' : 'var(--color-danger-ink)',
+                fontWeight: 600,
               }}
             >
               {pnl >= 0 ? '+' : '−'}
@@ -722,8 +703,7 @@ function InvestmentRow({
       <button
         type="button"
         onClick={() => onCheck(account)}
-        className="tap block w-full rounded-2xl px-4 py-4 text-left"
-        style={{ background: 'var(--color-card)' }}
+        className="tap block w-full px-5 py-3 text-left"
       >
         {body}
       </button>
@@ -732,17 +712,14 @@ function InvestmentRow({
   // With holdings it comes from the quotes. The cash waiting beside them
   // (예수금) is confirmed on its own, and counts from then on.
   return (
-    <div className="rounded-2xl" style={{ background: 'var(--color-card)' }}>
-      <Link
-        href="/settings/investments"
-        className="tap block w-full rounded-2xl px-4 pb-2 pt-4 text-left"
-      >
+    <div>
+      <Link href="/settings/investments" className="tap block w-full px-5 pb-1.5 pt-3 text-left">
         {body}
       </Link>
       <button
         type="button"
         onClick={() => onCheck(account)}
-        className="tap flex w-full items-center gap-2 rounded-2xl px-4 pb-4 pt-2 text-left"
+        className="tap flex w-full items-center gap-2 px-5 pb-3 pt-1.5 text-left"
       >
         {/* Not counted until confirmed: until then it is only what the app has. */}
         <span className="tnum min-w-0 flex-1 truncate" style={noteStyle}>
@@ -772,9 +749,9 @@ function TargetBar({ value, target, flow }: { value: number; target: number; flo
       </div>
       <p
         className="tnum mt-1.5 truncate"
-        style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}
+        style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}
       >
-        <span style={{ color: 'var(--color-text-1)', fontWeight: 800 }}>
+        <span style={{ color: 'var(--color-text-1)', fontWeight: 700 }}>
           {man(value)}/{man(target)}만
         </span>{' '}
         · {pct}% · 이번 달 {flow >= 0 ? '+' : '−'}
@@ -871,12 +848,11 @@ function LoanRow({ loan, waiting }: { loan: Loan; waiting: boolean }) {
   return (
     <Link
       href={owner ? '/reimburse' : '/settings/loans'}
-      className="tap flex items-center gap-3 rounded-2xl px-4 py-4"
-      style={{ background: 'var(--color-card)' }}
+      className="tap flex items-center gap-3 px-5 py-3"
     >
       <div
         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
-        style={{ background: `${loan.color}1f`, color: loan.color }}
+        style={{ background: tint(loan.color), color: loan.color }}
       >
         <IconDisplay value={loan.emoji} size={22} color={loan.color} />
       </div>
@@ -913,14 +889,10 @@ function CreditLineRow({ line, waiting }: { line: LineOfCredit; waiting: boolean
   const missing = !(line.rate > 0);
   const interest = computeMonthlyInterest(line.used, line.rate);
   return (
-    <Link
-      href="/settings/credit-line"
-      className="tap flex items-center gap-3 rounded-2xl px-4 py-4"
-      style={{ background: 'var(--color-card)' }}
-    >
+    <Link href="/settings/credit-line" className="tap flex items-center gap-3 px-5 py-3">
       <div
         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
-        style={{ background: `${line.color}1f`, color: line.color }}
+        style={{ background: tint(line.color), color: line.color }}
       >
         <IconDisplay value={line.emoji} size={22} color={line.color} />
       </div>
@@ -962,11 +934,7 @@ function ReimburseCard({
   flag?: string | null;
 }) {
   return (
-    <Link
-      href="/reimburse"
-      className="tap flex items-center gap-3 rounded-2xl px-4 py-4"
-      style={{ background: 'var(--color-card)' }}
-    >
+    <Link href="/reimburse" className="tap flex items-center gap-3 px-5 py-3">
       <RoundIcon>
         <ArrowLeftRight size={20} strokeWidth={2.2} />
       </RoundIcon>
@@ -996,7 +964,7 @@ function SpendableNote({ split }: { split: CashSplit }) {
   return (
     <span
       className="tnum min-w-0 truncate pl-3"
-      style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+      style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
     >
       바로 쓸 돈 {short(split.spendableNet)}
       {split.cardOwed > 0 && (
@@ -1084,7 +1052,7 @@ function BalanceSheet({
         className="tap mb-3 flex items-center justify-between rounded-xl px-4 py-3.5"
         style={{ background: 'var(--color-gray-100)' }}
       >
-        <span style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}>
+        <span style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}>
           이 계좌 내역
         </span>
         <svg viewBox="0 0 24 24" width={18} height={18} fill="none" aria-hidden="true">
@@ -1103,22 +1071,22 @@ function BalanceSheet({
         style={{ background: 'var(--color-gray-100)' }}
       >
         <div>
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}>
+          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}>
             {shownLabel}
           </p>
           <p
             className="tnum mt-0.5"
             style={{
               // Owed on a card, a 마이너스 account: red. A card in credit reads −, plainly.
-              color: account.balance < 0 ? 'var(--color-danger)' : 'var(--color-text-1)',
+              color: account.balance < 0 ? 'var(--color-danger-ink)' : 'var(--color-text-1)',
               fontSize: 'var(--text-base)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             {signed(shownBalance(account))}원
           </p>
         </div>
-        <span style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}>
+        <span style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}>
           {unconfirmed ? '예수금 확인 전' : checkedAgo(account.checkedAt)}
         </span>
       </div>
@@ -1126,7 +1094,7 @@ function BalanceSheet({
       <div className="mt-3">
         <label
           className="mb-1.5 block"
-          style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+          style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
         >
           {actualLabel}
         </label>
@@ -1142,9 +1110,9 @@ function BalanceSheet({
             className="tap h-12 w-12 shrink-0 rounded-xl"
             style={{
               background: neg ? 'var(--color-danger-soft)' : 'var(--color-gray-100)',
-              color: neg ? 'var(--color-danger)' : 'var(--color-text-2)',
+              color: neg ? 'var(--color-danger-ink)' : 'var(--color-text-2)',
               fontSize: 'var(--text-lg)',
-              fontWeight: 800,
+              fontWeight: 700,
             }}
           >
             {neg ? '−' : '+'}
@@ -1162,7 +1130,7 @@ function BalanceSheet({
               background: 'var(--color-gray-100)',
               color: 'var(--color-text-1)',
               fontSize: 'var(--text-lg)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           />
         </div>
@@ -1171,7 +1139,7 @@ function BalanceSheet({
       {diff !== 0 && (
         <p
           className="tnum mt-2"
-          style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+          style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
         >
           보정 {diff > 0 ? '+' : '−'}
           {fmt(diff)}원
@@ -1189,7 +1157,7 @@ function BalanceSheet({
             background: 'var(--color-gray-100)',
             color: !waiting && diff === 0 ? 'var(--color-text-1)' : 'var(--color-text-4)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           맞아요
@@ -1205,7 +1173,7 @@ function BalanceSheet({
             background: diff !== 0 ? 'var(--color-primary)' : 'var(--color-gray-200)',
             color: diff !== 0 ? '#fff' : 'var(--color-text-4)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           보정하기
@@ -1220,22 +1188,22 @@ function BalanceSheet({
 const titleStyle = {
   color: 'var(--color-text-1)',
   fontSize: 'var(--text-base)',
-  fontWeight: 600,
+  fontWeight: 500,
 } as const;
 const subStyle = { color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' } as const;
 const noteStyle = {
   color: 'var(--color-text-2)',
   fontSize: 'var(--text-xs)',
-  fontWeight: 600,
+  fontWeight: 500,
 } as const;
 /** A note that asks for something: a payment that waits for its account. */
-const warnStyle = { ...noteStyle, color: 'var(--color-danger)', fontWeight: 700 } as const;
+const warnStyle = { ...noteStyle, color: 'var(--color-danger-ink)', fontWeight: 600 } as const;
 const amountStyle = {
   fontSize: 'var(--text-base)',
-  fontWeight: 700,
+  fontWeight: 600,
   color: 'var(--color-text-1)',
 } as const;
-const debtStyle = { ...amountStyle, color: 'var(--color-danger)' } as const;
+const debtStyle = { ...amountStyle, color: 'var(--color-danger-ink)' } as const;
 
 function Chip({ children }: { children: ReactNode }) {
   return (
@@ -1244,8 +1212,8 @@ function Chip({ children }: { children: ReactNode }) {
       style={{
         background: 'var(--color-gray-100)',
         color: 'var(--color-text-2)',
-        fontSize: 10,
-        fontWeight: 800,
+        fontSize: 'var(--text-xxs)',
+        fontWeight: 700,
       }}
     >
       {children}
@@ -1257,7 +1225,7 @@ function RoundIcon({ children }: { children: ReactNode }) {
   return (
     <div
       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
-      style={{ background: 'var(--color-primary-soft)', color: 'var(--color-primary)' }}
+      style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-2)' }}
     >
       {children}
     </div>
@@ -1276,39 +1244,87 @@ function Section({
   return (
     <section className="px-5 pb-3 pt-3">
       <div className="mb-2 flex items-center justify-between">
-        <h2 style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}>
+        <h2 style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}>
           {title}
         </h2>
         {right}
       </div>
-      <div className="space-y-2">{children}</div>
+      <div
+        className="overflow-hidden rounded-2xl py-1.5"
+        style={{ background: 'var(--color-card)' }}
+      >
+        {children}
+      </div>
     </section>
   );
 }
 
-/** One tile: what it adds to 순자산 — a debt is negative and red, nothing owed is a plain 0원. */
-function SummaryRow({ label, value }: { label: string; value: number }) {
-  const v = Math.round(value);
+type Part = { label: string; value: number };
+
+/** What 순자산 is made of: what there is, then what is owed — each a bar on the same scale. */
+function Composition({ parts }: { parts: Part[] }) {
+  const have = parts.filter((p) => p.value > 0).sort((a, b) => b.value - a.value);
+  const owe = parts.filter((p) => p.value < 0).sort((a, b) => a.value - b.value);
+  if (have.length + owe.length === 0) return null;
+  const max = Math.max(...parts.map((p) => Math.abs(p.value)));
+  const block = (title: string, list: Part[], fill: string) =>
+    list.length > 0 && (
+      <div>
+        <p className="flex items-baseline justify-between gap-3">
+          <span
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
+          >
+            {title}
+          </span>
+          <span
+            className="tnum"
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
+          >
+            {short(list.reduce((sum, p) => sum + Math.abs(p.value), 0))}원
+          </span>
+        </p>
+        <div className="mt-3 flex flex-col gap-3">
+          {list.map((p) => (
+            <div key={p.label}>
+              <p
+                className="flex items-baseline justify-between gap-3"
+                style={{ fontSize: 'var(--text-sm)' }}
+              >
+                <span
+                  className="min-w-0 truncate"
+                  style={{ color: 'var(--color-text-2)', fontWeight: 500 }}
+                >
+                  {p.label}
+                </span>
+                <span
+                  className="tnum shrink-0"
+                  style={{ color: 'var(--color-text-1)', fontWeight: 600 }}
+                >
+                  {fmt(p.value)}원
+                </span>
+              </p>
+              <span
+                className="mt-1.5 block h-1.5 rounded-full"
+                style={{
+                  width: `${Math.max(1.5, (Math.abs(p.value) / max) * 100)}%`,
+                  background: fill,
+                }}
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
   return (
-    <div className="rounded-2xl px-4 py-3" style={{ background: 'var(--color-card)' }}>
-      <p
-        className="truncate"
-        style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}
+    <section className="px-5 pb-3">
+      <div
+        className="flex flex-col gap-6 rounded-2xl p-5"
+        style={{ background: 'var(--color-card)' }}
       >
-        {label}
-      </p>
-      <p
-        className="tnum mt-1 truncate"
-        style={{
-          fontSize: 'var(--text-base)',
-          fontWeight: 800,
-          color: v < 0 ? 'var(--color-danger)' : 'var(--color-text-1)',
-          letterSpacing: '-0.01em',
-        }}
-      >
-        {signed(v)}원
-      </p>
-    </div>
+        {block('가진 돈', have, 'var(--color-primary)')}
+        {block('갚을 돈', owe, 'var(--color-gray-400)')}
+      </div>
+    </section>
   );
 }
 
@@ -1343,8 +1359,7 @@ function AccountCard({
     <Wrapper
       type={onCheck ? 'button' : undefined}
       onClick={onCheck ? () => onCheck(account) : undefined}
-      className="tap flex w-full items-center gap-3 rounded-2xl px-4 py-4 text-left"
-      style={{ background: 'var(--color-card)' }}
+      className="tap flex w-full items-center gap-3 px-5 py-3 text-left"
     >
       {isCard ? (
         <CardIcon name={account.bank || account.name} size={36} />

@@ -15,7 +15,7 @@ type Props = {
 
 const sizing: Record<Size, { px: number; py: number; fz: string }> = {
   sm: { px: 10, py: 4, fz: 'var(--text-xxs)' },
-  md: { px: 12, py: 6, fz: 'var(--text-xs)' },
+  md: { px: 14, py: 7, fz: 'var(--text-sm)' },
 };
 
 export default function Pill({
@@ -47,7 +47,7 @@ export default function Pill({
         paddingTop: s.py,
         paddingBottom: s.py,
         fontSize: s.fz,
-        fontWeight: 700,
+        fontWeight: 600,
         background: colors.bg,
         color: colors.fg,
         border: 'none',
@@ -64,16 +64,16 @@ function pillColors(tone: Tone, active?: boolean) {
     if (tone === 'dark') return { bg: 'var(--color-text-1)', fg: 'var(--color-card)' };
     if (tone === 'primary') return { bg: 'var(--color-primary)', fg: '#fff' };
     if (tone === 'danger') return { bg: 'var(--color-danger)', fg: '#fff' };
-    if (tone === 'warn') return { bg: '#B45309', fg: '#fff' };
+    if (tone === 'warn') return { bg: 'var(--color-warn-soft)', fg: 'var(--color-warn-ink)' };
     return { bg: 'var(--color-text-1)', fg: 'var(--color-card)' };
   }
   switch (tone) {
     case 'primary':
-      return { bg: 'var(--color-primary-soft)', fg: 'var(--color-primary)' };
+      return { bg: 'var(--color-primary-soft)', fg: 'var(--color-primary-ink)' };
     case 'danger':
-      return { bg: 'var(--color-danger-soft)', fg: 'var(--color-danger)' };
+      return { bg: 'var(--color-danger-soft)', fg: 'var(--color-danger-ink)' };
     case 'warn':
-      return { bg: '#FFF6E5', fg: '#B45309' };
+      return { bg: 'var(--color-warn-soft)', fg: 'var(--color-warn-ink)' };
     case 'dark':
       return { bg: 'var(--color-gray-100)', fg: 'var(--color-text-1)' };
     default:

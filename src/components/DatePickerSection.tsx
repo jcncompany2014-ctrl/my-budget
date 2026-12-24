@@ -91,7 +91,7 @@ export default function DatePickerSection({
             background: p.sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
             color: p.sel ? '#fff' : 'var(--color-text-2)',
             fontSize: 'var(--text-xs)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           {p.label}
@@ -103,7 +103,7 @@ export default function DatePickerSection({
           background: isCustom ? 'var(--color-primary)' : 'var(--color-gray-100)',
           color: isCustom ? '#fff' : 'var(--color-text-2)',
           fontSize: 'var(--text-xs)',
-          fontWeight: 700,
+          fontWeight: 600,
         }}
       >
         {isCustom ? formatCustomLabel() : '직접 선택'}
@@ -142,7 +142,7 @@ export default function DatePickerSection({
     <section className={`px-4 pb-3 ${className ?? ''}`} style={style}>
       <label
         className="mb-2.5 block"
-        style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+        style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
       >
         {label}
       </label>

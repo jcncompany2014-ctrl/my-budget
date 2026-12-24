@@ -42,9 +42,9 @@ export function CategorySheet({
               <span
                 className="w-full truncate text-center"
                 style={{
-                  color: on ? 'var(--color-primary)' : 'var(--color-text-2)',
-                  fontSize: 11.5,
-                  fontWeight: 700,
+                  color: on ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                  fontSize: 'var(--text-xxs)',
+                  fontWeight: 600,
                 }}
               >
                 {c.name}
@@ -91,11 +91,17 @@ export function AccountSheet({
             )}
             <span
               className="min-w-0 flex-1 truncate"
-              style={{ color: 'var(--color-text-1)', fontSize: 15, fontWeight: 700 }}
+              style={{
+                color: 'var(--color-text-1)',
+                fontSize: 'var(--text-base)',
+                fontWeight: 600,
+              }}
             >
               {a.name}
             </span>
-            {a.id === value && <Check size={18} strokeWidth={2.8} color="var(--color-primary)" />}
+            {a.id === value && (
+              <Check size={18} strokeWidth={2.8} color="var(--color-primary-ink)" />
+            )}
           </button>
         ))}
       </div>

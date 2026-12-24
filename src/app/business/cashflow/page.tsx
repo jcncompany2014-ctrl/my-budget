@@ -65,7 +65,7 @@ export default function CashflowPage() {
 
   return (
     <>
-      <TopBar title="현금흐름" />
+      <TopBar back title="현금흐름" />
 
       <Section topGap={4} bottomGap={4}>
         <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
@@ -114,7 +114,7 @@ export default function CashflowPage() {
                   style={{
                     color: 'var(--color-text-3)',
                     fontSize: 'var(--text-xs)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   {mmdd(e.date)}
@@ -129,7 +129,7 @@ export default function CashflowPage() {
                   style={{
                     color: 'var(--color-text-1)',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 600,
+                    fontWeight: 500,
                   }}
                 >
                   {e.name}
@@ -138,7 +138,7 @@ export default function CashflowPage() {
                       style={{
                         color: 'var(--color-text-3)',
                         fontSize: 'var(--text-xxs)',
-                        fontWeight: 700,
+                        fontWeight: 600,
                         marginLeft: 6,
                       }}
                     >
@@ -152,7 +152,7 @@ export default function CashflowPage() {
                   style={{
                     color: 'var(--color-text-1)',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 />
               </div>
@@ -170,7 +170,7 @@ export default function CashflowPage() {
                 style={{
                   color: 'var(--color-text-3)',
                   fontSize: 'var(--text-xs)',
-                  fontWeight: 600,
+                  fontWeight: 500,
                 }}
               >
                 {l.name} · 조건 미입력 (빠짐)
@@ -202,16 +202,16 @@ export default function CashflowPage() {
         <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
           <div className="flex items-baseline justify-between">
             <span
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
             >
               {period}개월 순증감
             </span>
             <span
               className="tnum"
               style={{
-                color: cashNet(total) < 0 ? 'var(--color-danger)' : 'var(--color-text-1)',
+                color: cashNet(total) < 0 ? 'var(--color-danger-ink)' : 'var(--color-text-1)',
                 fontSize: 'var(--text-lg)',
-                fontWeight: 800,
+                fontWeight: 700,
               }}
             >
               {signed(cashNet(total))}
@@ -239,7 +239,7 @@ export default function CashflowPage() {
                     style={{
                       color: 'var(--color-text-1)',
                       fontSize: 'var(--text-sm)',
-                      fontWeight: 700,
+                      fontWeight: 600,
                     }}
                   >
                     {Number(key.slice(5))}월
@@ -247,9 +247,9 @@ export default function CashflowPage() {
                   <span
                     className="tnum"
                     style={{
-                      color: net < 0 ? 'var(--color-danger)' : 'var(--color-text-1)',
+                      color: net < 0 ? 'var(--color-danger-ink)' : 'var(--color-text-1)',
                       fontSize: 'var(--text-sm)',
-                      fontWeight: 700,
+                      fontWeight: 600,
                     }}
                   >
                     {m ? signed(net) : '—'}
@@ -283,12 +283,12 @@ function OwedLine({ owed, cash }: { owed: OwnerDebt; cash: number }) {
   return (
     <Link href="/reimburse" className="tap block">
       <div className="flex items-baseline justify-between gap-3">
-        <span style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}>
+        <span style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}>
           대표에게 갚을 돈
         </span>
         <span
           className="tnum"
-          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 800 }}
+          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
         >
           −{fmtShort(owed.total)}
         </span>
@@ -307,7 +307,7 @@ function SubTotal({ value }: { value: number }) {
   return (
     <span
       className="tnum"
-      style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+      style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
     >
       합계 {fmtShort(value)}원
     </span>
@@ -340,15 +340,15 @@ function Flows({ m, compact }: { m: CashMonth; compact?: boolean }) {
     <div className={`grid grid-cols-4 gap-2 ${compact ? 'mt-1.5' : 'mt-3'}`}>
       {items.map((it) => (
         <div key={it.label} className="min-w-0">
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}>
+          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}>
             {it.label}
           </p>
           <p
             className="tnum truncate"
             style={{
-              color: it.value < 0 ? 'var(--color-danger)' : 'var(--color-text-1)',
+              color: it.value < 0 ? 'var(--color-danger-ink)' : 'var(--color-text-1)',
               fontSize: compact ? 'var(--text-xs)' : 'var(--text-sm)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             {signed(it.value)}

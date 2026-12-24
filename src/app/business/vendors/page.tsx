@@ -48,12 +48,17 @@ export default function BusinessVendorsPage() {
   return (
     <>
       <TopBar
+        back
         title="거래처 분석"
         right={
           <Link
             href="/settings/vendors"
             className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-primary)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            style={{
+              color: 'var(--color-primary-ink)',
+              fontSize: 'var(--text-sm)',
+              fontWeight: 600,
+            }}
           >
             관리
           </Link>
@@ -64,7 +69,6 @@ export default function BusinessVendorsPage() {
         {ranked.length === 0 ? (
           <EmptyState
             icon={Handshake}
-            iconColor="#0EA5E9"
             title="거래처가 없어요"
             cta={{ href: '/settings/vendors', label: '거래처 등록' }}
           />
@@ -80,7 +84,7 @@ export default function BusinessVendorsPage() {
                 >
                   <div className="flex items-center gap-3">
                     <div
-                      className="flex h-11 w-11 items-center justify-center rounded-full font-bold text-white"
+                      className="flex h-11 w-11 items-center justify-center rounded-full font-semibold text-white"
                       style={{ background: v.color, fontSize: 'var(--text-base)' }}
                     >
                       {v.name.slice(0, 1)}
@@ -90,7 +94,7 @@ export default function BusinessVendorsPage() {
                         style={{
                           color: 'var(--color-text-1)',
                           fontSize: 'var(--text-base)',
-                          fontWeight: 700,
+                          fontWeight: 600,
                         }}
                       >
                         {v.name}
@@ -109,9 +113,9 @@ export default function BusinessVendorsPage() {
                     >
                       <p
                         style={{
-                          color: 'var(--color-primary)',
+                          color: 'var(--color-primary-ink)',
                           fontSize: 'var(--text-xxs)',
-                          fontWeight: 700,
+                          fontWeight: 600,
                         }}
                       >
                         매출
@@ -123,7 +127,7 @@ export default function BusinessVendorsPage() {
                         style={{
                           color: 'var(--color-text-1)',
                           fontSize: 'var(--text-xs)',
-                          fontWeight: 700,
+                          fontWeight: 600,
                         }}
                       />
                     </div>
@@ -133,9 +137,9 @@ export default function BusinessVendorsPage() {
                     >
                       <p
                         style={{
-                          color: 'var(--color-danger)',
+                          color: 'var(--color-danger-ink)',
                           fontSize: 'var(--text-xxs)',
-                          fontWeight: 700,
+                          fontWeight: 600,
                         }}
                       >
                         매입
@@ -147,7 +151,7 @@ export default function BusinessVendorsPage() {
                         style={{
                           color: 'var(--color-text-1)',
                           fontSize: 'var(--text-xs)',
-                          fontWeight: 700,
+                          fontWeight: 600,
                         }}
                       />
                     </div>
@@ -159,7 +163,7 @@ export default function BusinessVendorsPage() {
                         style={{
                           color: 'var(--color-text-3)',
                           fontSize: 'var(--text-xxs)',
-                          fontWeight: 700,
+                          fontWeight: 600,
                         }}
                       >
                         순액
@@ -169,9 +173,9 @@ export default function BusinessVendorsPage() {
                         sign="auto"
                         className="mt-0.5 block"
                         style={{
-                          color: net >= 0 ? 'var(--color-primary)' : 'var(--color-danger)',
+                          color: net >= 0 ? 'var(--color-primary-ink)' : 'var(--color-danger-ink)',
                           fontSize: 'var(--text-xs)',
-                          fontWeight: 700,
+                          fontWeight: 600,
                         }}
                       />
                     </div>

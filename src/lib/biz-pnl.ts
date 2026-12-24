@@ -52,13 +52,6 @@ export const SALES_GROUP_LABEL: Record<SalesGroup, string> = {
   other: '계좌/기타',
 };
 
-export const SALES_GROUP_COLOR: Record<SalesGroup, string> = {
-  sub: '#00B956',
-  card: '#3182F6',
-  market: '#22C55E',
-  other: '#94A3B8',
-};
-
 const GROUP_OF: Record<string, SalesGroup> = {
   biz_sales_sub: 'sub',
   biz_sales_card: 'card',

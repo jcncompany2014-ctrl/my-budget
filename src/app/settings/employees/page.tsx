@@ -1,7 +1,6 @@
 'use client';
 
 import { Users } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import Money from '@/components/Money';
 import { useToast } from '@/components/Toast';
@@ -18,7 +17,6 @@ import type { Employee } from '@/lib/types';
 const COLORS = ['#3182F6', '#00B956', '#F472B6', '#FF8A1F', '#8B5CF6', '#14B8A6'];
 
 export default function EmployeesPage() {
-  const router = useRouter();
   const toast = useToast();
   const { items, ready, add, update, remove } = useEmployees();
   const [editing, setEditing] = useState<Employee | null>(null);
@@ -47,19 +45,7 @@ export default function EmployeesPage() {
 
   return (
     <>
-      <TopBar
-        title="직원·인건비"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="직원·인건비" back />
 
       <section className="px-5 pb-3 pt-1">
         <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
@@ -70,7 +56,7 @@ export default function EmployeesPage() {
             value={totalSalary}
             sign="never"
             className="mt-1 block tracking-tight"
-            style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--color-text-1)' }}
+            style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--color-text-1)' }}
           />
           <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 4 }}>
             재직 중 {items.filter((e) => e.active).length}명 / 전체 {items.length}명
@@ -80,7 +66,7 @@ export default function EmployeesPage() {
 
       <section className="px-5 pb-3 pt-2">
         {items.length === 0 ? (
-          <EmptyState icon={Users} iconColor="#3182F6" title="직원이 없어요" />
+          <EmptyState icon={Users} title="직원이 없어요" />
         ) : (
           <div className="space-y-2">
             {items.map((e) => (
@@ -95,7 +81,7 @@ export default function EmployeesPage() {
                 style={{ background: 'var(--color-card)', opacity: e.active ? 1 : 0.55 }}
               >
                 <div
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full font-bold text-white"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full font-semibold text-white"
                   style={{ background: e.color, fontSize: 'var(--text-base)' }}
                 >
                   {e.name.slice(0, 1) || '?'}
@@ -105,7 +91,7 @@ export default function EmployeesPage() {
                     style={{
                       color: 'var(--color-text-1)',
                       fontSize: 'var(--text-base)',
-                      fontWeight: 700,
+                      fontWeight: 600,
                     }}
                   >
                     {e.name}{' '}
@@ -131,7 +117,7 @@ export default function EmployeesPage() {
                   style={{
                     color: 'var(--color-text-1)',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 />
               </button>
@@ -149,7 +135,7 @@ export default function EmployeesPage() {
             borderColor: 'var(--color-gray-300)',
             color: 'var(--color-text-2)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           + 직원 추가
@@ -212,7 +198,7 @@ function Editor({
     <Sheet open onClose={onCancel} keep={draft !== e}>
       <h2
         className="mb-4"
-        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 700 }}
       >
         {isNew ? '직원 추가' : '직원 편집'}
       </h2>
@@ -274,7 +260,7 @@ function Editor({
           style={{ background: 'var(--color-gray-100)' }}
         >
           <span
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
           >
             {draft.active ? '재직 중' : '퇴사'}
           </span>
@@ -296,7 +282,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
     <div className="mb-3">
       <label
         className="mb-1.5 block"
-        style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+        style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
       >
         {label}
       </label>
@@ -359,7 +345,7 @@ function Btn({
       bg: disabled ? 'var(--color-gray-200)' : 'var(--color-primary)',
       color: disabled ? 'var(--color-text-4)' : '#fff',
     },
-    danger: { bg: 'var(--color-danger-soft)', color: 'var(--color-danger)' },
+    danger: { bg: 'var(--color-danger-soft)', color: 'var(--color-danger-ink)' },
     gray: { bg: 'var(--color-gray-100)', color: 'var(--color-text-1)' },
   }[tone];
   return (
@@ -372,7 +358,7 @@ function Btn({
         background: styles.bg,
         color: styles.color,
         fontSize: 'var(--text-sm)',
-        fontWeight: 700,
+        fontWeight: 600,
       }}
     >
       {label}

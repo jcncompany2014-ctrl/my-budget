@@ -1,7 +1,6 @@
 'use client';
 
 import { Users } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useMode } from '@/components/ModeProvider';
 import { useToast } from '@/components/Toast';
@@ -25,7 +24,6 @@ const COLORS = [
 ];
 
 export default function VendorsPage() {
-  const router = useRouter();
   const toast = useToast();
   const { mode } = useMode();
   const { items, ready, add, update, remove } = useVendors();
@@ -56,23 +54,11 @@ export default function VendorsPage() {
 
   return (
     <>
-      <TopBar
-        title="거래처"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="거래처" back />
 
       <section className="px-5 pb-3 pt-1">
         {list.length === 0 ? (
-          <EmptyState icon={Users} iconColor="#0EA5E9" title="거래처가 없어요" />
+          <EmptyState icon={Users} title="거래처가 없어요" />
         ) : (
           <div className="space-y-2">
             {list.map((v) => (
@@ -87,7 +73,7 @@ export default function VendorsPage() {
                 style={{ background: 'var(--color-card)' }}
               >
                 <div
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full font-bold text-white"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full font-semibold text-white"
                   style={{ background: v.color, fontSize: 'var(--text-base)' }}
                 >
                   {v.name.slice(0, 1) || '?'}
@@ -98,7 +84,7 @@ export default function VendorsPage() {
                     style={{
                       color: 'var(--color-text-1)',
                       fontSize: 'var(--text-base)',
-                      fontWeight: 700,
+                      fontWeight: 600,
                     }}
                   >
                     {v.name}
@@ -123,7 +109,7 @@ export default function VendorsPage() {
             borderColor: 'var(--color-gray-300)',
             color: 'var(--color-text-2)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           + 거래처 추가
@@ -191,7 +177,7 @@ function Editor({
     <Sheet open onClose={onCancel} keep={draft !== v}>
       <h2
         className="mb-4"
-        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 700 }}
       >
         {isNew ? '거래처 추가' : '거래처 편집'}
       </h2>
@@ -199,7 +185,7 @@ function Editor({
       <div className="mb-3">
         <label
           className="mb-1.5 block"
-          style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+          style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
         >
           이름 *
         </label>
@@ -220,7 +206,7 @@ function Editor({
       <div className="mb-3">
         <label
           className="mb-1.5 block"
-          style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+          style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
         >
           구분
         </label>
@@ -237,7 +223,7 @@ function Editor({
                   background: sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
                   color: sel ? '#fff' : 'var(--color-text-2)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 {k === 'client' ? '매출처' : k === 'supplier' ? '매입처' : '양쪽'}
@@ -250,7 +236,7 @@ function Editor({
       <div className="mb-3">
         <label
           className="mb-1.5 block"
-          style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+          style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
         >
           연락처
         </label>
@@ -271,7 +257,7 @@ function Editor({
       <div className="mb-4">
         <label
           className="mb-1.5 block"
-          style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+          style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
         >
           색상
         </label>
@@ -301,9 +287,9 @@ function Editor({
             className="tap h-12 rounded-xl px-4"
             style={{
               background: 'var(--color-danger-soft)',
-              color: 'var(--color-danger)',
+              color: 'var(--color-danger-ink)',
               fontSize: 'var(--text-sm)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             삭제
@@ -317,7 +303,7 @@ function Editor({
             background: 'var(--color-gray-100)',
             color: 'var(--color-text-1)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           취소
@@ -331,7 +317,7 @@ function Editor({
             background: valid ? 'var(--color-primary)' : 'var(--color-gray-200)',
             color: valid ? '#fff' : 'var(--color-text-4)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           저장

@@ -25,10 +25,12 @@ import { useAllRecurring } from '@/lib/recurring';
 import { presetSearch } from '@/lib/search-view';
 import { useAllTransactions } from '@/lib/storage';
 
-const WARN = '#B45309';
-
-const toneColor = (tone: SkeletonTone) =>
-  tone === 'warn' ? WARN : tone === 'ok' ? 'var(--color-primary)' : 'var(--color-text-1)';
+const toneInk = (tone: SkeletonTone) =>
+  tone === 'warn'
+    ? 'var(--color-warn-ink)'
+    : tone === 'ok'
+      ? 'var(--color-primary-ink)'
+      : 'var(--color-text-1)';
 
 /**
  * 돈의 골격: the user's money rules measured against the ledger, with the
@@ -113,85 +115,118 @@ export default function SkeletonCard() {
     [tx, accounts, recurring, loans, invKey, principles, today, budgets, history],
   );
 
+  // 비상금 across the top — the rule everything else rests on — the others two by two.
+  const [emergency, ...others] = skeleton.rows;
+
   return (
     <section className="px-5 pb-3">
-      <div className="rounded-2xl px-5 pb-4 pt-4" style={{ background: 'var(--color-card)' }}>
-        <div className="mb-0.5 flex items-center justify-between gap-3">
+      <div className="rounded-2xl px-5 pb-5 pt-4" style={{ background: 'var(--color-card)' }}>
+        <div className="flex items-center justify-between gap-3">
           <Link
             href="/settings/principles"
-            className="tap"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 800 }}
+            className="tap py-1"
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
           >
             돈의 골격
           </Link>
           <Link
             href="/wallet"
-            className="tap tnum flex shrink-0 items-center gap-1"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+            className="tap tnum flex shrink-0 items-center gap-1 py-1"
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
           >
             순자산
             <span
               style={{
-                color: nw.net < 0 ? 'var(--color-danger)' : 'var(--color-text-1)',
-                fontWeight: 800,
+                color: nw.net < 0 ? 'var(--color-danger-ink)' : 'var(--color-text-1)',
+                fontWeight: 600,
               }}
             >
               {nw.net < 0 ? '−' : ''}
               {fmtShort(Math.abs(nw.net))}
               {Math.abs(nw.net) < 10_000 ? '원' : ''}
             </span>
-            <ChevronRight size={14} strokeWidth={2.4} aria-hidden />
+            <ChevronRight size={16} strokeWidth={2.2} aria-hidden />
           </Link>
         </div>
-        {skeleton.rows.map((row, i) => (
-          <Row key={row.id} row={row} first={i === 0} />
-        ))}
+        <div className="mt-3">
+          <Rule row={emergency} wide />
+        </div>
+        <div className="mt-5 grid grid-cols-2 gap-x-5 gap-y-5">
+          {others.map((row, i) => (
+            <div
+              key={row.id}
+              // An odd one out at the end takes the whole row rather than half of it.
+              className={
+                i === others.length - 1 && others.length % 2 === 1 ? 'col-span-2' : 'min-w-0'
+              }
+            >
+              <Rule row={row} />
+            </div>
+          ))}
+        </div>
         <MonthLine footer={skeleton.footer} />
       </div>
     </section>
   );
 }
 
-function Row({ row, first }: { row: SkeletonRow; first: boolean }) {
+function Rule({ row, wide }: { row: SkeletonRow; wide?: boolean }) {
   const search = row.search;
   return (
     <Link
       href={row.href}
       onClick={search ? () => presetSearch(search) : undefined}
-      className="tap block py-2"
-      style={{ borderTop: first ? 'none' : '1px solid var(--color-divider)' }}
+      className="tap block min-w-0"
     >
-      <div className="flex items-center justify-between gap-3">
-        <span
-          className="shrink-0"
-          style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+      <div className={wide ? 'flex items-baseline justify-between gap-3' : ''}>
+        <p
+          className="flex items-center gap-1.5"
+          style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
         >
           {row.label}
-        </span>
-        <span
-          className="tnum flex min-w-0 items-center gap-1.5 text-right"
-          style={{ color: toneColor(row.tone), fontSize: 'var(--text-sm)', fontWeight: 800 }}
-        >
           {row.estimate && (
             <span
-              className="shrink-0 rounded px-1 py-px"
+              className="rounded px-1"
               style={{
                 background: 'var(--color-gray-100)',
                 color: 'var(--color-text-3)',
-                fontSize: 10,
-                fontWeight: 700,
+                fontSize: 'var(--text-xxs)',
+                fontWeight: 500,
               }}
             >
               추정
             </span>
           )}
-          <span className="truncate">{row.value}</span>
-        </span>
-      </div>
-      {row.sub && (
-        // Full width under both: a long 비상금 line wraps once, not three times.
+        </p>
         <p
-          className="tnum mt-0.5"
+          className={`tnum ${wide ? 'shrink-0' : 'mt-0.5'}`}
+          style={{
+            color: toneInk(row.tone),
+            fontSize: wide ? 'var(--text-lg)' : 'var(--text-base)',
+            fontWeight: 700,
+            lineHeight: 1.35,
+          }}
+        >
+          {row.value}
+        </p>
+      </div>
+      {row.progress !== undefined && (
+        <span
+          className={`block overflow-hidden rounded-full ${wide ? 'mt-2 h-2' : 'mt-2 h-1.5'}`}
+          style={{ background: 'var(--color-gray-150)' }}
+        >
+          <span
+            className="block h-full rounded-full"
+            style={{
+              width: `${row.progress * 100}%`,
+              background: row.tone === 'warn' ? 'var(--color-warn)' : 'var(--color-primary)',
+            }}
+          />
+        </span>
+      )}
+      {row.sub && (
+        <p
+          className="tnum mt-1.5"
           style={{
             color: 'var(--color-text-3)',
             fontSize: 'var(--text-xxs)',

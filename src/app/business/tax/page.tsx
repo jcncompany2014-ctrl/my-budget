@@ -35,7 +35,7 @@ function TaxPage() {
 
   return (
     <>
-      <TopBar title="세금" />
+      <TopBar back title="세금" />
       <section className="px-5 pb-3 pt-1">
         <div className="flex rounded-full p-[3px]" style={{ background: 'var(--color-gray-100)' }}>
           {TABS.map(([k, label]) => {
@@ -51,7 +51,7 @@ function TaxPage() {
                   color: sel ? 'var(--color-text-1)' : 'var(--color-text-3)',
                   boxShadow: sel ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 {label}

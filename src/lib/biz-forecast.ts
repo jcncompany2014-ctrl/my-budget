@@ -681,19 +681,17 @@ export function dipLine(f: BusinessForecast, buffer: number): { text: string; da
   const below = f.start < buffer;
   const dip = below ? f.firstBelowZero : f.firstBelowBuffer;
   if (dip) {
-    const what = dip.cause ? `${dip.cause} 뒤` : '';
-    const sign = dip.balance < 0 ? '−' : '';
+    const what = dip.cause ? `${dip.cause} 나가면` : '잔액';
+    const left =
+      dip.balance < 0 ? `${fmtShort(-dip.balance)} 모자라요` : `${fmtShort(dip.balance)} 남아요`;
     return {
-      text: `${mmdd(dip.date)} ${what} ${sign}${fmtShort(Math.abs(dip.balance))}`.replace(
-        /\s+/g,
-        ' ',
-      ),
+      text: `${mmdd(dip.date)} ${what} ${left}`,
       danger: true,
     };
   }
   const days = f.points.length - 1;
   return {
-    text: `${days}일 최저 ${f.min.balance < 0 ? '−' : ''}${fmtShort(Math.abs(f.min.balance))} · ${mmdd(f.min.date)}`,
+    text: `앞으로 ${days}일 가장 적을 때 ${f.min.balance < 0 ? '−' : ''}${fmtShort(Math.abs(f.min.balance))} (${mmdd(f.min.date)})`,
     danger: false,
   };
 }

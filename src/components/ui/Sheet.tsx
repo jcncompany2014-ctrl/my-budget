@@ -95,7 +95,7 @@ export default function Sheet({ open, onClose, children, title, full, keep }: Pr
     <div
       className="fixed inset-0 z-[80] flex items-end justify-center"
       style={{
-        background: closing ? 'transparent' : 'rgba(0,0,0,0.4)',
+        background: closing ? 'transparent' : 'var(--color-scrim)',
         transition: 'background 240ms var(--ease-out)',
         paddingBottom: covered,
       }}
@@ -105,8 +105,8 @@ export default function Sheet({ open, onClose, children, title, full, keep }: Pr
         ref={sheetRef}
         className={`relative w-full max-w-[440px] rounded-t-3xl ${full ? 'h-[88dvh]' : 'max-h-[88dvh]'} overflow-y-auto overflow-x-hidden`}
         style={{
-          background: 'var(--color-card)',
-          padding: 24,
+          background: 'var(--color-elev)',
+          padding: '12px 20px 24px',
           // Above the keyboard there is no home indicator to clear.
           paddingBottom: covered > 0 ? 16 : 'calc(env(safe-area-inset-bottom) + 24px)',
           maxHeight: covered > 0 ? `calc(100dvh - ${covered}px - 12px)` : undefined,
@@ -126,15 +126,15 @@ export default function Sheet({ open, onClose, children, title, full, keep }: Pr
         aria-modal="true"
       >
         <div
-          className="mx-auto mb-4 h-1 w-10 rounded-full"
-          style={{ background: 'var(--color-gray-200)' }}
+          className="mx-auto mb-5 h-1 w-9 rounded-full"
+          style={{ background: 'var(--color-gray-300)' }}
         />
         {keep && (
           <button
             type="button"
             onClick={onClose}
-            className="tap absolute right-4 top-3 rounded-full px-3 py-1.5"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            className="tap absolute right-3 top-5 rounded-full px-3 py-2"
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
           >
             닫기
           </button>
@@ -142,7 +142,12 @@ export default function Sheet({ open, onClose, children, title, full, keep }: Pr
         {title && (
           <h2
             className="mb-4"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
+            style={{
+              color: 'var(--color-text-1)',
+              fontSize: 'var(--text-xl)',
+              fontWeight: 700,
+              letterSpacing: '-0.02em',
+            }}
           >
             {title}
           </h2>

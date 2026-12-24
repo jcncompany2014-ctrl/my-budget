@@ -1,7 +1,7 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import TopBar from '@/components/TopBar';
+import CardTitle from '@/components/ui/CardTitle';
 import {
   cloudSyncConfigured,
   setCloudSyncOff,
@@ -20,7 +20,6 @@ const fmtWhen = (iso: string) =>
   });
 
 export default function ClaudeLinkPage() {
-  const router = useRouter();
   const { value: status } = useCloudStatus();
   const { value: log } = useCloudLog();
   const { value: offFlag } = useCloudOff();
@@ -43,23 +42,11 @@ export default function ClaudeLinkPage() {
 
   return (
     <>
-      <TopBar
-        title="Claude 연결"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="Claude 연결" back />
 
       <section className="px-5 pb-3 pt-1">
         <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
-          <p style={{ color: tone, fontSize: 'var(--text-lg)', fontWeight: 800 }}>{headline}</p>
+          <p style={{ color: tone, fontSize: 'var(--text-lg)', fontWeight: 700 }}>{headline}</p>
           {configured && !off && status && (
             <p
               className="tnum mt-1"
@@ -84,7 +71,7 @@ export default function ClaudeLinkPage() {
               style={{
                 color: 'var(--color-text-1)',
                 fontSize: 'var(--text-base)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             >
               연결 사용
@@ -104,12 +91,7 @@ export default function ClaudeLinkPage() {
 
       {log.length > 0 && (
         <section className="px-5 pb-6 pt-2">
-          <h2
-            className="mb-2"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}
-          >
-            Claude가 수정한 내역
-          </h2>
+          <CardTitle className="mb-2">Claude가 수정한 내역</CardTitle>
           <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
             {log.map((l, i) => (
               <div
@@ -122,9 +104,9 @@ export default function ClaudeLinkPage() {
                 <p
                   className="min-w-0 truncate"
                   style={{
-                    color: l.result === 'ok' ? 'var(--color-text-1)' : 'var(--color-danger)',
+                    color: l.result === 'ok' ? 'var(--color-text-1)' : 'var(--color-danger-ink)',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 600,
+                    fontWeight: 500,
                   }}
                 >
                   {l.note}

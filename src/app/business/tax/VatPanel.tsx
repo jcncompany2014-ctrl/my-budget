@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Money from '@/components/Money';
 import { useToast } from '@/components/Toast';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import Hero from '@/components/ui/Hero';
 import Pill from '@/components/ui/Pill';
 import { useBusinessProfile, vatPrepaidFor } from '@/lib/business-profile';
 import { todayKey } from '@/lib/dates';
@@ -95,12 +96,23 @@ export default function VatPanel() {
             <ChevronLeft size={20} strokeWidth={2.4} />
           </button>
           <div className="flex-1 text-center">
-            <p style={{ color: 'var(--color-text-1)', fontSize: 15, fontWeight: 800 }}>
+            <p
+              style={{
+                color: 'var(--color-text-1)',
+                fontSize: 'var(--text-base)',
+                fontWeight: 700,
+              }}
+            >
               {period.label}
             </p>
             <p
               className="tnum"
-              style={{ color: 'var(--color-text-3)', fontSize: 11, fontWeight: 600, marginTop: 2 }}
+              style={{
+                color: 'var(--color-text-3)',
+                fontSize: 'var(--text-xxs)',
+                fontWeight: 500,
+                marginTop: 2,
+              }}
             >
               {first.getMonth() + 1}.{first.getDate()}–{last.getMonth() + 1}.{last.getDate()} · 신고{' '}
               {md(period.due)}
@@ -120,70 +132,36 @@ export default function VatPanel() {
         </div>
       </section>
 
-      <section className="px-5 pb-3">
-        <div
-          className="relative overflow-hidden rounded-2xl px-5 py-5"
-          style={{
-            background: refund
-              ? 'linear-gradient(135deg, var(--color-primary-grad-from) 0%, var(--color-primary-grad-to) 100%)'
-              : 'linear-gradient(135deg, #3B4451 0%, #1F2630 100%)',
-            boxShadow: '0 4px 18px rgba(0,0,0,0.16)',
-          }}
-        >
-          <div className="flex items-center justify-between">
-            <p
-              style={{
-                color: 'rgba(255,255,255,0.9)',
-                fontSize: 11,
-                fontWeight: 800,
-                letterSpacing: '0.04em',
-              }}
-            >
-              {est.exempt
-                ? refund
-                  ? '납부 면제 · 예정부과 환급'
-                  : '납부 면제'
-                : refund
-                  ? '환급 예상'
-                  : settled
-                    ? '납부 완료'
-                    : '납부 예상'}
-            </p>
-            <span
-              style={{
-                padding: '3px 8px',
-                borderRadius: 999,
-                background: 'rgba(255,255,255,0.2)',
-                color: '#fff',
-                fontSize: 10,
-                fontWeight: 800,
-              }}
-            >
-              추정
-            </span>
-          </div>
-          <p
-            className="tnum mt-1.5 tracking-tight"
-            style={{ color: '#fff', fontSize: 30, fontWeight: 900, letterSpacing: '-0.025em' }}
-          >
-            {fmt(Math.abs(settled ? est.payable : left))}원
-          </p>
-          <p
-            className="tnum mt-1"
-            style={{ color: 'rgba(255,255,255,0.85)', fontSize: 11, fontWeight: 600 }}
-          >
+      <Hero
+        label={
+          est.exempt
+            ? refund
+              ? '납부 면제 · 예정부과 환급'
+              : '납부 면제'
+            : refund
+              ? '환급 예상'
+              : settled
+                ? '납부 완료'
+                : '납부 예상'
+        }
+        tag="추정"
+        value={fmt(Math.abs(settled ? est.payable : left))}
+        tone={refund ? 'good' : 'ink'}
+        sub={
+          <>
             매출세액 {fmt(est.output)} · 매입세액 {fmt(est.input)}
             {est.deemed > 0 ? ` · 의제매입 ${fmt(est.deemed)}` : ''}
             {est.prepaid > 0 ? ` · ${noticeWord} ${fmt(est.prepaid)}` : ''}
             {est.paid > 0 && est.payable > 0 && !settled ? ` · 납부 ${fmt(est.paid)}` : ''}
-          </p>
-        </div>
+          </>
+        }
+      >
         {est.capexRows > 0 && !est.simplified && (
-          <div className="mt-2">
+          <div className="mt-3">
             <Pill tone="primary">설비투자 조기환급 대상 · {est.capexRows}건</Pill>
           </div>
         )}
-      </section>
+      </Hero>
 
       <section className="px-5 pb-3">
         <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
@@ -233,14 +211,14 @@ export default function VatPanel() {
                 background: 'var(--color-gray-100)',
                 color: 'var(--color-text-1)',
                 fontSize: 'var(--text-sm)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             />
           </div>
           {est.paid > 0 && est.payable > 0 && <Row label="납부한 금액" value={est.paid} />}
           <div className="flex items-center justify-between px-4 py-3">
             <span
-              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
             >
               {refund
                 ? '환급 예상'
@@ -254,9 +232,9 @@ export default function VatPanel() {
               value={settled ? est.payable : left}
               sign="never"
               style={{
-                color: refund ? 'var(--color-primary)' : 'var(--color-text-1)',
+                color: refund ? 'var(--color-primary-ink)' : 'var(--color-text-1)',
                 fontSize: 'var(--text-base)',
-                fontWeight: 800,
+                fontWeight: 700,
               }}
             />
           </div>
@@ -271,13 +249,13 @@ export default function VatPanel() {
           style={{ background: 'var(--color-card)' }}
         >
           <span
-            style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+            style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
           >
             과세 유형
           </span>
           <span
             className="flex items-center gap-1"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
           >
             {TAXPAYER_LABEL[taxpayer]}
             <ChevronRight size={16} color="var(--color-text-4)" />
@@ -325,7 +303,7 @@ function Row({ label, value, tone }: { label: string; value: number; tone?: stri
         style={{
           color: tone ?? 'var(--color-text-1)',
           fontSize: 'var(--text-base)',
-          fontWeight: 700,
+          fontWeight: 600,
         }}
       />
     </div>

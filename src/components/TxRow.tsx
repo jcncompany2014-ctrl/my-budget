@@ -19,7 +19,6 @@ type Props = {
   /** Prefix the date ("11월 8일") — for lists that span multiple days without date headers. */
   showDate?: boolean;
   showAccount?: boolean;
-  borderBottom?: boolean;
   compact?: boolean;
 };
 
@@ -38,7 +37,7 @@ const LONG_PRESS_MS = 420;
 
 export default memo(TxRow);
 
-function TxRow({ tx, showTime, showDate, showAccount, borderBottom = true, compact }: Props) {
+function TxRow({ tx, showTime, showDate, showAccount, compact }: Props) {
   const cat = CATEGORIES[tx.cat];
   const router = useRouter();
   // A plain lookup across both ledgers: a store subscription per row made every
@@ -87,9 +86,8 @@ function TxRow({ tx, showTime, showDate, showAccount, borderBottom = true, compa
       onPointerUp={endPress}
       onPointerCancel={endPress}
       onPointerLeave={endPress}
-      className={`tap flex items-center gap-3 px-4 ${compact ? 'py-2.5' : 'py-3'}`}
+      className={`tap flex items-center gap-3 px-5 ${compact ? 'py-2.5' : 'py-3'}`}
       style={{
-        borderBottom: borderBottom ? '1px solid var(--color-divider)' : 'none',
         touchAction: 'manipulation',
         // Suppress iOS link-preview / text-selection so long-press can open the merchant page
         WebkitTouchCallout: 'none',
@@ -115,9 +113,9 @@ function TxRow({ tx, showTime, showDate, showAccount, borderBottom = true, compa
               className="shrink-0 rounded px-1"
               style={{
                 background: 'var(--color-primary-soft)',
-                color: 'var(--color-primary)',
-                fontSize: 10,
-                fontWeight: 800,
+                color: 'var(--color-primary-ink)',
+                fontSize: 'var(--text-xxs)',
+                fontWeight: 700,
                 lineHeight: '16px',
               }}
             >
@@ -150,7 +148,7 @@ function TxRow({ tx, showTime, showDate, showAccount, borderBottom = true, compa
           color: isTransfer
             ? 'var(--color-text-2)'
             : tx.amount > 0
-              ? 'var(--color-primary)'
+              ? 'var(--color-primary-ink)'
               : 'var(--color-text-1)',
           fontSize: 'var(--text-base)',
           fontWeight: 600,

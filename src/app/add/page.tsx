@@ -42,6 +42,7 @@ import { useAllRecurring } from '@/lib/recurring';
 import { toBusinessPatch } from '@/lib/reimburse';
 import { addTransactions, allTransactions, useAllTransactions } from '@/lib/storage';
 import { deriveTemplates, type TxTemplate } from '@/lib/templates';
+import { tint } from '@/lib/tint';
 import { buildTransferLegs } from '@/lib/transfers';
 import type { Transaction } from '@/lib/types';
 import { useVendors } from '@/lib/vendors';
@@ -508,9 +509,9 @@ function AddPage() {
 
   const chipStyle = (on: boolean) => ({
     background: on ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
-    color: on ? 'var(--color-primary)' : 'var(--color-text-3)',
+    color: on ? 'var(--color-primary-ink)' : 'var(--color-text-3)',
     fontSize: 'var(--text-xs)',
-    fontWeight: 700,
+    fontWeight: 600,
   });
 
   return (
@@ -519,17 +520,17 @@ function AddPage() {
         <button
           type="button"
           onClick={() => router.back()}
-          className="tap rounded-full px-3 py-2 text-sm font-semibold"
+          className="tap rounded-full px-3 py-2 text-sm font-medium"
           style={{ color: 'var(--color-text-3)' }}
         >
           취소
         </button>
         <div className="flex flex-col items-center gap-1">
           <span
-            className="rounded-full px-2 py-0.5 text-[10px] font-bold"
+            className="rounded-full px-2 py-0.5 text-xxs font-semibold"
             style={{
               background: mode === 'business' ? 'var(--color-text-1)' : 'var(--color-primary-soft)',
-              color: mode === 'business' ? 'var(--color-card)' : 'var(--color-primary)',
+              color: mode === 'business' ? 'var(--color-card)' : 'var(--color-primary-ink)',
             }}
           >
             {mode === 'business' ? '사업' : '개인'}
@@ -548,7 +549,7 @@ function AddPage() {
                   // A category picked for the other side says nothing about this one.
                   setCatTouched(false);
                 }}
-                className="tap rounded-full px-4 py-1.5 text-[13px] font-semibold transition-colors"
+                className="tap rounded-full px-4 py-1.5 text-sm font-medium transition-colors"
                 style={{
                   background: type === k ? 'var(--color-card)' : 'transparent',
                   color: type === k ? 'var(--color-text-1)' : 'var(--color-text-3)',
@@ -589,11 +590,11 @@ function AddPage() {
       {step === 1 && (
         <div className="flex flex-1 flex-col">
           <section className="px-6 pb-3 pt-8 text-center">
-            <p className="tnum mt-2 text-[44px] font-extrabold tracking-tight">
+            <p className="tnum mt-2 text-[44px] font-bold tracking-tight">
               {Number(amount) > 0 ? (
                 <>
                   <span style={{ color: 'var(--color-text-1)' }}>{fmt(Number(amount))}</span>
-                  <span className="ml-1 text-[28px]" style={{ color: 'var(--color-text-3)' }}>
+                  <span className="ml-1 text-2xl" style={{ color: 'var(--color-text-3)' }}>
                     원
                   </span>
                 </>
@@ -611,9 +612,9 @@ function AddPage() {
                 className="tap inline-flex items-center gap-1 rounded-full px-3 py-1.5"
                 style={{
                   background: 'var(--color-primary-soft)',
-                  color: 'var(--color-primary)',
+                  color: 'var(--color-primary-ink)',
                   fontSize: 'var(--text-xs)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 <Lightbulb size={12} strokeWidth={2.4} />
@@ -628,8 +629,8 @@ function AddPage() {
                 className="mb-2 px-5"
                 style={{
                   color: 'var(--color-text-3)',
-                  fontSize: 11,
-                  fontWeight: 800,
+                  fontSize: 'var(--text-xxs)',
+                  fontWeight: 700,
                   letterSpacing: '0.02em',
                 }}
               >
@@ -652,13 +653,21 @@ function AddPage() {
                     <span className="text-left">
                       <span
                         className="block max-w-[96px] truncate"
-                        style={{ color: 'var(--color-text-1)', fontSize: 12, fontWeight: 700 }}
+                        style={{
+                          color: 'var(--color-text-1)',
+                          fontSize: 'var(--text-xs)',
+                          fontWeight: 600,
+                        }}
                       >
                         {t.merchant}
                       </span>
                       <span
                         className="tnum block"
-                        style={{ color: 'var(--color-text-3)', fontSize: 11, fontWeight: 600 }}
+                        style={{
+                          color: 'var(--color-text-3)',
+                          fontSize: 'var(--text-xxs)',
+                          fontWeight: 500,
+                        }}
                       >
                         {fmt(t.amount)}원
                       </span>
@@ -681,7 +690,7 @@ function AddPage() {
                   background: 'var(--color-card)',
                   color: 'var(--color-text-2)',
                   fontSize: 'var(--text-xs)',
-                  fontWeight: 600,
+                  fontWeight: 500,
                 }}
               >
                 +{fmtShort(n)}
@@ -701,7 +710,7 @@ function AddPage() {
               type="button"
               disabled={!valid}
               onClick={() => setStep(2)}
-              className="tap h-14 w-full rounded-2xl text-base font-bold tracking-tight transition-opacity"
+              className="tap h-14 w-full rounded-2xl text-base font-semibold tracking-tight transition-opacity"
               style={{
                 background: valid ? 'var(--color-primary)' : 'var(--color-gray-200)',
                 color: valid ? '#fff' : 'var(--color-text-4)',
@@ -718,8 +727,10 @@ function AddPage() {
         <div className="flex flex-1 flex-col">
           <section className="px-6 pb-4 pt-3 text-center">
             <p
-              className="tnum text-2xl font-extrabold tracking-tight"
-              style={{ color: type === 'expense' ? 'var(--color-text-1)' : 'var(--color-primary)' }}
+              className="tnum text-2xl font-bold tracking-tight"
+              style={{
+                color: type === 'expense' ? 'var(--color-text-1)' : 'var(--color-primary-ink)',
+              }}
             >
               {type === 'expense' ? '−' : '+'}
               {fmt(Number(amount) || 0)}원
@@ -728,7 +739,7 @@ function AddPage() {
 
           <section className="px-4 pb-3">
             <label
-              className="mb-2.5 block text-[13px] font-semibold"
+              className="mb-2.5 block text-sm font-medium"
               style={{ color: 'var(--color-text-2)' }}
             >
               계좌
@@ -744,9 +755,9 @@ function AddPage() {
                       setAccId(a.id);
                       setAccTouched(true);
                     }}
-                    className="tap shrink-0 rounded-2xl px-4 py-2 text-[13px] font-semibold"
+                    className="tap shrink-0 rounded-2xl px-4 py-2 text-sm font-medium"
                     style={{
-                      background: sel ? `${a.color}22` : 'var(--color-gray-100)',
+                      background: sel ? tint(a.color) : 'var(--color-gray-100)',
                       color: sel ? a.color : 'var(--color-text-2)',
                       border: `1.5px solid ${sel ? a.color : 'transparent'}`,
                     }}
@@ -761,7 +772,7 @@ function AddPage() {
           {isCard && (
             <section className="px-4 pb-3">
               <label
-                className="mb-2.5 block text-[13px] font-semibold"
+                className="mb-2.5 block text-sm font-medium"
                 style={{ color: 'var(--color-text-2)' }}
               >
                 할부
@@ -798,7 +809,7 @@ function AddPage() {
 
           <section className="px-4 pb-3">
             <label
-              className="mb-2.5 block text-[13px] font-semibold"
+              className="mb-2.5 block text-sm font-medium"
               style={{ color: 'var(--color-text-2)' }}
             >
               카테고리
@@ -816,13 +827,13 @@ function AddPage() {
                     }}
                     className="tap flex flex-col items-center gap-1.5 rounded-2xl px-1 py-3"
                     style={{
-                      background: sel ? `${c.color}1f` : 'var(--color-gray-100)',
+                      background: sel ? tint(c.color) : 'var(--color-gray-100)',
                       border: `2px solid ${sel ? c.color : 'transparent'}`,
                     }}
                   >
                     <CategoryIcon catId={c.id} size={32} />
                     <span
-                      className="text-[11px] font-semibold"
+                      className="text-xxs font-medium"
                       style={{ color: sel ? c.color : 'var(--color-text-2)' }}
                     >
                       {c.name}
@@ -835,7 +846,7 @@ function AddPage() {
 
           <section className="px-4 pb-3">
             <label
-              className="mb-2.5 block text-[13px] font-semibold"
+              className="mb-2.5 block text-sm font-medium"
               style={{ color: 'var(--color-text-2)' }}
             >
               {merchantLabel}
@@ -848,7 +859,7 @@ function AddPage() {
               placeholder="이름"
               list="recent-merchants-add"
               autoComplete="off"
-              className="h-12 w-full rounded-xl px-4 text-[15px] font-medium outline-none"
+              className="h-12 w-full rounded-xl px-4 text-base font-medium outline-none"
               style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
             />
             <datalist id="recent-merchants-add">
@@ -868,7 +879,7 @@ function AddPage() {
                       background: 'var(--color-gray-100)',
                       color: 'var(--color-text-2)',
                       fontSize: 'var(--text-xxs)',
-                      fontWeight: 600,
+                      fontWeight: 500,
                     }}
                   >
                     {m}
@@ -884,7 +895,7 @@ function AddPage() {
                 style={{
                   color: 'var(--color-text-2)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 600,
+                  fontWeight: 500,
                 }}
               >
                 메모
@@ -892,9 +903,9 @@ function AddPage() {
               <span
                 className="tnum"
                 style={{
-                  color: memo.length > 80 ? 'var(--color-danger)' : 'var(--color-text-3)',
+                  color: memo.length > 80 ? 'var(--color-danger-ink)' : 'var(--color-text-3)',
                   fontSize: 'var(--text-xxs)',
-                  fontWeight: 600,
+                  fontWeight: 500,
                 }}
               >
                 {memo.length}/100
@@ -955,7 +966,7 @@ function AddPage() {
                   style={{
                     color: 'var(--color-text-1)',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 600,
+                    fontWeight: 500,
                   }}
                 >
                   저장하고 계속 입력
@@ -982,7 +993,7 @@ function AddPage() {
                 style={{
                   color: 'var(--color-text-2)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 600,
+                  fontWeight: 500,
                 }}
               >
                 거래처
@@ -996,7 +1007,7 @@ function AddPage() {
                     background: !vendorId ? 'var(--color-primary)' : 'var(--color-gray-100)',
                     color: !vendorId ? '#fff' : 'var(--color-text-2)',
                     fontSize: 'var(--text-xs)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   없음
@@ -1012,11 +1023,11 @@ function AddPage() {
                         onClick={() => setVendorId(v.id)}
                         className="tap shrink-0 rounded-2xl px-4 py-2"
                         style={{
-                          background: sel ? `${v.color}22` : 'var(--color-gray-100)',
+                          background: sel ? tint(v.color) : 'var(--color-gray-100)',
                           color: sel ? v.color : 'var(--color-text-2)',
                           border: `1.5px solid ${sel ? v.color : 'transparent'}`,
                           fontSize: 'var(--text-xs)',
-                          fontWeight: 700,
+                          fontWeight: 600,
                         }}
                       >
                         {v.name}
@@ -1035,9 +1046,9 @@ function AddPage() {
               >
                 <p
                   style={{
-                    color: 'var(--color-primary)',
+                    color: 'var(--color-primary-ink)',
                     fontSize: 'var(--text-xxs)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   카드 수수료 추정
@@ -1047,7 +1058,7 @@ function AddPage() {
                   style={{
                     color: 'var(--color-text-1)',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   약 {fmt(cardFee)}원 ({bizProfile.cardFeeRate}%)
@@ -1084,7 +1095,7 @@ function AddPage() {
                 background: 'var(--color-gray-100)',
                 color: 'var(--color-text-1)',
                 fontSize: 'var(--text-base)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             >
               이전
@@ -1096,7 +1107,7 @@ function AddPage() {
                 className={`tap flex h-14 items-center justify-center rounded-2xl ${canHold ? 'w-14' : 'w-16'}`}
                 style={{
                   background: 'var(--color-primary-soft)',
-                  color: 'var(--color-primary)',
+                  color: 'var(--color-primary-ink)',
                 }}
                 aria-label="즐겨찾기로 저장"
               >
@@ -1112,7 +1123,7 @@ function AddPage() {
                   background: 'var(--color-gray-100)',
                   color: 'var(--color-text-1)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 800,
+                  fontWeight: 700,
                 }}
               >
                 24시간 보류
@@ -1126,7 +1137,7 @@ function AddPage() {
                 background: 'var(--color-primary)',
                 color: '#fff',
                 fontSize: 'var(--text-base)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             >
               저장하기

@@ -2,7 +2,6 @@
 
 import { ChevronRight } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import DatePickerSection from '@/components/DatePickerSection';
 import BankIcon from '@/components/icons/BankIcon';
@@ -10,6 +9,8 @@ import Money from '@/components/Money';
 import { SkeletonHome } from '@/components/Skeleton';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
+import CardTitle from '@/components/ui/CardTitle';
+import Hero from '@/components/ui/Hero';
 import Sheet from '@/components/ui/Sheet';
 import { updateAccount, useAllAccounts } from '@/lib/accounts';
 import { fmt, fmtShort } from '@/lib/format';
@@ -36,7 +37,6 @@ import type { Account } from '@/lib/types';
  * the business is settled on /reimburse instead.
  */
 export default function ReceivablesPage() {
-  const router = useRouter();
   const { accounts, ready } = useAllAccounts();
   const { tx } = useAllTransactions();
   const [openId, setOpenId] = useState<string | null>(null);
@@ -61,38 +61,13 @@ export default function ReceivablesPage() {
 
   return (
     <>
-      <TopBar
-        title="빌려준 돈"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="빌려준 돈" back />
 
-      <section className="px-5 pb-3 pt-1">
-        <div className="rounded-2xl px-5 py-4" style={{ background: 'var(--color-card)' }}>
-          <p
-            className="tnum"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 800 }}
-          >
-            친구 {summary.count}명 · {fmtShort(summary.total)}원
-          </p>
-          {oldest && (
-            <p
-              className="tnum mt-0.5"
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
-            >
-              가장 오래된 {oldest}
-            </p>
-          )}
-        </div>
-      </section>
+      <Hero
+        label={`친구 ${summary.count}명에게 빌려준 돈`}
+        value={fmt(summary.total)}
+        sub={oldest ? `가장 오래된 돈 ${oldest}` : undefined}
+      />
 
       {owed.length > 0 && (
         <section className="px-5 pb-3">
@@ -113,7 +88,7 @@ export default function ReceivablesPage() {
           >
             <span
               className="tnum"
-              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
             >
               {a.name} {fmtShort(a.balance)} → 정산
             </span>
@@ -124,12 +99,7 @@ export default function ReceivablesPage() {
 
       {settled.length > 0 && (
         <section className="px-5 pb-6 pt-2">
-          <h2
-            className="mb-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            다 받은 돈
-          </h2>
+          <CardTitle className="mb-2">다 받은 돈</CardTitle>
           <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
             {settled.map((r, i) => (
               <Row key={r.account.id} r={r} last={i === settled.length - 1} onOpen={setOpenId} />
@@ -168,7 +138,7 @@ function Row({ r, last, onOpen }: { r: Receivable; last: boolean; onOpen: (id: s
       <span className="min-w-0 flex-1">
         <span
           className="block truncate"
-          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 600 }}
+          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 500 }}
         >
           {a.name}
         </span>
@@ -183,9 +153,9 @@ function Row({ r, last, onOpen }: { r: Receivable; last: boolean; onOpen: (id: s
           <span
             className="tnum block truncate"
             style={{
-              color: late ? 'var(--color-danger)' : 'var(--color-text-3)',
+              color: late ? 'var(--color-danger-ink)' : 'var(--color-text-3)',
               fontSize: 'var(--text-xs)',
-              fontWeight: late ? 700 : 400,
+              fontWeight: late ? 600 : 400,
             }}
           >
             {facts}
@@ -196,9 +166,9 @@ function Row({ r, last, onOpen }: { r: Receivable; last: boolean; onOpen: (id: s
         value={a.balance}
         sign="auto"
         style={{
-          color: a.balance < 0 ? 'var(--color-danger)' : 'var(--color-text-1)',
+          color: a.balance < 0 ? 'var(--color-danger-ink)' : 'var(--color-text-1)',
           fontSize: 'var(--text-base)',
-          fontWeight: 700,
+          fontWeight: 600,
         }}
       />
     </button>
@@ -266,18 +236,21 @@ function ReceivableSheet({
         <div className="min-w-0 flex-1">
           <p
             className="truncate"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 600 }}
           >
             {a.name}
           </p>
-          <p className="tnum truncate" style={{ color: 'var(--color-text-3)', fontSize: 12 }}>
+          <p
+            className="tnum truncate"
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+          >
             {receivableLine(r)}
           </p>
         </div>
         <Money
           value={a.balance}
           sign="auto"
-          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 800 }}
+          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
         />
       </div>
 
@@ -298,8 +271,8 @@ function ReceivableSheet({
               background:
                 label === '돌려받았어요' ? 'var(--color-primary)' : 'var(--color-gray-100)',
               color: label === '돌려받았어요' ? '#fff' : 'var(--color-text-1)',
-              fontSize: 13,
-              fontWeight: 700,
+              fontSize: 'var(--text-sm)',
+              fontWeight: 600,
             }}
           >
             {label}
@@ -307,7 +280,10 @@ function ReceivableSheet({
         ))}
       </div>
       {checkedLine(a.checkedAt) && (
-        <p className="tnum mt-2" style={{ color: 'var(--color-text-3)', fontSize: 11 }}>
+        <p
+          className="tnum mt-2"
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
+        >
           {checkedLine(a.checkedAt)}
         </p>
       )}
@@ -326,7 +302,7 @@ function ReceivableSheet({
             background: 'var(--color-primary)',
             color: '#fff',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           저장
@@ -339,7 +315,7 @@ function ReceivableSheet({
           style={{ background: 'var(--color-gray-100)' }}
         >
           <span
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
           >
             이 계좌 내역
           </span>
@@ -429,10 +405,10 @@ function MoveSheet({
           // biome-ignore lint/a11y/noAutofocus: the sheet opens to type an amount
           autoFocus
           className="tnum h-14 w-full min-w-0 bg-transparent outline-none"
-          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 800 }}
+          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 700 }}
         />
         <span
-          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-base)', fontWeight: 700 }}
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-base)', fontWeight: 600 }}
         >
           원
         </span>
@@ -440,7 +416,7 @@ function MoveSheet({
       {problem ? (
         <p
           className="tnum mt-2"
-          style={{ color: 'var(--color-danger)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+          style={{ color: 'var(--color-danger-ink)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
         >
           {problem}
         </p>
@@ -453,9 +429,9 @@ function MoveSheet({
             className="tap tnum mt-2 rounded-full px-3 py-1.5"
             style={{
               background: 'var(--color-primary-soft)',
-              color: 'var(--color-primary)',
-              fontSize: 12,
-              fontWeight: 800,
+              color: 'var(--color-primary-ink)',
+              fontSize: 'var(--text-xs)',
+              fontWeight: 700,
             }}
           >
             전액 {fmt(account.balance)}원
@@ -465,7 +441,7 @@ function MoveSheet({
 
       <p
         className="mb-2 mt-4"
-        style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+        style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
       >
         {repay ? '입금 계좌' : '출금 계좌'}
       </p>
@@ -485,7 +461,7 @@ function MoveSheet({
                   background: on ? 'var(--color-primary)' : 'var(--color-gray-100)',
                   color: on ? '#fff' : 'var(--color-text-2)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 {b.name}
@@ -507,7 +483,7 @@ function MoveSheet({
             background: 'var(--color-gray-100)',
             color: 'var(--color-text-1)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           취소
@@ -521,7 +497,7 @@ function MoveSheet({
             background: valid ? 'var(--color-primary)' : 'var(--color-gray-200)',
             color: valid ? '#fff' : 'var(--color-text-4)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           {amount > 0 ? `${fmt(amount)}원 ${repay ? '받았어요' : '빌려줬어요'}` : '금액'}
@@ -544,7 +520,7 @@ function DateField({
     <div className="mb-3">
       <span
         className="mb-1.5 block"
-        style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+        style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
       >
         {label}
       </span>

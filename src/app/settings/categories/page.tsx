@@ -1,6 +1,5 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import CategoryIcon from '@/components/icons/CategoryIcon';
 import { useMode } from '@/components/ModeProvider';
@@ -13,7 +12,6 @@ import { expenseCategoriesByScope, incomeCategoriesByScope } from '@/lib/categor
  * are not made here (old custom ones stay on the rows that use them).
  */
 export default function CategoriesPage() {
-  const router = useRouter();
   const { mode } = useMode();
   const [tab, setTab] = useState<'expense' | 'income'>('expense');
 
@@ -24,19 +22,7 @@ export default function CategoriesPage() {
 
   return (
     <>
-      <TopBar
-        title="카테고리"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="카테고리" back />
 
       <section className="px-5 pb-3 pt-1">
         <div className="flex rounded-full p-[3px]" style={{ background: 'var(--color-gray-100)' }}>
@@ -53,7 +39,7 @@ export default function CategoriesPage() {
                   color: sel ? 'var(--color-text-1)' : 'var(--color-text-3)',
                   boxShadow: sel ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 {mode === 'business'
@@ -83,7 +69,7 @@ export default function CategoriesPage() {
                 style={{
                   color: 'var(--color-text-2)',
                   fontSize: 'var(--text-xxs)',
-                  fontWeight: 600,
+                  fontWeight: 500,
                 }}
               >
                 {c.name}

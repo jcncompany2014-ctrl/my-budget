@@ -1,7 +1,6 @@
 'use client';
 
 import { Banknote } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { useMode } from '@/components/ModeProvider';
 import Money from '@/components/Money';
@@ -26,13 +25,13 @@ import {
 } from '@/lib/loans';
 import { isOwnerLoanDebt } from '@/lib/owner-ledger';
 import { loansBesideOwner } from '@/lib/receivables';
+import { tint } from '@/lib/tint';
 import type { Loan } from '@/lib/types';
 import { useOwnerOwed } from '@/lib/use-reimburse';
 
 const COLORS = ['#3182F6', '#00B956', '#F472B6', '#FF8A1F', '#8B5CF6', '#14B8A6'];
 
 export default function LoansPage() {
-  const router = useRouter();
   const toast = useToast();
   const { mode } = useMode();
   const { items, ready, add, update, remove } = useLoans();
@@ -77,19 +76,7 @@ export default function LoansPage() {
 
   return (
     <>
-      <TopBar
-        title={mode === 'business' ? '사업 대출' : '개인 대출'}
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title={mode === 'business' ? '사업 대출' : '개인 대출'} back />
 
       <section className="px-5 pb-3 pt-1">
         <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
@@ -100,7 +87,11 @@ export default function LoansPage() {
             value={-totalDebt}
             sign="negative"
             className="mt-1 block tracking-tight"
-            style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--color-danger)' }}
+            style={{
+              fontSize: 'var(--text-xl)',
+              fontWeight: 700,
+              color: 'var(--color-danger-ink)',
+            }}
           />
           <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 4 }}>
             {list.length}건
@@ -111,7 +102,7 @@ export default function LoansPage() {
 
       <section className="px-5 pb-3 pt-2">
         {list.length === 0 ? (
-          <EmptyState icon={Banknote} iconColor="#EF4444" title="대출이 없어요" />
+          <EmptyState icon={Banknote} title="대출이 없어요" />
         ) : (
           <div className="space-y-2">
             {list.map((l) => {
@@ -141,7 +132,7 @@ export default function LoansPage() {
                   <div className="flex items-center gap-3">
                     <div
                       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
-                      style={{ background: `${l.color}1f`, color: l.color }}
+                      style={{ background: tint(l.color), color: l.color }}
                     >
                       <IconDisplay value={l.emoji} size={22} color={l.color} />
                     </div>
@@ -151,7 +142,7 @@ export default function LoansPage() {
                         style={{
                           color: 'var(--color-text-1)',
                           fontSize: 'var(--text-base)',
-                          fontWeight: 700,
+                          fontWeight: 600,
                         }}
                       >
                         <span className="truncate">{l.name}</span>
@@ -162,7 +153,7 @@ export default function LoansPage() {
                         className="truncate"
                         style={{
                           color: 'var(--color-text-3)',
-                          fontSize: 11,
+                          fontSize: 'var(--text-xxs)',
                         }}
                       >
                         {owner
@@ -172,7 +163,11 @@ export default function LoansPage() {
                       {waiting && (
                         <p
                           className="truncate"
-                          style={{ color: 'var(--color-danger)', fontSize: 11, fontWeight: 700 }}
+                          style={{
+                            color: 'var(--color-danger-ink)',
+                            fontSize: 'var(--text-xxs)',
+                            fontWeight: 600,
+                          }}
                         >
                           연결 계좌를 다시 골라 주세요
                         </p>
@@ -182,9 +177,9 @@ export default function LoansPage() {
                       <p
                         className="tnum tracking-tight"
                         style={{
-                          color: over > 0 ? 'var(--color-text-1)' : 'var(--color-danger)',
-                          fontSize: 18,
-                          fontWeight: 900,
+                          color: over > 0 ? 'var(--color-text-1)' : 'var(--color-danger-ink)',
+                          fontSize: 'var(--text-lg)',
+                          fontWeight: 700,
                           letterSpacing: '-0.025em',
                           lineHeight: 1.1,
                         }}
@@ -194,7 +189,11 @@ export default function LoansPage() {
                       {over > 0 && (
                         <p
                           className="mt-0.5"
-                          style={{ color: 'var(--color-text-3)', fontSize: 10, fontWeight: 600 }}
+                          style={{
+                            color: 'var(--color-text-3)',
+                            fontSize: 'var(--text-xxs)',
+                            fontWeight: 500,
+                          }}
                         >
                           초과 상환
                         </p>
@@ -204,8 +203,8 @@ export default function LoansPage() {
                           className="tnum mt-0.5"
                           style={{
                             color: 'var(--color-text-3)',
-                            fontSize: 10,
-                            fontWeight: 600,
+                            fontSize: 'var(--text-xxs)',
+                            fontWeight: 500,
                           }}
                         >
                           {every === 1 ? '월' : `${every}개월`} 이자 약{' '}
@@ -229,14 +228,14 @@ export default function LoansPage() {
                   </div>
                   <div
                     className="mt-1.5 flex items-baseline justify-between tnum"
-                    style={{ fontSize: 11, color: 'var(--color-text-3)' }}
+                    style={{ fontSize: 'var(--text-xxs)', color: 'var(--color-text-3)' }}
                   >
                     <span>
-                      <span style={{ color: l.color, fontWeight: 800 }}>{fmt(paid)}</span>
+                      <span style={{ color: l.color, fontWeight: 700 }}>{fmt(paid)}</span>
                       {' / '}
                       {fmt(l.principal)}원
                     </span>
-                    <span style={{ color: l.color, fontWeight: 800 }}>{pct}% 상환</span>
+                    <span style={{ color: l.color, fontWeight: 700 }}>{pct}% 상환</span>
                   </div>
                 </button>
               );
@@ -254,7 +253,7 @@ export default function LoansPage() {
             borderColor: 'var(--color-gray-300)',
             color: 'var(--color-text-2)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           + 대출 추가
@@ -356,7 +355,7 @@ function LoanEditor({
     <Sheet open onClose={onCancel} keep={draft !== loan}>
       <h2
         className="mb-4 flex items-center gap-2"
-        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 700 }}
       >
         {isNew ? '대출 추가' : '대출 편집'}
         {!isNew && !owner && termsMissing(draft) && <MissingChip />}
@@ -409,7 +408,9 @@ function LoanEditor({
           className="tap mb-3 flex w-full items-center justify-between rounded-xl px-4 py-3"
           style={{ background: 'var(--color-gray-100)' }}
         >
-          <span style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}>
+          <span
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+          >
             대표 차입금 (대표에게 빌린 돈)
           </span>
           <SmallSwitch on={owner} />
@@ -492,9 +493,9 @@ function LoanEditor({
             className="tap h-12 rounded-xl px-4"
             style={{
               background: 'var(--color-danger-soft)',
-              color: 'var(--color-danger)',
+              color: 'var(--color-danger-ink)',
               fontSize: 'var(--text-sm)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             삭제
@@ -508,7 +509,7 @@ function LoanEditor({
             background: 'var(--color-gray-100)',
             color: 'var(--color-text-1)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           취소
@@ -522,7 +523,7 @@ function LoanEditor({
             background: valid ? 'var(--color-primary)' : 'var(--color-gray-200)',
             color: valid ? '#fff' : 'var(--color-text-4)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           저장
@@ -585,8 +586,8 @@ function BankTerms({
                 style={{
                   background: sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
                   color: sel ? '#fff' : 'var(--color-text-2)',
-                  fontSize: 13,
-                  fontWeight: 700,
+                  fontSize: 'var(--text-sm)',
+                  fontWeight: 600,
                 }}
               >
                 {label}
@@ -655,16 +656,28 @@ function BankTerms({
             className="mb-3 flex items-baseline justify-between rounded-xl px-4 py-3"
             style={{ background: 'var(--color-gray-100)' }}
           >
-            <span style={{ color: 'var(--color-text-2)', fontSize: 13, fontWeight: 600 }}>
+            <span
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
+            >
               {due.date.getMonth() + 1}월 {due.date.getDate()}일 납부
             </span>
             <span className="tnum text-right">
-              <span style={{ color: 'var(--color-text-1)', fontSize: 15, fontWeight: 800 }}>
+              <span
+                style={{
+                  color: 'var(--color-text-1)',
+                  fontSize: 'var(--text-base)',
+                  fontWeight: 700,
+                }}
+              >
                 {fmt(due.interest + due.principal)}원
               </span>
               <span
                 className="block"
-                style={{ color: 'var(--color-text-3)', fontSize: 11, fontWeight: 600 }}
+                style={{
+                  color: 'var(--color-text-3)',
+                  fontSize: 'var(--text-xxs)',
+                  fontWeight: 500,
+                }}
               >
                 이자 {fmt(due.interest)}
                 {due.principal > 0 ? ` · 원금 ${fmt(due.principal)}` : ''}
@@ -699,7 +712,9 @@ function BankTerms({
           style={{ background: 'var(--color-gray-100)' }}
         >
           <div className="text-left">
-            <p style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}>
+            <p
+              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+            >
               납부일에 자동 기록
             </p>
           </div>
@@ -712,7 +727,9 @@ function BankTerms({
           <Field label="출금 계좌">
             <div className="flex gap-2 overflow-x-auto pb-1">
               {accounts.length === 0 ? (
-                <p style={{ color: 'var(--color-text-3)', fontSize: 12 }}>계좌 없음</p>
+                <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}>
+                  계좌 없음
+                </p>
               ) : (
                 accounts.map((a) => {
                   const sel = draft.linkedAccountId === a.id;
@@ -721,9 +738,9 @@ function BankTerms({
                       key={a.id}
                       type="button"
                       onClick={() => setDraft({ ...draft, linkedAccountId: a.id })}
-                      className="tap shrink-0 rounded-2xl px-4 py-2 text-[13px] font-semibold"
+                      className="tap shrink-0 rounded-2xl px-4 py-2 text-sm font-medium"
                       style={{
-                        background: sel ? `${a.color}22` : 'var(--color-gray-100)',
+                        background: sel ? tint(a.color) : 'var(--color-gray-100)',
                         color: sel ? a.color : 'var(--color-text-2)',
                         border: `1.5px solid ${sel ? a.color : 'transparent'}`,
                       }}
@@ -735,7 +752,10 @@ function BankTerms({
               )}
             </div>
             {relink && (
-              <p className="mt-1.5 text-xs font-bold" style={{ color: 'var(--color-danger)' }}>
+              <p
+                className="mt-1.5 text-xs font-semibold"
+                style={{ color: 'var(--color-danger-ink)' }}
+              >
                 연결 계좌를 다시 골라 주세요
               </p>
             )}
@@ -757,8 +777,8 @@ function MissingChip({ label = '조건 미입력' }: { label?: string }) {
       style={{
         background: 'var(--color-gray-100)',
         color: 'var(--color-text-2)',
-        fontSize: 10,
-        fontWeight: 800,
+        fontSize: 'var(--text-xxs)',
+        fontWeight: 700,
       }}
     >
       {label}
@@ -783,12 +803,12 @@ function ScheduleTable({ loan }: { loan: Loan }) {
   return (
     <div className="mb-3">
       <div className="mb-1.5 flex items-baseline justify-between">
-        <span style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 600 }}>
+        <span style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}>
           상환 일정
         </span>
         <span
           className="tnum"
-          style={{ color: 'var(--color-text-3)', fontSize: 11, fontWeight: 600 }}
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}
         >
           {ends ? `${rows.length}회 · 이자 ${fmt(interest)}원` : '완납 —'}
         </span>
@@ -796,7 +816,7 @@ function ScheduleTable({ loan }: { loan: Loan }) {
       <div className="rounded-xl px-3 py-2" style={{ background: 'var(--color-gray-100)' }}>
         <div
           className="grid grid-cols-[auto_1fr_1fr_1fr] gap-x-3 pb-1.5"
-          style={{ color: 'var(--color-text-3)', fontSize: 11, fontWeight: 700 }}
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}
         >
           <span>날짜</span>
           <span className="text-right">이자</span>
@@ -810,8 +830,8 @@ function ScheduleTable({ loan }: { loan: Loan }) {
             style={{
               borderTop: '1px solid var(--color-divider)',
               color: 'var(--color-text-1)',
-              fontSize: 12,
-              fontWeight: 600,
+              fontSize: 'var(--text-xs)',
+              fontWeight: 500,
             }}
           >
             <span className="tnum" style={{ color: 'var(--color-text-2)' }}>
@@ -828,7 +848,7 @@ function ScheduleTable({ loan }: { loan: Loan }) {
           type="button"
           onClick={() => setAll(!all)}
           className="tap mt-1.5 w-full rounded-xl py-2.5"
-          style={{ color: 'var(--color-primary)', fontSize: 13, fontWeight: 700 }}
+          style={{ color: 'var(--color-primary-ink)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
         >
           {all ? '접기' : `전체 ${rows.length}회`}
         </button>
@@ -845,7 +865,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
         style={{
           color: 'var(--color-text-2)',
           fontSize: 'var(--text-sm)',
-          fontWeight: 600,
+          fontWeight: 500,
         }}
       >
         {label}

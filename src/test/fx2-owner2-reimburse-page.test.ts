@@ -75,7 +75,7 @@ describe('/reimburse — the 대표 차입금', () => {
     data.loans = [ownerLoan];
     const html = await render();
     expect(html).toContain('3,000,000원');
-    expect(html).toContain('대여금 300만');
+    expect(html).toMatch(/>대여금<\/p><p[^>]*>3,000,000원</);
     expect(html).toContain('만기 2027/06/30');
     expect(html).toContain('대여금 돌려받기');
   });
@@ -101,6 +101,6 @@ describe('/reimburse — the 대표 차입금', () => {
     data.loans = [ownerLoan];
     const html = await render();
     expect(html).not.toContain('대여금 돌려받기');
-    expect(html).toContain('대여금 0');
+    expect(html).toMatch(/>대여금<\/p><p[^>]*>0원</);
   });
 });

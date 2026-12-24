@@ -11,7 +11,6 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import BankIcon from '@/components/icons/BankIcon';
 import CardIcon from '@/components/icons/CardIcon';
@@ -101,7 +100,6 @@ function deleteNote(
 }
 
 export default function AccountsSettingsPage() {
-  const router = useRouter();
   const toast = useToast();
   const { mode } = useMode();
   const { accounts, allAccounts, ready, add, update, remove } = useAccounts();
@@ -129,7 +127,7 @@ export default function AccountsSettingsPage() {
   if (!ready) {
     return (
       <>
-        <TopBar title={mode === 'business' ? '사업 계좌' : '개인 계좌'} />
+        <TopBar back title={mode === 'business' ? '사업 계좌' : '개인 계좌'} />
         <SkeletonList rows={4} />
       </>
     );
@@ -221,23 +219,11 @@ export default function AccountsSettingsPage() {
 
   return (
     <>
-      <TopBar
-        title={mode === 'business' ? '사업 계좌' : '개인 계좌'}
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2 text-sm font-semibold"
-            style={{ color: 'var(--color-text-3)' }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title={mode === 'business' ? '사업 계좌' : '개인 계좌'} back />
 
       <section className="px-5 pb-3 pt-1">
         {accounts.length === 0 ? (
-          <EmptyState icon={Wallet} iconColor="#3182F6" title="계좌가 없어요" />
+          <EmptyState icon={Wallet} title="계좌가 없어요" />
         ) : (
           <div className="space-y-2">
             {accounts.map((a) => (
@@ -258,7 +244,7 @@ export default function AccountsSettingsPage() {
                 )}
                 <div className="min-w-0 flex-1">
                   <p
-                    className="truncate text-[15px] font-semibold"
+                    className="truncate text-base font-medium"
                     style={{ color: 'var(--color-text-1)' }}
                   >
                     {a.name}
@@ -273,26 +259,26 @@ export default function AccountsSettingsPage() {
                   </p>
                   {a.type === 'card' && !a.billingDay ? (
                     <p
-                      className="mt-0.5 text-xs font-bold"
-                      style={{ color: 'var(--color-primary)' }}
+                      className="mt-0.5 text-xs font-semibold"
+                      style={{ color: 'var(--color-primary-ink)' }}
                     >
                       결제일 정하기
                     </p>
                   ) : billingLinkMissing(a, allAccounts) ? (
                     // The account its bill was paid from is gone.
                     <p
-                      className="mt-0.5 text-xs font-bold"
-                      style={{ color: 'var(--color-primary)' }}
+                      className="mt-0.5 text-xs font-semibold"
+                      style={{ color: 'var(--color-primary-ink)' }}
                     >
                       결제 계좌 정하기
                     </p>
                   ) : null}
                 </div>
                 <p
-                  className="tnum text-[14px] font-bold"
+                  className="tnum text-sm font-semibold"
                   style={{
                     // Owed (a card, a 마이너스 account) is red; a paid-off card is not.
-                    color: a.balance < 0 ? 'var(--color-danger)' : 'var(--color-text-1)',
+                    color: a.balance < 0 ? 'var(--color-danger-ink)' : 'var(--color-text-1)',
                   }}
                 >
                   {a.balance < 0 ? '−' : ''}
@@ -316,7 +302,7 @@ export default function AccountsSettingsPage() {
             key={type}
             type="button"
             onClick={() => startNew(type)}
-            className="tap flex items-center justify-center gap-1 rounded-2xl border-2 border-dashed py-4 text-sm font-bold"
+            className="tap flex items-center justify-center gap-1 rounded-2xl border-2 border-dashed py-4 text-sm font-semibold"
             style={{ borderColor: 'var(--color-gray-300)', color: 'var(--color-text-2)' }}
           >
             <Plus size={16} strokeWidth={2.6} />
@@ -484,8 +470,8 @@ function AccountEditor({
             className="truncate"
             style={{
               color: 'var(--color-text-1)',
-              fontSize: 15,
-              fontWeight: 700,
+              fontSize: 'var(--text-base)',
+              fontWeight: 600,
             }}
           >
             {draft.name || (isNew ? (draft.type === 'card' ? '새 카드' : '새 계좌') : '계좌')}
@@ -494,7 +480,7 @@ function AccountEditor({
             className="truncate"
             style={{
               color: 'var(--color-text-3)',
-              fontSize: 11,
+              fontSize: 'var(--text-xxs)',
             }}
           >
             {TYPE_LABELS[draft.type]}
@@ -512,7 +498,7 @@ function AccountEditor({
           value={draft.name}
           onChange={(e) => setDraft({ ...draft, name: e.target.value })}
           placeholder={draft.type === 'receivable' ? '예) 이름' : '예) 주거래 통장'}
-          className="h-12 w-full rounded-xl px-4 text-[15px] font-medium outline-none"
+          className="h-12 w-full rounded-xl px-4 text-base font-medium outline-none"
           style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
         />
       </Field>
@@ -528,7 +514,7 @@ function AccountEditor({
                 ? '빌려준 돈'
                 : '예) 토스뱅크 (선택)'
           }
-          className="h-12 w-full rounded-xl px-4 text-[15px] font-medium outline-none"
+          className="h-12 w-full rounded-xl px-4 text-base font-medium outline-none"
           style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
         />
       </Field>
@@ -547,8 +533,8 @@ function AccountEditor({
                 style={{
                   background: sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
                   color: sel ? '#fff' : 'var(--color-text-2)',
-                  fontSize: 12,
-                  fontWeight: 700,
+                  fontSize: 'var(--text-xs)',
+                  fontWeight: 600,
                 }}
               >
                 <Icon size={18} strokeWidth={2.4} />
@@ -574,8 +560,8 @@ function AccountEditor({
                   style={{
                     background: sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
                     color: sel ? '#fff' : 'var(--color-text-2)',
-                    fontSize: 13,
-                    fontWeight: 700,
+                    fontSize: 'var(--text-sm)',
+                    fontWeight: 600,
                   }}
                 >
                   {LEDGER_LABEL[s]}
@@ -604,9 +590,9 @@ function AccountEditor({
               className="tap h-12 w-12 shrink-0 rounded-xl"
               style={{
                 background: neg ? 'var(--color-danger-soft)' : 'var(--color-gray-100)',
-                color: neg ? 'var(--color-danger)' : 'var(--color-text-2)',
-                fontSize: 17,
-                fontWeight: 800,
+                color: neg ? 'var(--color-danger-ink)' : 'var(--color-text-2)',
+                fontSize: 'var(--text-lg)',
+                fontWeight: 700,
               }}
             >
               {neg ? '−' : '+'}
@@ -622,7 +608,7 @@ function AccountEditor({
               setDraft({ ...draft, balance: isCard || neg ? -n : n });
             }}
             placeholder="0"
-            className="tnum h-12 w-full min-w-0 rounded-xl px-4 text-[15px] font-medium outline-none"
+            className="tnum h-12 w-full min-w-0 rounded-xl px-4 text-base font-medium outline-none"
             style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
           />
         </div>
@@ -635,7 +621,9 @@ function AccountEditor({
           className="tap mb-3 flex w-full items-center justify-between rounded-xl px-4 py-3"
           style={{ background: 'var(--color-gray-100)' }}
         >
-          <span style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}>
+          <span
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+          >
             사업자 대여금 (내 사업에 빌려준 돈)
           </span>
           <SmallSwitch on={ownerLoan} />
@@ -671,8 +659,8 @@ function AccountEditor({
                   style={{
                     background: sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
                     color: sel ? '#fff' : 'var(--color-text-2)',
-                    fontSize: 13,
-                    fontWeight: 700,
+                    fontSize: 'var(--text-sm)',
+                    fontWeight: 600,
                   }}
                 >
                   {a ? a.name : '없음'}
@@ -691,7 +679,9 @@ function AccountEditor({
             className="tap mb-2 flex w-full items-center justify-between rounded-xl px-4 py-3"
             style={{ background: 'var(--color-gray-100)' }}
           >
-            <span style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}>
+            <span
+              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+            >
               묶인 돈 (중도해지 손해)
             </span>
             <SmallSwitch on={locked} />
@@ -719,7 +709,7 @@ function AccountEditor({
               setDraft({ ...draft, target: n > 0 ? n : undefined });
             }}
             placeholder="예) 10,000,000"
-            className="tnum h-12 w-full rounded-xl px-4 text-[15px] font-medium outline-none"
+            className="tnum h-12 w-full rounded-xl px-4 text-base font-medium outline-none"
             style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
           />
         </Field>
@@ -757,7 +747,7 @@ function AccountEditor({
               setDraft({ ...draft, last4: e.target.value.replace(/[^0-9*]/g, '') || undefined })
             }
             placeholder="1234"
-            className="tnum h-12 w-full rounded-xl px-4 text-[15px] font-medium outline-none"
+            className="tnum h-12 w-full rounded-xl px-4 text-base font-medium outline-none"
             style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
           />
           {draft.cards && draft.cards.length > 0 && (
@@ -784,9 +774,9 @@ function AccountEditor({
                   className="tap tnum flex h-8 items-center gap-1 rounded-full pl-3 pr-2"
                   style={{
                     background: 'var(--color-primary-soft)',
-                    color: 'var(--color-primary)',
-                    fontSize: 12,
-                    fontWeight: 700,
+                    color: 'var(--color-primary-ink)',
+                    fontSize: 'var(--text-xs)',
+                    fontWeight: 600,
                   }}
                 >
                   {cardLabel(c)} 알림
@@ -847,8 +837,8 @@ function AccountEditor({
                       style={{
                         background: sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
                         color: sel ? '#fff' : 'var(--color-text-2)',
-                        fontSize: 13,
-                        fontWeight: 700,
+                        fontSize: 'var(--text-sm)',
+                        fontWeight: 600,
                       }}
                     >
                       {a.name}
@@ -857,7 +847,10 @@ function AccountEditor({
                 })}
               </div>
               {draft.billingAccountId && !billingLinked && (
-                <p className="mt-1.5 text-xs font-bold" style={{ color: 'var(--color-danger)' }}>
+                <p
+                  className="mt-1.5 text-xs font-semibold"
+                  style={{ color: 'var(--color-danger-ink)' }}
+                >
                   결제 계좌가 없어요
                 </p>
               )}
@@ -868,7 +861,13 @@ function AccountEditor({
                 className="tap mt-2 flex w-full items-center justify-between rounded-xl px-4 py-3 disabled:opacity-40"
                 style={{ background: 'var(--color-gray-100)' }}
               >
-                <span style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}>
+                <span
+                  style={{
+                    color: 'var(--color-text-1)',
+                    fontSize: 'var(--text-sm)',
+                    fontWeight: 600,
+                  }}
+                >
                   결제일에 카드대금 자동 이체
                 </span>
                 <SmallSwitch on={!!draft.autoBilling && billingLinked} />
@@ -893,10 +892,18 @@ function AccountEditor({
             style={{ background: 'var(--color-gray-100)' }}
           >
             <div className="text-left">
-              <p style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}>
+              <p
+                style={{
+                  color: 'var(--color-text-1)',
+                  fontSize: 'var(--text-sm)',
+                  fontWeight: 600,
+                }}
+              >
                 주거래 계좌
               </p>
-              <p style={{ color: 'var(--color-text-3)', fontSize: 11, marginTop: 2 }}>
+              <p
+                style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 2 }}
+              >
                 저축 자동 이체의 출금 계좌로 사용
               </p>
             </div>
@@ -915,10 +922,18 @@ function AccountEditor({
             style={{ background: 'var(--color-gray-100)' }}
           >
             <div className="text-left">
-              <p style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}>
+              <p
+                style={{
+                  color: 'var(--color-text-1)',
+                  fontSize: 'var(--text-sm)',
+                  fontWeight: 600,
+                }}
+              >
                 저축 자동 이체 대상
               </p>
-              <p style={{ color: 'var(--color-text-3)', fontSize: 11, marginTop: 2 }}>
+              <p
+                style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 2 }}
+              >
                 저축 카테고리 거래 시 주거래 → 이 계좌로 자동 이체
               </p>
             </div>
@@ -932,8 +947,8 @@ function AccountEditor({
           <button
             type="button"
             onClick={onDelete}
-            className="tap h-12 rounded-xl px-4 text-sm font-bold"
-            style={{ background: 'var(--color-danger-soft)', color: 'var(--color-danger)' }}
+            className="tap h-12 rounded-xl px-4 text-sm font-semibold"
+            style={{ background: 'var(--color-danger-soft)', color: 'var(--color-danger-ink)' }}
           >
             삭제
           </button>
@@ -941,7 +956,7 @@ function AccountEditor({
         <button
           type="button"
           onClick={onCancel}
-          className="tap h-12 flex-1 rounded-xl text-sm font-bold"
+          className="tap h-12 flex-1 rounded-xl text-sm font-semibold"
           style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
         >
           취소
@@ -950,7 +965,7 @@ function AccountEditor({
           type="button"
           disabled={!valid}
           onClick={() => onSave(draft, ownerLoan ? undefined : lentFrom)}
-          className="tap h-12 flex-1 rounded-xl text-sm font-bold"
+          className="tap h-12 flex-1 rounded-xl text-sm font-semibold"
           style={{
             background: valid ? 'var(--color-primary)' : 'var(--color-gray-200)',
             color: valid ? '#fff' : 'var(--color-text-4)',
@@ -1002,8 +1017,8 @@ function QuickPick({
                 background: on ? 'var(--color-card)' : 'transparent',
                 boxShadow: on ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
                 color: on ? 'var(--color-text-1)' : 'var(--color-text-3)',
-                fontSize: 13,
-                fontWeight: 800,
+                fontSize: 'var(--text-sm)',
+                fontWeight: 700,
               }}
             >
               {label}
@@ -1034,9 +1049,9 @@ function QuickPick({
               <span
                 className="w-full truncate text-center"
                 style={{
-                  color: on ? 'var(--color-primary)' : 'var(--color-text-2)',
-                  fontSize: 11,
-                  fontWeight: 700,
+                  color: on ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                  fontSize: 'var(--text-xxs)',
+                  fontWeight: 600,
                 }}
               >
                 {inst.name.replace(/\s?카드$|은행$|증권$/, '')}
@@ -1060,12 +1075,9 @@ function Field({
 }) {
   return (
     <div className="mb-3">
-      <label
-        className="mb-1.5 block text-[13px] font-semibold"
-        style={{ color: 'var(--color-text-2)' }}
-      >
+      <label className="mb-1.5 block text-sm font-medium" style={{ color: 'var(--color-text-2)' }}>
         {label}
-        {required && <span style={{ color: 'var(--color-danger)' }}> *</span>}
+        {required && <span style={{ color: 'var(--color-danger-ink)' }}> *</span>}
       </label>
       {children}
     </div>
@@ -1085,7 +1097,7 @@ function DateInput({
       type="date"
       value={value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : ''}
       onChange={(e) => onChange(e.target.value || undefined)}
-      className="tnum h-12 w-full min-w-0 rounded-xl px-3 text-[14px] font-medium outline-none"
+      className="tnum h-12 w-full min-w-0 rounded-xl px-3 text-sm font-medium outline-none"
       style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
     />
   );
@@ -1106,7 +1118,9 @@ function DayInput({
       className="flex h-12 items-center rounded-xl px-4"
       style={{ background: 'var(--color-gray-100)' }}
     >
-      <span style={{ color: 'var(--color-text-3)', fontSize: 13, fontWeight: 600 }}>매월</span>
+      <span style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 500 }}>
+        매월
+      </span>
       <input
         type="text"
         inputMode="numeric"
@@ -1118,10 +1132,12 @@ function DayInput({
           const n = Number(e.target.value.replace(/[^0-9]/g, ''));
           onChange(n >= 1 ? Math.min(31, n) : undefined);
         }}
-        className="tnum h-full w-full min-w-0 bg-transparent px-2 text-right text-[15px] font-medium outline-none"
+        className="tnum h-full w-full min-w-0 bg-transparent px-2 text-right text-base font-medium outline-none"
         style={{ color: 'var(--color-text-1)' }}
       />
-      <span style={{ color: 'var(--color-text-3)', fontSize: 13, fontWeight: 600 }}>일</span>
+      <span style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 500 }}>
+        일
+      </span>
     </div>
   );
 }

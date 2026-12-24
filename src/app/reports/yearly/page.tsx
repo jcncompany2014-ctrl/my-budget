@@ -1,12 +1,12 @@
 'use client';
 
-import { ArrowLeft } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import CategoryIcon from '@/components/icons/CategoryIcon';
 import { useMode } from '@/components/ModeProvider';
 import Money from '@/components/Money';
 import TopBar from '@/components/TopBar';
+import CardTitle from '@/components/ui/CardTitle';
+import Hero from '@/components/ui/Hero';
 import { CATEGORIES, isIncomeCategory } from '@/lib/categories';
 import { localDayKey } from '@/lib/dates';
 import { fmt, isExpense } from '@/lib/format';
@@ -21,7 +21,7 @@ const pad = (n: number) => String(n).padStart(2, '0');
 const sectionLabel = {
   color: 'var(--color-text-3)',
   fontSize: 'var(--text-xxs)',
-  fontWeight: 700,
+  fontWeight: 600,
   letterSpacing: '0.04em',
 } as const;
 
@@ -29,7 +29,6 @@ const schedule = (r: RecurringItem) =>
   (r.everyMonths ?? 1) === 12 && r.month ? `매년 ${r.month}월 ${r.day}일` : `매월 ${r.day}일`;
 
 export default function YearlyReportPage() {
-  const router = useRouter();
   const { tx, ready } = useAllTransactions();
   const { mode } = useMode();
   const { items: recurring } = useRecurring();
@@ -84,19 +83,7 @@ export default function YearlyReportPage() {
 
   return (
     <>
-      <TopBar
-        title={`${year}년 연간 리포트`}
-        left={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap flex h-10 w-10 items-center justify-center rounded-full print:hidden"
-            aria-label="뒤로"
-          >
-            <ArrowLeft size={20} strokeWidth={2.4} color="var(--color-text-1)" />
-          </button>
-        }
-      />
+      <TopBar title={`${year}년 연간 리포트`} back />
 
       <section className="flex items-center justify-between px-5 pb-3 pt-1 print:hidden">
         <button
@@ -107,7 +94,7 @@ export default function YearlyReportPage() {
             background: 'var(--color-card)',
             color: 'var(--color-text-1)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           ← {year - 1}년
@@ -121,60 +108,52 @@ export default function YearlyReportPage() {
             background: 'var(--color-card)',
             color: 'var(--color-text-1)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           {year + 1}년 →
         </button>
       </section>
 
-      <section className="px-5 pb-3 pt-1">
-        <div
-          className="print-exact rounded-2xl p-5"
-          style={{
-            background:
-              'linear-gradient(135deg, var(--color-primary-grad-from), var(--color-primary-grad-to))',
-          }}
-        >
-          <p
-            style={{ color: 'rgba(255,255,255,0.9)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
-          >
-            올해의 {mode === 'business' ? '영업이익' : '순수익'}
-          </p>
-          <Money
-            value={data.totalIncome - data.totalExpense}
-            sign="auto"
-            className="mt-1 block tracking-tight"
-            style={{ fontSize: 'var(--text-3xl)', fontWeight: 800, color: '#fff' }}
-          />
-          <div
-            className="mt-3 grid grid-cols-2 gap-2 text-xs"
-            style={{ color: 'rgba(255,255,255,0.9)' }}
-          >
-            <div>
-              <p style={{ opacity: 0.85 }}>{inWord}</p>
-              <p className="tnum" style={{ fontWeight: 700, fontSize: 13 }}>
-                +{fmt(data.totalIncome)}원
-              </p>
-            </div>
-            <div>
-              <p style={{ opacity: 0.85 }}>{mode === 'business' ? '비용' : '지출'}</p>
-              <p className="tnum" style={{ fontWeight: 700, fontSize: 13 }}>
-                −{fmt(data.totalExpense)}원
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
+      <Hero
+        label={`${year}년 ${mode === 'business' ? '영업이익' : '순수익'}`}
+        value={`${data.totalIncome < data.totalExpense ? '−' : ''}${fmt(data.totalIncome - data.totalExpense)}`}
+        tone={data.totalIncome < data.totalExpense ? 'danger' : 'ink'}
+        stats={[
+          { label: inWord, value: `${fmt(data.totalIncome)}원` },
+          {
+            label: mode === 'business' ? '비용' : '지출',
+            value: `${fmt(data.totalExpense)}원`,
+          },
+        ]}
+      />
 
       <section className="px-5 pb-3 pt-2">
-        <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
-          <p
-            className="mb-3"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}
+        <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
+          <CardTitle
+            right={
+              <span className="flex gap-3">
+                <span className="flex items-center gap-1.5">
+                  <span
+                    aria-hidden
+                    className="print-exact h-2 w-2 rounded-full"
+                    style={{ background: 'var(--color-primary)' }}
+                  />
+                  {inWord}
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span
+                    aria-hidden
+                    className="print-exact h-2 w-2 rounded-full"
+                    style={{ background: 'var(--color-gray-400)' }}
+                  />
+                  {mode === 'business' ? '비용' : '지출'}
+                </span>
+              </span>
+            }
           >
             월별 추이
-          </p>
+          </CardTitle>
           <div className="flex items-end gap-1" style={{ height: 100 }}>
             {data.monthly.map((m, i) => {
               const exH = (m.expense / maxMonthly) * 100;
@@ -188,10 +167,16 @@ export default function YearlyReportPage() {
                     />
                     <div
                       className="print-exact flex-1 rounded-t-sm"
-                      style={{ height: `${exH}%`, background: 'var(--color-danger)' }}
+                      style={{ height: `${exH}%`, background: 'var(--color-gray-400)' }}
                     />
                   </div>
-                  <span style={{ fontSize: 9, color: 'var(--color-text-3)', fontWeight: 600 }}>
+                  <span
+                    style={{
+                      fontSize: 'var(--text-xxs)',
+                      color: 'var(--color-text-3)',
+                      fontWeight: 500,
+                    }}
+                  >
                     {i + 1}
                   </span>
                 </div>
@@ -203,9 +188,7 @@ export default function YearlyReportPage() {
 
       {data.topCats.length > 0 && (
         <section className="px-5 pb-3 pt-2">
-          <p className="mb-2 px-1" style={sectionLabel}>
-            올해의 카테고리 TOP 5
-          </p>
+          <CardTitle className="mb-2">많이 쓴 카테고리</CardTitle>
           <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
             {data.topCats.map(([cat, val], i, arr) => (
               <div
@@ -215,23 +198,23 @@ export default function YearlyReportPage() {
                   borderBottom: i < arr.length - 1 ? '1px solid var(--color-divider)' : 'none',
                 }}
               >
-                <div
-                  className="flex h-7 w-7 items-center justify-center rounded-full font-bold"
+                <span
+                  className="tnum w-4 shrink-0 text-center"
                   style={{
-                    background: i === 0 ? 'var(--color-primary)' : 'var(--color-gray-150)',
-                    color: i === 0 ? '#fff' : 'var(--color-text-2)',
-                    fontSize: 'var(--text-xxs)',
+                    color: 'var(--color-text-3)',
+                    fontSize: 'var(--text-sm)',
+                    fontWeight: 600,
                   }}
                 >
                   {i + 1}
-                </div>
+                </span>
                 <CategoryIcon catId={cat} size={28} />
                 <span
                   className="flex-1"
                   style={{
                     color: 'var(--color-text-1)',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 600,
+                    fontWeight: 500,
                   }}
                 >
                   {CATEGORIES[cat]?.name ?? cat}
@@ -242,7 +225,7 @@ export default function YearlyReportPage() {
                   style={{
                     color: 'var(--color-text-1)',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 />
               </div>
@@ -253,14 +236,9 @@ export default function YearlyReportPage() {
 
       {fixed.rows.length > 0 && (
         <section className="px-5 pb-3 pt-2">
-          <div className="mb-2 flex items-baseline justify-between px-1">
-            <p style={sectionLabel}>연간 고정비 · 지금 정기결제 기준</p>
-            <Money
-              value={fixed.total}
-              sign="never"
-              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 800 }}
-            />
-          </div>
+          <CardTitle className="mb-2" right={`1년 ${fmt(fixed.total)}원`}>
+            고정비
+          </CardTitle>
           <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
             <table className="w-full" style={{ borderCollapse: 'collapse' }}>
               <thead>
@@ -269,7 +247,7 @@ export default function YearlyReportPage() {
                     <th
                       key={h}
                       className={`px-3 py-2 ${i >= 2 ? 'text-right' : 'text-left'}`}
-                      style={{ ...sectionLabel, fontWeight: 700 }}
+                      style={{ ...sectionLabel, fontWeight: 600 }}
                     >
                       {h}
                     </th>
@@ -290,7 +268,7 @@ export default function YearlyReportPage() {
                       style={{
                         color: 'var(--color-text-1)',
                         fontSize: 'var(--text-sm)',
-                        fontWeight: 600,
+                        fontWeight: 500,
                       }}
                     >
                       {r.name}
@@ -312,7 +290,7 @@ export default function YearlyReportPage() {
                       style={{
                         color: 'var(--color-text-1)',
                         fontSize: 'var(--text-xs)',
-                        fontWeight: 700,
+                        fontWeight: 600,
                       }}
                     >
                       {fmt(yearly)}
@@ -327,9 +305,9 @@ export default function YearlyReportPage() {
 
       {data.topMerchants.length > 0 && (
         <section className="px-5 pb-3 pt-2">
-          <p className="mb-2 px-1" style={sectionLabel}>
-            올해의 {mode === 'business' ? '거래처' : '소비처'} TOP 5
-          </p>
+          <CardTitle className="mb-2">
+            {mode === 'business' ? '많이 쓴 거래처' : '많이 쓴 곳'}
+          </CardTitle>
           <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
             {data.topMerchants.map(([m, val], i, arr) => (
               <div
@@ -339,22 +317,22 @@ export default function YearlyReportPage() {
                   borderBottom: i < arr.length - 1 ? '1px solid var(--color-divider)' : 'none',
                 }}
               >
-                <div
-                  className="flex h-7 w-7 items-center justify-center rounded-full font-bold"
+                <span
+                  className="tnum w-4 shrink-0 text-center"
                   style={{
-                    background: i === 0 ? 'var(--color-primary)' : 'var(--color-gray-150)',
-                    color: i === 0 ? '#fff' : 'var(--color-text-2)',
-                    fontSize: 'var(--text-xxs)',
+                    color: 'var(--color-text-3)',
+                    fontSize: 'var(--text-sm)',
+                    fontWeight: 600,
                   }}
                 >
                   {i + 1}
-                </div>
+                </span>
                 <span
                   className="flex-1"
                   style={{
                     color: 'var(--color-text-1)',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 600,
+                    fontWeight: 500,
                   }}
                 >
                   {m}
@@ -365,7 +343,7 @@ export default function YearlyReportPage() {
                   style={{
                     color: 'var(--color-text-1)',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 />
               </div>
@@ -383,7 +361,7 @@ export default function YearlyReportPage() {
             background: 'var(--color-text-1)',
             color: 'var(--color-card)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           PDF 인쇄

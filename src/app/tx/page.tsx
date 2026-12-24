@@ -114,7 +114,7 @@ function TxDetailPage() {
   if (!item) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center px-6 text-center">
-        <p className="mb-2 text-lg font-bold" style={{ color: 'var(--color-text-1)' }}>
+        <p className="mb-2 text-lg font-semibold" style={{ color: 'var(--color-text-1)' }}>
           거래를 찾을 수 없어요
         </p>
         <p className="mb-6 text-sm" style={{ color: 'var(--color-text-3)' }}>
@@ -123,7 +123,7 @@ function TxDetailPage() {
         <button
           type="button"
           onClick={() => router.replace('/')}
-          className="tap rounded-2xl px-5 py-3 text-sm font-bold"
+          className="tap rounded-2xl px-5 py-3 text-sm font-semibold"
           style={{ background: 'var(--color-primary)', color: '#fff' }}
         >
           홈으로
@@ -307,7 +307,7 @@ function TxDetailPage() {
             <button
               type="button"
               onClick={() => onCopy()}
-              className="tap h-10 rounded-full px-3 text-sm font-semibold"
+              className="tap h-10 rounded-full px-3 text-sm font-medium"
               style={{ color: 'var(--color-text-2)' }}
             >
               복사
@@ -316,16 +316,16 @@ function TxDetailPage() {
           <button
             type="button"
             onClick={() => router.push(`/tx/edit?id=${item.id}`)}
-            className="tap h-10 rounded-full px-3 text-sm font-semibold"
-            style={{ color: 'var(--color-primary)' }}
+            className="tap h-10 rounded-full px-3 text-sm font-medium"
+            style={{ color: 'var(--color-primary-ink)' }}
           >
             편집
           </button>
           <button
             type="button"
             onClick={onDelete}
-            className="tap ml-2 h-10 rounded-full px-3 text-sm font-semibold"
-            style={{ color: 'var(--color-danger)' }}
+            className="tap ml-2 h-10 rounded-full px-3 text-sm font-medium"
+            style={{ color: 'var(--color-danger-ink)' }}
           >
             삭제
           </button>
@@ -344,8 +344,8 @@ function TxDetailPage() {
           <p
             style={{
               color: 'var(--color-text-3)',
-              fontSize: 11,
-              fontWeight: 700,
+              fontSize: 'var(--text-xxs)',
+              fontWeight: 600,
               letterSpacing: '0.04em',
             }}
           >
@@ -362,8 +362,8 @@ function TxDetailPage() {
             style={{
               background: 'var(--color-card)',
               color: 'var(--color-text-2)',
-              fontSize: 13,
-              fontWeight: 700,
+              fontSize: 'var(--text-sm)',
+              fontWeight: 600,
             }}
           >
             {cat?.name ?? '기타'}
@@ -373,16 +373,18 @@ function TxDetailPage() {
         <p
           className="tnum mt-1.5 tracking-tight"
           style={{
-            color: isIncome ? 'var(--color-primary)' : 'var(--color-text-1)',
+            color: isIncome ? 'var(--color-primary-ink)' : 'var(--color-text-1)',
             fontSize: 32,
-            fontWeight: 900,
+            fontWeight: 700,
             letterSpacing: '-0.03em',
             lineHeight: 1.1,
           }}
         >
           {isIncome ? '+' : '−'}
           {fmt(item.amount)}
-          <span style={{ fontSize: 18, marginLeft: 2, color: 'var(--color-text-3)' }}>원</span>
+          <span style={{ fontSize: 'var(--text-lg)', marginLeft: 2, color: 'var(--color-text-3)' }}>
+            원
+          </span>
         </p>
         <button
           type="button"
@@ -397,7 +399,7 @@ function TxDetailPage() {
             boxShadow: '0 1px 2px rgba(20, 28, 40, 0.06)',
             color: 'var(--color-text-1)',
             fontSize: 'var(--text-base)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
           aria-label={`${item.merchant}의 모든 거래 보기`}
         >
@@ -418,9 +420,9 @@ function TxDetailPage() {
             className="tap mx-auto mt-2.5 flex w-fit items-center gap-1 rounded-full px-2.5 py-1"
             style={{
               background: 'var(--color-primary-soft)',
-              color: 'var(--color-primary)',
-              fontSize: 11,
-              fontWeight: 800,
+              color: 'var(--color-primary-ink)',
+              fontSize: 'var(--text-xxs)',
+              fontWeight: 700,
             }}
           >
             <BellRing size={11} strokeWidth={2.8} />
@@ -448,7 +450,7 @@ function TxDetailPage() {
               계좌
             </span>
             <span
-              className="flex items-center gap-0.5 text-sm font-semibold"
+              className="flex items-center gap-0.5 text-sm font-medium"
               style={{ color: 'var(--color-text-1)' }}
             >
               {account?.name ?? '삭제된 계좌'}
@@ -467,7 +469,7 @@ function TxDetailPage() {
               할부
             </span>
             <span
-              className="tnum flex items-center gap-0.5 text-sm font-semibold"
+              className="tnum flex items-center gap-0.5 text-sm font-medium"
               style={{ color: 'var(--color-text-1)' }}
             >
               {instLabel}
@@ -489,7 +491,7 @@ function TxDetailPage() {
             </span>
             <span className="flex items-center gap-2.5">
               {due && (
-                <span className="text-sm font-semibold" style={{ color: 'var(--color-primary)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--color-primary-ink)' }}>
                   정산 대기
                 </span>
               )}
@@ -520,7 +522,7 @@ function TxDetailPage() {
             </span>
             <span className="flex items-center gap-2.5">
               {!costed && (
-                <span className="text-sm font-semibold" style={{ color: 'var(--color-text-2)' }}>
+                <span className="text-sm font-medium" style={{ color: 'var(--color-text-2)' }}>
                   채무만
                 </span>
               )}
@@ -565,7 +567,7 @@ function TxDetailPage() {
             <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
               사업 대납
             </span>
-            <span className="text-sm font-semibold" style={{ color: 'var(--color-text-1)' }}>
+            <span className="text-sm font-medium" style={{ color: 'var(--color-text-1)' }}>
               정산 완료 · 되돌리기
             </span>
           </button>
@@ -586,7 +588,7 @@ function TxDetailPage() {
             <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
               외상
             </span>
-            <span className="text-sm font-semibold" style={{ color: 'var(--color-primary)' }}>
+            <span className="text-sm font-medium" style={{ color: 'var(--color-primary-ink)' }}>
               {isIncome ? '수금 완료로' : '지급 완료로'}
             </span>
           </button>
@@ -688,7 +690,7 @@ function InstallmentSheet({
                 background: on ? 'var(--color-primary)' : 'var(--color-gray-100)',
                 color: on ? '#fff' : 'var(--color-text-1)',
                 fontSize: 'var(--text-sm)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             >
               {m === 1 ? '일시불' : `${m}개월`}
@@ -699,7 +701,7 @@ function InstallmentSheet({
       {months > 1 && (
         <p
           className="tnum mt-2"
-          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
         >
           한 달 약 {fmt(amount / months)}원
         </p>
@@ -711,7 +713,9 @@ function InstallmentSheet({
             className="mt-4 flex items-center justify-between rounded-xl px-4 py-2.5"
             style={{ background: 'var(--color-gray-100)' }}
           >
-            <span style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}>
+            <span
+              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+            >
               이미 낸 회차
             </span>
             <span className="flex items-center gap-3">
@@ -727,7 +731,11 @@ function InstallmentSheet({
               </button>
               <span
                 className="tnum w-12 text-center"
-                style={{ color: 'var(--color-text-1)', fontSize: 15, fontWeight: 800 }}
+                style={{
+                  color: 'var(--color-text-1)',
+                  fontSize: 'var(--text-base)',
+                  fontWeight: 700,
+                }}
               >
                 {paid}회
               </span>
@@ -751,7 +759,7 @@ function InstallmentSheet({
               background: 'var(--color-primary)',
               color: '#fff',
               fontSize: 'var(--text-sm)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             {months}개월 · {paid}회 냄 · 남은 {months - paid}회
@@ -771,7 +779,7 @@ function Row({ label, value }: { label: string; value: string }) {
       <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
         {label}
       </span>
-      <span className="text-sm font-semibold" style={{ color: 'var(--color-text-1)' }}>
+      <span className="text-sm font-medium" style={{ color: 'var(--color-text-1)' }}>
         {value}
       </span>
     </div>
@@ -810,7 +818,7 @@ function RowEditable({
           {label}
         </span>
         <span
-          className="text-sm font-semibold"
+          className="text-sm font-medium"
           style={{ color: value ? 'var(--color-text-1)' : 'var(--color-text-3)' }}
         >
           {value || placeholder}

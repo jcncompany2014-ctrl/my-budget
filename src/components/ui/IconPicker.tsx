@@ -57,6 +57,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import type { CSSProperties } from 'react';
+import { tint } from '@/lib/tint';
 
 /**
  * Central registry of every Lucide icon any picker / display in the app
@@ -275,7 +276,7 @@ export function IconPicker({
             onClick={() => onChange(stored)}
             className="tap flex h-10 w-10 items-center justify-center rounded-full"
             style={{
-              background: sel ? `${color}22` : 'var(--color-gray-100)',
+              background: sel ? tint(color) : 'var(--color-gray-100)',
               border: `2px solid ${sel ? color : 'transparent'}`,
               color: sel ? color : 'var(--color-text-2)',
             }}

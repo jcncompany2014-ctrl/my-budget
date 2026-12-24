@@ -2,7 +2,6 @@
 
 import { ChevronRight } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useDeferredValue, useMemo, useState } from 'react';
 import CategoryIcon from '@/components/icons/CategoryIcon';
 import MerchantAvatar from '@/components/icons/MerchantAvatar';
@@ -34,6 +33,7 @@ import {
 } from '@/lib/recurring';
 import { sameMerchant } from '@/lib/same-charge';
 import { useAllTransactions } from '@/lib/storage';
+import { tint } from '@/lib/tint';
 import type { Account, RecurringItem, Transaction } from '@/lib/types';
 
 /** '7.2만' from 10,000 up, '9,900원' below. */
@@ -46,7 +46,6 @@ const MODE_SHORT: Record<RecurringMode, string> = {
 };
 
 export default function RecurringSettingsPage() {
-  const router = useRouter();
   const toast = useToast();
   const { mode } = useMode();
   const { items, ready, add, upsert, remove } = useRecurring();
@@ -104,19 +103,7 @@ export default function RecurringSettingsPage() {
 
   return (
     <>
-      <TopBar
-        title="정기결제"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2 text-sm font-semibold"
-            style={{ color: 'var(--color-text-3)' }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="정기결제" back />
 
       <section className="px-5 pb-3 pt-1">
         <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
@@ -125,21 +112,21 @@ export default function RecurringSettingsPage() {
               구독 월 환산
             </span>
             <span
-              className="inline-flex items-center gap-0.5 text-xs font-bold"
+              className="inline-flex items-center gap-0.5 text-xs font-semibold"
               style={{ color: 'var(--color-text-2)' }}
             >
               구독 정리
               <ChevronRight size={14} strokeWidth={2.4} />
             </span>
           </Link>
-          <p className="tnum mt-1 text-2xl font-extrabold" style={{ color: 'var(--color-text-1)' }}>
+          <p className="tnum mt-1 text-2xl font-bold" style={{ color: 'var(--color-text-1)' }}>
             {won(totals.subsMonthly)}
-            <span className="ml-1.5 text-sm font-bold" style={{ color: 'var(--color-text-3)' }}>
+            <span className="ml-1.5 text-sm font-semibold" style={{ color: 'var(--color-text-3)' }}>
               · 연 {won(totals.subsYearly)}
             </span>
           </p>
           <p
-            className="tnum mt-1.5 flex flex-wrap gap-x-3 text-xs font-semibold"
+            className="tnum mt-1.5 flex flex-wrap gap-x-3 text-xs font-medium"
             style={{ color: 'var(--color-text-2)' }}
           >
             <span>자동 저축 월 {won(totals.savingMonthly)}</span>
@@ -184,7 +171,7 @@ export default function RecurringSettingsPage() {
                 <MerchantAvatar merchant={r.name} catId={r.cat} size={40} />
                 <div className="min-w-0 flex-1">
                   <p
-                    className="truncate text-[15px] font-semibold"
+                    className="truncate text-base font-medium"
                     style={{ color: 'var(--color-text-1)' }}
                   >
                     {r.name}
@@ -193,8 +180,8 @@ export default function RecurringSettingsPage() {
                     <span
                       className="truncate"
                       style={{
-                        color: waits ? 'var(--color-danger)' : 'var(--color-text-3)',
-                        fontSize: 11,
+                        color: waits ? 'var(--color-danger-ink)' : 'var(--color-text-3)',
+                        fontSize: 'var(--text-xxs)',
                       }}
                     >
                       {cycleLabel(r)} · {where}
@@ -205,8 +192,8 @@ export default function RecurringSettingsPage() {
                         style={{
                           background: urgent ? 'var(--color-danger)' : 'var(--color-gray-100)',
                           color: urgent ? '#fff' : 'var(--color-text-3)',
-                          fontSize: 10,
-                          fontWeight: 800,
+                          fontSize: 'var(--text-xxs)',
+                          fontWeight: 700,
                         }}
                       >
                         {badge}
@@ -216,13 +203,16 @@ export default function RecurringSettingsPage() {
                 </div>
                 <div className="shrink-0 text-right">
                   <p
-                    className="tnum text-[15px] font-bold"
+                    className="tnum text-base font-semibold"
                     style={{ color: 'var(--color-text-1)' }}
                   >
                     {r.usd ? usdLabel(r.usd) : `${fmt(r.amount)}원`}
                   </p>
                   {r.usd ? (
-                    <p className="tnum" style={{ color: 'var(--color-text-3)', fontSize: 11 }}>
+                    <p
+                      className="tnum"
+                      style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
+                    >
                       ≈{fmt(chargeKRW(r, rate))}원
                     </p>
                   ) : null}
@@ -237,7 +227,7 @@ export default function RecurringSettingsPage() {
         <button
           type="button"
           onClick={startNew}
-          className="tap w-full rounded-2xl border-2 border-dashed py-4 text-sm font-bold"
+          className="tap w-full rounded-2xl border-2 border-dashed py-4 text-sm font-semibold"
           style={{ borderColor: 'var(--color-gray-300)', color: 'var(--color-text-2)' }}
         >
           + 정기결제 추가
@@ -398,7 +388,7 @@ function RecurringEditor({
 
   return (
     <Sheet open onClose={onCancel} keep={dirty}>
-      <h2 className="mb-4 text-lg font-bold" style={{ color: 'var(--color-text-1)' }}>
+      <h2 className="mb-4 text-xl font-bold" style={{ color: 'var(--color-text-1)' }}>
         {isNew ? '정기결제 추가' : '정기결제 편집'}
       </h2>
 
@@ -410,7 +400,7 @@ function RecurringEditor({
           value={draft.name}
           onChange={(e) => patch({ name: e.target.value })}
           placeholder="넷플릭스"
-          className="h-12 w-full rounded-xl px-4 text-[15px] font-medium outline-none"
+          className="h-12 w-full rounded-xl px-4 text-base font-medium outline-none"
           style={inputStyle}
         />
       </div>
@@ -468,7 +458,7 @@ function RecurringEditor({
                   key={m}
                   type="button"
                   onClick={() => patch({ month: m })}
-                  className="tap tnum h-9 rounded-lg text-[13px] font-bold"
+                  className="tap tnum h-9 rounded-lg text-sm font-semibold"
                   style={{
                     background: on ? 'var(--color-primary)' : 'var(--color-gray-100)',
                     color: on ? '#fff' : 'var(--color-text-2)',
@@ -557,15 +547,12 @@ function RecurringEditor({
                 }}
                 className="tap flex flex-col items-center gap-1 rounded-2xl px-1 py-2.5"
                 style={{
-                  background: sel ? `${c.color}22` : 'var(--color-gray-100)',
+                  background: sel ? tint(c.color) : 'var(--color-gray-100)',
                   border: `2px solid ${sel ? c.color : 'transparent'}`,
                 }}
               >
                 <CategoryIcon catId={c.id} bare size={16} />
-                <span
-                  className="text-[10px] font-semibold"
-                  style={{ color: 'var(--color-text-2)' }}
-                >
+                <span className="text-xxs font-medium" style={{ color: 'var(--color-text-2)' }}>
                   {c.name}
                 </span>
               </button>
@@ -599,7 +586,11 @@ function RecurringEditor({
           {waits && (
             <p
               className="-mt-2 mb-4"
-              style={{ color: 'var(--color-danger)', fontSize: 12, fontWeight: 700 }}
+              style={{
+                color: 'var(--color-danger-ink)',
+                fontSize: 'var(--text-xs)',
+                fontWeight: 600,
+              }}
             >
               입금 계좌를 다시 골라 주세요
             </p>
@@ -636,12 +627,12 @@ function RecurringEditor({
                   }}
                 >
                   <span
-                    className="text-[12px] font-bold"
-                    style={{ color: on ? 'var(--color-primary)' : 'var(--color-text-1)' }}
+                    className="text-xs font-semibold"
+                    style={{ color: on ? 'var(--color-primary-ink)' : 'var(--color-text-1)' }}
                   >
                     {title}
                   </span>
-                  <span className="text-[10px]" style={{ color: 'var(--color-text-3)' }}>
+                  <span className="text-xxs" style={{ color: 'var(--color-text-3)' }}>
                     {sub}
                   </span>
                 </button>
@@ -660,14 +651,14 @@ function RecurringEditor({
             type="date"
             value={draft.until ?? ''}
             onChange={(e) => patch({ until: e.target.value || undefined })}
-            className="h-12 min-w-0 flex-1 rounded-xl px-4 text-[15px] font-medium outline-none"
+            className="h-12 min-w-0 flex-1 rounded-xl px-4 text-base font-medium outline-none"
             style={inputStyle}
           />
           {draft.until && (
             <button
               type="button"
               onClick={() => patch({ until: undefined })}
-              className="tap h-12 rounded-xl px-4 text-sm font-bold"
+              className="tap h-12 rounded-xl px-4 text-sm font-semibold"
               style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-2)' }}
             >
               없음
@@ -681,7 +672,7 @@ function RecurringEditor({
           className="mb-4 flex items-center justify-between rounded-xl px-4 py-3"
           style={{ background: 'var(--color-gray-100)' }}
         >
-          <span className="text-[13px] font-semibold" style={{ color: 'var(--color-text-2)' }}>
+          <span className="text-sm font-medium" style={{ color: 'var(--color-text-2)' }}>
             {new Date(draft.cancelledAt).toLocaleDateString('ko-KR', {
               month: 'long',
               day: 'numeric',
@@ -691,7 +682,7 @@ function RecurringEditor({
           <button
             type="button"
             onClick={() => patch({ cancelledAt: undefined })}
-            className="tap rounded-lg px-3 py-1.5 text-xs font-bold"
+            className="tap rounded-lg px-3 py-1.5 text-xs font-semibold"
             style={{ background: 'var(--color-card)', color: 'var(--color-text-1)' }}
           >
             해지 취소
@@ -704,8 +695,8 @@ function RecurringEditor({
           <button
             type="button"
             onClick={onDelete}
-            className="tap h-12 rounded-xl px-4 text-sm font-bold"
-            style={{ background: 'var(--color-danger-soft)', color: 'var(--color-danger)' }}
+            className="tap h-12 rounded-xl px-4 text-sm font-semibold"
+            style={{ background: 'var(--color-danger-soft)', color: 'var(--color-danger-ink)' }}
           >
             삭제
           </button>
@@ -713,7 +704,7 @@ function RecurringEditor({
         <button
           type="button"
           onClick={onCancel}
-          className="tap h-12 flex-1 rounded-xl text-sm font-bold"
+          className="tap h-12 flex-1 rounded-xl text-sm font-semibold"
           style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
         >
           취소
@@ -722,7 +713,7 @@ function RecurringEditor({
           type="button"
           disabled={!valid}
           onClick={save}
-          className="tap h-12 flex-1 rounded-xl text-sm font-bold"
+          className="tap h-12 flex-1 rounded-xl text-sm font-semibold"
           style={{
             background: valid ? 'var(--color-primary)' : 'var(--color-gray-200)',
             color: valid ? '#fff' : 'var(--color-text-4)',
@@ -753,7 +744,7 @@ function Segmented({
             key={v}
             type="button"
             onClick={() => onChange(v)}
-            className="tap flex-1 rounded-lg text-[13px] font-bold"
+            className="tap flex-1 rounded-lg text-sm font-semibold"
             style={{
               background: on ? 'var(--color-card)' : 'transparent',
               color: on ? 'var(--color-text-1)' : 'var(--color-text-3)',
@@ -785,12 +776,12 @@ function AccountChips({
   const chip = (selected: boolean, color: string) => ({
     background: selected ? color : 'var(--color-gray-100)',
     color: selected ? '#fff' : 'var(--color-text-2)',
-    fontSize: 12,
-    fontWeight: 700,
+    fontSize: 'var(--text-xs)',
+    fontWeight: 600,
   });
   return (
     <div className="mb-4">
-      <p className="mb-1.5 text-[13px] font-semibold" style={{ color: 'var(--color-text-2)' }}>
+      <p className="mb-1.5 text-sm font-medium" style={{ color: 'var(--color-text-2)' }}>
         {label}
       </p>
       <div className="flex flex-wrap gap-1.5">

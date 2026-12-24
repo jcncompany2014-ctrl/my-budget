@@ -8,6 +8,7 @@ import Money from '@/components/Money';
 import { AccountSheet, CategorySheet } from '@/components/PickerSheets';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
+import CardTitle from '@/components/ui/CardTitle';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { useAccounts } from '@/lib/accounts';
 import { noticeTwinTitle } from '@/lib/auto-categorize';
@@ -16,7 +17,7 @@ import { useCategoryRules } from '@/lib/category-rules';
 import { defaultAccountId } from '@/lib/default-account';
 import { handEntryTwin } from '@/lib/dup-guard';
 import { useFavorites } from '@/lib/favorites';
-import { fmt } from '@/lib/format';
+import { fmt, isExpense } from '@/lib/format';
 import { addHold, decideAtLabel, makeHold, useHolds } from '@/lib/holds';
 import {
   cancelCategory,
@@ -121,6 +122,20 @@ function QuickAddPage() {
       ...resolveQuick(q, mode, history, rules),
     };
   }, [holdLine, deferredText, mode, history, rules]);
+
+  // Shops, newest first: not what posts itself (정기결제) and not a name the line could not carry.
+  const recent = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Transaction[] = [];
+    for (const t of history) {
+      if (out.length >= 6) break;
+      if ((t.scope ?? 'personal') !== mode || !isExpense(t) || t.recurring) continue;
+      if (!t.merchant || /\d/.test(t.merchant) || seen.has(t.merchant)) continue;
+      seen.add(t.merchant);
+      out.push(t);
+    }
+    return out;
+  }, [history, mode]);
 
   // What the line was read as can be corrected with a tap before saving.
   const [catPick, setCatPick] = useState<string | null>(null);
@@ -276,19 +291,7 @@ function QuickAddPage() {
 
   return (
     <>
-      <TopBar
-        title="빠른 입력"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="빠른 입력" back />
 
       <section className="px-5 pt-1">
         {/* A card SMS spans several lines — an <input> would glue them together. */}
@@ -304,7 +307,7 @@ function QuickAddPage() {
               background: 'var(--color-card)',
               color: 'var(--color-text-1)',
               fontSize: 'var(--text-base)',
-              fontWeight: 600,
+              fontWeight: 500,
               lineHeight: 1.5,
             }}
           />
@@ -335,7 +338,7 @@ function QuickAddPage() {
               background: 'var(--color-card)',
               color: 'var(--color-text-1)',
               fontSize: 'var(--text-lg)',
-              fontWeight: 600,
+              fontWeight: 500,
             }}
           />
         )}
@@ -350,7 +353,7 @@ function QuickAddPage() {
                   style={{
                     color: 'var(--color-text-1)',
                     fontSize: 'var(--text-base)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   {holdLine.name || '큰 지출'}
@@ -368,7 +371,7 @@ function QuickAddPage() {
                 className="shrink-0"
                 style={{
                   fontSize: 'var(--text-lg)',
-                  fontWeight: 800,
+                  fontWeight: 700,
                   color: 'var(--color-text-1)',
                 }}
               />
@@ -381,7 +384,7 @@ function QuickAddPage() {
                 background: 'var(--color-text-1)',
                 color: 'var(--color-card)',
                 fontSize: 'var(--text-sm)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             >
               보류함에 넣기
@@ -399,7 +402,7 @@ function QuickAddPage() {
                   style={{
                     color: 'var(--color-text-1)',
                     fontSize: 'var(--text-base)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   {parsed.merchant}
@@ -421,8 +424,9 @@ function QuickAddPage() {
                 className="shrink-0"
                 style={{
                   fontSize: 'var(--text-lg)',
-                  fontWeight: 800,
-                  color: parsed.type === 'income' ? 'var(--color-primary)' : 'var(--color-text-1)',
+                  fontWeight: 700,
+                  color:
+                    parsed.type === 'income' ? 'var(--color-primary-ink)' : 'var(--color-text-1)',
                 }}
               />
             </div>
@@ -445,7 +449,7 @@ function QuickAddPage() {
                     style={{
                       color: 'var(--color-text-1)',
                       fontSize: 'var(--text-xs)',
-                      fontWeight: 700,
+                      fontWeight: 600,
                     }}
                   >
                     {label}
@@ -470,7 +474,7 @@ function QuickAddPage() {
                 background: 'var(--color-primary)',
                 color: '#fff',
                 fontSize: 'var(--text-sm)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             >
               저장
@@ -481,16 +485,7 @@ function QuickAddPage() {
 
       {myFavorites.length > 0 && (
         <section className="px-5 pt-4">
-          <h2
-            className="mb-2.5"
-            style={{
-              color: 'var(--color-text-1)',
-              fontSize: 'var(--text-base)',
-              fontWeight: 700,
-            }}
-          >
-            즐겨찾기 거래
-          </h2>
+          <CardTitle className="mb-2">즐겨찾기 거래</CardTitle>
           <div className="grid grid-cols-2 gap-2">
             {myFavorites.map((f) => (
               <button
@@ -507,7 +502,7 @@ function QuickAddPage() {
                     style={{
                       color: 'var(--color-text-1)',
                       fontSize: 'var(--text-sm)',
-                      fontWeight: 700,
+                      fontWeight: 600,
                     }}
                   >
                     {f.name}
@@ -515,7 +510,8 @@ function QuickAddPage() {
                   <p
                     className="tnum mt-0.5"
                     style={{
-                      color: f.type === 'income' ? 'var(--color-primary)' : 'var(--color-text-3)',
+                      color:
+                        f.type === 'income' ? 'var(--color-primary-ink)' : 'var(--color-text-3)',
                       fontSize: 'var(--text-xxs)',
                     }}
                   >
@@ -523,6 +519,44 @@ function QuickAddPage() {
                     {fmt(f.amount)}원
                   </p>
                 </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* The last things typed or recorded: one tap writes the line, which can still be changed. */}
+      {!text && recent.length > 0 && (
+        <section className="px-5 pt-5">
+          <CardTitle className="mb-2">최근에 쓴 곳</CardTitle>
+          <div
+            className="overflow-hidden rounded-2xl py-1.5"
+            style={{ background: 'var(--color-card)' }}
+          >
+            {recent.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setText(`${t.merchant} ${Math.abs(t.amount)}`)}
+                className="tap flex w-full items-center gap-3 px-5 py-2.5 text-left"
+              >
+                <MerchantAvatar merchant={t.merchant} catId={t.cat} size={40} />
+                <span
+                  className="min-w-0 flex-1 truncate"
+                  style={{
+                    color: 'var(--color-text-1)',
+                    fontSize: 'var(--text-base)',
+                    fontWeight: 500,
+                  }}
+                >
+                  {t.merchant}
+                </span>
+                <span
+                  className="tnum shrink-0"
+                  style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)' }}
+                >
+                  {fmt(t.amount)}원
+                </span>
               </button>
             ))}
           </div>

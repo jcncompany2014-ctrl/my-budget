@@ -1,7 +1,6 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import { useMode } from '@/components/ModeProvider';
@@ -47,8 +46,10 @@ function keptView(today: string) {
 /** A day's totals and rows; `inflow` is money in as the month's totals count it. */
 type DayEntry = { agg: DayAgg; rows: Transaction[]; inflow: number };
 
+/** A day's figure, short enough for a seventh of the screen: 6300 → '6,300', 136000 → '13.6만'. */
+const dayFigure = (won: number) => (won >= 1_000_000 ? `${fmt(won / 10_000)}만` : fmtShort(won));
+
 export default function CalendarPage() {
-  const router = useRouter();
   const { mode } = useMode();
   const { tx: allTx, ready } = useAllTransactions();
   const { items: recurring } = useAllRecurring();
@@ -159,19 +160,7 @@ export default function CalendarPage() {
 
   return (
     <>
-      <TopBar
-        title="캘린더"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2 text-sm font-semibold"
-            style={{ color: 'var(--color-text-3)' }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="캘린더" back />
 
       {/* Month switcher */}
       <section className="flex items-center justify-between px-5 pb-2">
@@ -195,7 +184,7 @@ export default function CalendarPage() {
             />
           </svg>
         </button>
-        <p className="text-base font-bold" style={{ color: 'var(--color-text-1)' }}>
+        <p className="text-base font-semibold" style={{ color: 'var(--color-text-1)' }}>
           {monthLabel}
         </p>
         <button
@@ -221,54 +210,67 @@ export default function CalendarPage() {
       </section>
 
       {/* Month summary */}
-      <section className="grid grid-cols-2 gap-2 px-5 pb-3">
-        <div className="rounded-2xl p-3" style={{ background: 'var(--color-card)' }}>
-          <p className="text-[11px] font-medium" style={{ color: 'var(--color-text-3)' }}>
-            지출
-          </p>
-          <p
-            className="tnum mt-0.5 text-sm font-extrabold"
-            style={{ color: 'var(--color-danger)' }}
-          >
-            -{fmt(monthTotals.expense)}원
-          </p>
-          {monthScheduled > 0 && (
-            <p className="tnum text-[11px] font-semibold" style={{ color: 'var(--color-text-3)' }}>
-              예정 -{fmtShort(monthScheduled)}원
-            </p>
-          )}
-        </div>
-        <div className="rounded-2xl p-3" style={{ background: 'var(--color-card)' }}>
-          <p className="text-[11px] font-medium" style={{ color: 'var(--color-text-3)' }}>
-            {mode === 'personal' ? '들어온 돈' : '수입'}
-          </p>
-          <p
-            className="tnum mt-0.5 text-sm font-extrabold"
-            style={{ color: 'var(--color-primary)' }}
-          >
-            +{fmt(monthTotals.inflow)}원
-          </p>
+      <section className="px-5 pb-3">
+        <div
+          className="grid grid-cols-2 gap-3 rounded-2xl p-5"
+          style={{ background: 'var(--color-card)' }}
+        >
+          {(
+            [
+              [
+                mode === 'business' ? '비용' : '쓴 돈',
+                monthTotals.expense,
+                monthScheduled > 0 ? `예정 ${fmtShort(monthScheduled)}` : null,
+              ],
+              [mode === 'business' ? '매출' : '들어온 돈', monthTotals.inflow, null],
+            ] as const
+          ).map(([name, value, more]) => (
+            <div key={name} className="min-w-0">
+              <p
+                style={{
+                  color: 'var(--color-text-2)',
+                  fontSize: 'var(--text-sm)',
+                  fontWeight: 500,
+                }}
+              >
+                {name}
+              </p>
+              <p
+                className="tnum mt-0.5 truncate"
+                style={{
+                  color: 'var(--color-text-1)',
+                  fontSize: 'var(--text-lg)',
+                  fontWeight: 700,
+                }}
+              >
+                {fmt(value)}원
+              </p>
+              {more && (
+                <p
+                  className="tnum"
+                  style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+                >
+                  {more}
+                </p>
+              )}
+            </div>
+          ))}
         </div>
       </section>
 
       {/* Calendar grid */}
-      <section className="px-3 pb-3">
+      <section className="px-5 pb-3">
         <div
-          className="overflow-hidden rounded-2xl px-2 pb-2 pt-3"
+          className="overflow-hidden rounded-2xl px-1.5 pb-2 pt-4"
           style={{ background: 'var(--color-card)' }}
         >
           <div className="grid grid-cols-7 pb-2">
             {WEEKDAYS.map((w, i) => (
               <div
                 key={w}
-                className="text-center text-[11px] font-bold"
+                className="text-center text-xxs font-semibold"
                 style={{
-                  color:
-                    i === 0
-                      ? 'var(--color-danger)'
-                      : i === 6
-                        ? 'var(--color-blue-500)'
-                        : 'var(--color-text-3)',
+                  color: i === 0 ? 'var(--color-danger-ink)' : 'var(--color-text-3)',
                 }}
               >
                 {w}
@@ -290,66 +292,55 @@ export default function CalendarPage() {
                     : 0;
                   const isSelected = selectedDay === cell.key;
                   const isToday = cell.key === today;
-                  const onTint = 'rgba(255,255,255,0.95)';
                   return (
                     <button
                       key={ci}
                       type="button"
                       onClick={() => setSelectedDay(isSelected ? null : cell.key)}
-                      className="tap flex flex-col items-center justify-start rounded-xl p-1.5"
-                      style={{
-                        background: isSelected
-                          ? 'var(--color-primary)'
-                          : isToday
-                            ? 'var(--color-primary-soft)'
-                            : 'transparent',
-                        minHeight: 56,
-                      }}
+                      aria-pressed={isSelected}
+                      className="tap flex min-w-0 flex-col items-center pb-1 pt-0.5"
+                      style={{ minHeight: 62 }}
                     >
                       <span
-                        className="text-xs font-bold"
+                        className="tnum flex h-7 w-7 items-center justify-center rounded-full"
                         style={{
-                          color: isSelected
-                            ? '#fff'
+                          background: isSelected
+                            ? 'var(--color-text-1)'
                             : isToday
-                              ? 'var(--color-primary)'
-                              : ci === 0
-                                ? 'var(--color-danger)'
-                                : ci === 6
-                                  ? 'var(--color-blue-500)'
-                                  : 'var(--color-text-1)',
+                              ? 'var(--color-gray-150)'
+                              : 'transparent',
+                          color: isSelected
+                            ? 'var(--color-card)'
+                            : ci === 0
+                              ? 'var(--color-danger-ink)'
+                              : 'var(--color-text-1)',
+                          fontSize: 'var(--text-sm)',
+                          fontWeight: isSelected || isToday ? 700 : 500,
                         }}
                       >
                         {cell.day}
                       </span>
-                      <div className="mt-0.5 flex flex-col items-center gap-0.5 text-[10px] leading-tight">
-                        {data && data.expense > 0 && (
-                          <span
-                            className="tnum font-bold"
-                            style={{ color: isSelected ? onTint : 'var(--color-danger)' }}
-                          >
-                            -{fmtShort(data.expense)}
-                          </span>
-                        )}
+                      {/* Spending in ink, money in with a + in colour, what is still to come in pale. */}
+                      <span
+                        className="tnum mt-0.5 flex flex-col items-center whitespace-nowrap"
+                        style={{
+                          color: 'var(--color-text-2)',
+                          fontSize: 11,
+                          fontWeight: 500,
+                          lineHeight: 1.3,
+                          letterSpacing: '-0.03em',
+                        }}
+                      >
+                        {data && data.expense > 0 && <span>{dayFigure(data.expense)}</span>}
                         {entry && entry.inflow > 0 && (
-                          <span
-                            className="tnum font-bold"
-                            style={{ color: isSelected ? onTint : 'var(--color-primary)' }}
-                          >
-                            +{fmtShort(entry.inflow)}
+                          <span style={{ color: 'var(--color-primary-ink)', fontWeight: 600 }}>
+                            +{dayFigure(entry.inflow)}
                           </span>
                         )}
                         {dueOut > 0 && (
-                          <span
-                            className="tnum font-semibold"
-                            style={{
-                              color: isSelected ? 'rgba(255,255,255,0.75)' : 'var(--color-text-4)',
-                            }}
-                          >
-                            -{fmtShort(dueOut)}
-                          </span>
+                          <span style={{ color: 'var(--color-text-4)' }}>{dayFigure(dueOut)}</span>
                         )}
-                      </div>
+                      </span>
                     </button>
                   );
                 })}
@@ -363,7 +354,7 @@ export default function CalendarPage() {
       {selectedDay && (
         <section className="px-5 pb-6">
           <div className="mb-2 flex items-baseline justify-between">
-            <h2 className="text-sm font-bold" style={{ color: 'var(--color-text-1)' }}>
+            <h2 className="text-lg font-bold" style={{ color: 'var(--color-text-1)' }}>
               {(() => {
                 // Parse the local YYYY-MM-DD ourselves; new Date(string) treats
                 // it as UTC midnight which can flip days in non-UTC zones.
@@ -378,8 +369,11 @@ export default function CalendarPage() {
               </span>
               <Link
                 href={`/add?type=expense&date=${selectedDay}`}
-                className="tap -mr-1 rounded-full px-2.5 py-1.5 text-xs font-bold"
-                style={{ background: 'var(--color-primary-soft)', color: 'var(--color-primary)' }}
+                className="tap -mr-1 rounded-full px-2.5 py-1.5 text-xs font-semibold"
+                style={{
+                  background: 'var(--color-primary-soft)',
+                  color: 'var(--color-primary-ink)',
+                }}
               >
                 + 추가
               </Link>
@@ -410,14 +404,8 @@ export default function CalendarPage() {
               className="overflow-hidden rounded-2xl"
               style={{ background: 'var(--color-card)' }}
             >
-              {dayRows.map((t, i) => (
-                <TxRow
-                  key={t.id}
-                  tx={t}
-                  showTime
-                  showAccount
-                  borderBottom={i < dayRows.length - 1}
-                />
+              {dayRows.map((t) => (
+                <TxRow key={t.id} tx={t} showTime showAccount />
               ))}
             </div>
           )}
@@ -435,14 +423,14 @@ function ScheduledRow({ item, last }: { item: Scheduled; last: boolean }) {
     >
       <MerchantAvatar merchant={item.name} catId={item.cat} size={32} />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-semibold" style={{ color: 'var(--color-text-2)' }}>
+        <p className="truncate text-sm font-medium" style={{ color: 'var(--color-text-2)' }}>
           {item.name}
         </p>
-        <p className="text-[11px] font-semibold" style={{ color: 'var(--color-text-3)' }}>
+        <p className="text-xxs font-medium" style={{ color: 'var(--color-text-3)' }}>
           예정
         </p>
       </div>
-      <span className="tnum text-sm font-bold" style={{ color: 'var(--color-text-3)' }}>
+      <span className="tnum text-sm font-semibold" style={{ color: 'var(--color-text-3)' }}>
         {item.amount > 0 ? '+' : '-'}
         {fmt(item.amount)}원
       </span>

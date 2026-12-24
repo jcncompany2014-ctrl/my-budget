@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowLeft, CalendarPlus, Check, ChevronRight, Copy } from 'lucide-react';
+import { CalendarPlus, Check, ChevronRight, Copy } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -347,21 +347,12 @@ function CheckPage() {
     <>
       <TopBar
         title={`${label} 돈 점검`}
-        left={
-          <button
-            type="button"
-            onClick={back}
-            className="tap flex h-10 w-10 items-center justify-center rounded-full"
-            aria-label="뒤로"
-          >
-            <ArrowLeft size={20} strokeWidth={2.4} color="var(--color-text-1)" />
-          </button>
-        }
+        back={back}
         right={
           <Link
             href={`/reports/closing?ym=${ym}`}
             className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
           >
             결산
           </Link>
@@ -383,7 +374,7 @@ function CheckPage() {
                 style={{
                   color: 'var(--color-text-1)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 {status}
@@ -396,7 +387,7 @@ function CheckPage() {
                   style={{
                     color: 'var(--color-text-3)',
                     fontSize: 'var(--text-xs)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   다시 저장
@@ -467,7 +458,7 @@ function CheckPage() {
                           style={{
                             color: 'var(--color-text-1)',
                             fontSize: 'var(--text-sm)',
-                            fontWeight: 700,
+                            fontWeight: 600,
                           }}
                         >
                           {r.name}
@@ -499,11 +490,11 @@ function CheckPage() {
                       style={{
                         color: 'var(--color-text-1)',
                         fontSize: 'var(--text-sm)',
-                        fontWeight: 700,
+                        fontWeight: 600,
                       }}
                     >
                       {lentNext.account.name}{' '}
-                      <span className="tnum" style={{ fontWeight: 800 }}>
+                      <span className="tnum" style={{ fontWeight: 700 }}>
                         {fmt(lentNext.account.balance)}원
                       </span>
                     </p>
@@ -532,7 +523,7 @@ function CheckPage() {
                       background: 'var(--color-primary)',
                       color: '#fff',
                       fontSize: 'var(--text-xs)',
-                      fontWeight: 800,
+                      fontWeight: 700,
                     }}
                   >
                     받았어요
@@ -552,7 +543,7 @@ function CheckPage() {
                     style={{
                       color: 'var(--color-text-3)',
                       fontSize: 'var(--text-xxs)',
-                      fontWeight: 800,
+                      fontWeight: 700,
                     }}
                   >
                     보류
@@ -562,7 +553,7 @@ function CheckPage() {
                     style={{
                       color: 'var(--color-text-1)',
                       fontSize: 'var(--text-sm)',
-                      fontWeight: 700,
+                      fontWeight: 600,
                     }}
                   >
                     {readyHolds[0].name} {fmt(readyHolds[0].amount)}원
@@ -607,7 +598,7 @@ function CheckPage() {
               background: 'var(--color-primary)',
               color: '#fff',
               fontSize: 'var(--text-base)',
-              fontWeight: 800,
+              fontWeight: 700,
             }}
           >
             점검 끝
@@ -629,9 +620,9 @@ function CheckPage() {
             className="tap flex h-12 w-full items-center justify-center rounded-xl"
             style={{
               background: 'var(--color-primary-soft)',
-              color: 'var(--color-primary)',
+              color: 'var(--color-primary-ink)',
               fontSize: 'var(--text-base)',
-              fontWeight: 800,
+              fontWeight: 700,
             }}
           >
             {monthLabel(lastYm, now)} 돈 점검
@@ -652,22 +643,22 @@ function StepHead({ n, title, right }: { n: number; title: string; right?: strin
         style={{
           background: 'var(--color-text-1)',
           color: 'var(--color-card)',
-          fontSize: 10,
-          fontWeight: 800,
+          fontSize: 'var(--text-xxs)',
+          fontWeight: 700,
         }}
       >
         {n}
       </span>
       <h2
         className="flex-1"
-        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
       >
         {title}
       </h2>
       {right && (
         <span
           className="tnum"
-          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
         >
           {right}
         </span>
@@ -684,7 +675,7 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
         style={{
           color: 'var(--color-text-3)',
           fontSize: 'var(--text-xxs)',
-          fontWeight: 800,
+          fontWeight: 700,
           letterSpacing: '0.04em',
         }}
       >
@@ -717,9 +708,13 @@ function Pill({
           : tone === 'danger'
             ? 'var(--color-danger-soft)'
             : 'var(--color-gray-100)',
-        color: active ? '#fff' : tone === 'danger' ? 'var(--color-danger)' : 'var(--color-text-1)',
+        color: active
+          ? '#fff'
+          : tone === 'danger'
+            ? 'var(--color-danger-ink)'
+            : 'var(--color-text-1)',
         fontSize: 'var(--text-xs)',
-        fontWeight: 800,
+        fontWeight: 700,
       }}
     >
       {children}
@@ -743,9 +738,9 @@ function ActionButton({
       className="tap flex h-11 items-center justify-center gap-1.5 rounded-xl"
       style={{
         background: 'var(--color-primary-soft)',
-        color: 'var(--color-primary)',
+        color: 'var(--color-primary-ink)',
         fontSize: 'var(--text-sm)',
-        fontWeight: 800,
+        fontWeight: 700,
       }}
     >
       {icon}
@@ -799,20 +794,20 @@ function BalanceRow({
         <div className="min-w-0 flex-1">
           <p
             className="truncate"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
           >
             {account.name}
             {account.scope === 'business' && (
-              <span style={{ color: 'var(--color-text-3)', fontWeight: 600 }}> · 사업</span>
+              <span style={{ color: 'var(--color-text-3)', fontWeight: 500 }}> · 사업</span>
             )}
           </p>
           <Money
             value={account.balance}
             sign={isCard ? 'negative' : 'auto'}
             style={{
-              color: isCard ? 'var(--color-danger)' : 'var(--color-text-2)',
+              color: isCard ? 'var(--color-danger-ink)' : 'var(--color-text-2)',
               fontSize: 'var(--text-xs)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           />
         </div>
@@ -842,7 +837,7 @@ function BalanceRow({
                 background: 'var(--color-gray-100)',
                 color: 'var(--color-text-1)',
                 fontSize: 'var(--text-base)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             />
             <Pill onClick={() => setEditing(false)}>취소</Pill>
@@ -860,7 +855,7 @@ function BalanceRow({
           {valid && (
             <p
               className="tnum mt-1.5 px-1"
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}
             >
               {diff === 0 ? '차이 없음' : `${diff > 0 ? '+' : '−'}${fmt(diff)}원 보정`}
             </p>
@@ -879,7 +874,7 @@ function Summary({ snap }: { snap: MoneySnapshot }) {
         {rows.map((r) => (
           <div key={r.key} className="min-w-0">
             <p
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 700 }}
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 600 }}
             >
               {r.label}
             </p>
@@ -888,7 +883,7 @@ function Summary({ snap }: { snap: MoneySnapshot }) {
               style={{
                 color: 'var(--color-text-1)',
                 fontSize: 'var(--text-base)',
-                fontWeight: 800,
+                fontWeight: 700,
                 letterSpacing: '-0.01em',
               }}
             >
@@ -923,8 +918,8 @@ function Summary({ snap }: { snap: MoneySnapshot }) {
                       style={{
                         background: 'var(--color-gray-100)',
                         color: 'var(--color-text-3)',
-                        fontSize: 10,
-                        fontWeight: 800,
+                        fontSize: 'var(--text-xxs)',
+                        fontWeight: 700,
                       }}
                     >
                       …
@@ -937,7 +932,7 @@ function Summary({ snap }: { snap: MoneySnapshot }) {
                     style={{
                       color: 'var(--color-text-1)',
                       fontSize: 'var(--text-sm)',
-                      fontWeight: 600,
+                      fontWeight: 500,
                     }}
                   >
                     {budgetLabel(b.cat)}
@@ -945,9 +940,9 @@ function Summary({ snap }: { snap: MoneySnapshot }) {
                   <span
                     className="tnum"
                     style={{
-                      color: over ? 'var(--color-danger)' : 'var(--color-text-2)',
+                      color: over ? 'var(--color-danger-ink)' : 'var(--color-text-2)',
                       fontSize: 'var(--text-xs)',
-                      fontWeight: 700,
+                      fontWeight: 600,
                     }}
                   >
                     {fmtShort(b.used)} / {fmtShort(b.limit)}
@@ -984,7 +979,7 @@ function Summary({ snap }: { snap: MoneySnapshot }) {
                 background: 'var(--color-gray-100)',
                 color: 'var(--color-text-2)',
                 fontSize: 'var(--text-xxs)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             >
               {selfName(s.id)} {fmtShort(s.amount)}원
@@ -1077,13 +1072,13 @@ function Review({
       <div className="mb-2 flex items-center gap-2 px-1">
         <h2
           className="flex-1"
-          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}
+          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
         >
           반기 점검
         </h2>
         <span
           className="tnum"
-          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
         >
           {REVIEW_ITEMS.filter((i) => ticked(i.key)).length}/{REVIEW_ITEMS.length}
         </span>
@@ -1105,7 +1100,7 @@ function Review({
                   style={{
                     color: 'var(--color-text-1)',
                     fontSize: 'var(--text-sm)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   {item.label}
@@ -1135,9 +1130,9 @@ function Review({
           className="tap mt-2.5 h-11 w-full rounded-xl"
           style={{
             background: 'var(--color-primary-soft)',
-            color: 'var(--color-primary)',
+            color: 'var(--color-primary-ink)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 800,
+            fontWeight: 700,
           }}
         >
           반기 점검 저장

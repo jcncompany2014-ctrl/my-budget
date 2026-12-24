@@ -69,7 +69,7 @@ export default function ConfirmDialog({
     <div
       className="fixed inset-0 z-[90] flex items-end justify-center px-4 pb-6"
       style={{
-        background: 'rgba(0, 0, 0, 0.45)',
+        background: 'var(--color-scrim)',
         animation: 'fade-in 180ms var(--ease-out)',
       }}
       onClick={dismiss}
@@ -80,8 +80,7 @@ export default function ConfirmDialog({
       <div
         className="w-full max-w-[380px] rounded-3xl p-6"
         style={{
-          background: 'var(--color-card)',
-          boxShadow: '0 8px 36px rgba(20, 28, 40, 0.16)',
+          background: 'var(--color-elev)',
           paddingBottom: 'calc(env(safe-area-inset-bottom) + 24px)',
           animation: 'slide-up 220ms var(--ease-spring)',
         }}
@@ -91,15 +90,18 @@ export default function ConfirmDialog({
           className="mb-1.5"
           style={{
             color: 'var(--color-text-1)',
-            fontSize: 17,
-            fontWeight: 800,
+            fontSize: 'var(--text-xl)',
+            fontWeight: 700,
             letterSpacing: '-0.02em',
           }}
         >
           {title}
         </p>
         {description && (
-          <p className="mb-5 leading-snug" style={{ color: 'var(--color-text-3)', fontSize: 13 }}>
+          <p
+            className="mb-5 leading-snug"
+            style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-base)' }}
+          >
             {description}
           </p>
         )}
@@ -111,8 +113,8 @@ export default function ConfirmDialog({
             style={{
               background: 'var(--color-gray-100)',
               color: 'var(--color-text-1)',
-              fontSize: 14,
-              fontWeight: 700,
+              fontSize: 'var(--text-base)',
+              fontWeight: 600,
             }}
           >
             {cancelLabel}
@@ -124,11 +126,8 @@ export default function ConfirmDialog({
             style={{
               background: danger ? 'var(--color-danger)' : 'var(--color-primary)',
               color: '#fff',
-              fontSize: 14,
-              fontWeight: 800,
-              boxShadow: danger
-                ? '0 2px 10px rgba(240, 68, 82, 0.35)'
-                : '0 2px 10px rgba(0, 185, 86, 0.35)',
+              fontSize: 'var(--text-base)',
+              fontWeight: 600,
             }}
           >
             {confirmLabel}

@@ -1,6 +1,5 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { useMode } from '@/components/ModeProvider';
 import { useToast } from '@/components/Toast';
@@ -12,6 +11,7 @@ import { fmt } from '@/lib/format';
 import { goalDueText, isGoalAccount, monthsGoalNote, useGoalProgress, useGoals } from '@/lib/goals';
 import { KEYS } from '@/lib/storage-keys';
 import { readStorageValue } from '@/lib/store-factory';
+import { tint } from '@/lib/tint';
 import type { Account, SavingsGoal, Scope } from '@/lib/types';
 
 // New goals take the next of these in turn; there is no colour to pick.
@@ -21,7 +21,6 @@ const COLORS = ['#00B956', '#3182F6', '#8B5CF6', '#FF8A1F', '#14B8A6', '#F472B6'
 const signed = (n: number) => `${n < 0 ? '−' : ''}${fmt(n)}`;
 
 export default function GoalsSettingsPage() {
-  const router = useRouter();
   const toast = useToast();
   const { mode } = useMode();
   const { goals, ready, add, upsert, remove, set } = useGoals();
@@ -86,19 +85,7 @@ export default function GoalsSettingsPage() {
 
   return (
     <>
-      <TopBar
-        title="목표 관리"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="목표 관리" back />
 
       {goals.length > 0 && (
         <section className="px-5 pb-3 pt-1">
@@ -119,7 +106,7 @@ export default function GoalsSettingsPage() {
             borderColor: 'var(--color-gray-300)',
             color: 'var(--color-text-2)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           + 목표 추가
@@ -168,7 +155,7 @@ function GoalRows({
           >
             <div
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
-              style={{ background: g.color ? `${g.color}1f` : 'var(--color-primary-soft)' }}
+              style={{ background: g.color ? tint(g.color) : 'var(--color-primary-soft)' }}
             >
               <IconDisplay value={g.emoji} size={18} color={color} />
             </div>
@@ -178,7 +165,7 @@ function GoalRows({
                 style={{
                   color: 'var(--color-text-1)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 {g.name}
@@ -195,7 +182,7 @@ function GoalRows({
               style={{
                 color: p.pct === null ? 'var(--color-text-3)' : color,
                 fontSize: 'var(--text-base)',
-                fontWeight: 800,
+                fontWeight: 700,
               }}
             >
               {p.pct === null ? '—' : `${p.pct}%`}
@@ -210,7 +197,7 @@ function GoalRows({
 const fieldLabel = {
   color: 'var(--color-text-2)',
   fontSize: 'var(--text-sm)',
-  fontWeight: 600,
+  fontWeight: 500,
 } as const;
 
 const inputStyle = {
@@ -238,7 +225,7 @@ function Chip({
         background: selected ? 'var(--color-text-1)' : 'var(--color-gray-100)',
         color: selected ? 'var(--color-card)' : 'var(--color-text-2)',
         fontSize: 'var(--text-xs)',
-        fontWeight: 700,
+        fontWeight: 600,
       }}
       aria-pressed={selected}
     >
@@ -282,7 +269,7 @@ function GoalEditor({
     <Sheet open onClose={onCancel} keep={draft !== goal}>
       <h2
         className="mb-4"
-        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
+        style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 700 }}
       >
         {isNew ? '새 목표' : '목표 편집'}
       </h2>
@@ -336,7 +323,7 @@ function GoalEditor({
                     background: sel ? 'var(--color-card)' : 'transparent',
                     color: sel ? 'var(--color-text-1)' : 'var(--color-text-3)',
                     fontSize: 'var(--text-xs)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   {label}
@@ -483,7 +470,7 @@ function EditorFooter({
         <div className="rounded-xl px-3.5 py-2.5" style={{ background: 'var(--color-gray-50)' }}>
           <p
             className="tnum"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
           >
             지금 {signed(p.current)}원 / {p.target === null ? '—' : `${fmt(p.target)}원`}
             {p.pct !== null && <span style={{ color: 'var(--color-text-3)' }}> · {p.pct}%</span>}
@@ -505,9 +492,9 @@ function EditorFooter({
             className="tap h-12 rounded-xl px-4"
             style={{
               background: 'var(--color-danger-soft)',
-              color: 'var(--color-danger)',
+              color: 'var(--color-danger-ink)',
               fontSize: 'var(--text-sm)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             삭제
@@ -521,7 +508,7 @@ function EditorFooter({
             background: 'var(--color-gray-100)',
             color: 'var(--color-text-1)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           취소
@@ -535,7 +522,7 @@ function EditorFooter({
             background: valid ? 'var(--color-primary)' : 'var(--color-gray-200)',
             color: valid ? '#fff' : 'var(--color-text-4)',
             fontSize: 'var(--text-sm)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           저장

@@ -201,7 +201,7 @@ export default function ListPage() {
               type="button"
               onClick={exitBulk}
               className="tap rounded-full px-3 py-2"
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
             >
               취소
             </button>
@@ -210,7 +210,11 @@ export default function ListPage() {
               type="button"
               onClick={() => setBulkMode(true)}
               className="tap rounded-full px-3 py-2"
-              style={{ color: 'var(--color-primary)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+              style={{
+                color: 'var(--color-primary-ink)',
+                fontSize: 'var(--text-sm)',
+                fontWeight: 600,
+              }}
             >
               선택
             </button>
@@ -236,7 +240,7 @@ export default function ListPage() {
             />
           </svg>
         </button>
-        <p style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}>
+        <p style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 600 }}>
           {fmtMonth(month)}
         </p>
         <button
@@ -259,28 +263,39 @@ export default function ListPage() {
       </section>
 
       {/* Summary */}
-      <section className="grid grid-cols-2 gap-3 px-5 py-3">
-        <div className="rounded-2xl p-3" style={{ background: 'var(--color-card)' }}>
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}>
-            지출
-          </p>
-          <Money
-            value={expense}
-            sign="negative"
-            className="mt-1 block"
-            style={{ color: 'var(--color-danger)', fontSize: 'var(--text-base)', fontWeight: 800 }}
-          />
-        </div>
-        <div className="rounded-2xl p-3" style={{ background: 'var(--color-card)' }}>
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}>
-            {mode === 'personal' ? '들어온 돈' : '수입'}
-          </p>
-          <Money
-            value={income}
-            sign="positive"
-            className="mt-1 block"
-            style={{ color: 'var(--color-primary)', fontSize: 'var(--text-base)', fontWeight: 800 }}
-          />
+      <section className="px-5 pb-2 pt-1">
+        <div
+          className="grid grid-cols-2 gap-3 rounded-2xl p-5"
+          style={{ background: 'var(--color-card)' }}
+        >
+          {(
+            [
+              [mode === 'personal' ? '쓴 돈' : '비용', expense],
+              [mode === 'personal' ? '들어온 돈' : '매출', income],
+            ] as const
+          ).map(([name, value]) => (
+            <div key={name} className="min-w-0">
+              <p
+                style={{
+                  color: 'var(--color-text-2)',
+                  fontSize: 'var(--text-sm)',
+                  fontWeight: 500,
+                }}
+              >
+                {name}
+              </p>
+              <Money
+                value={value}
+                sign="never"
+                className="mt-0.5 block truncate"
+                style={{
+                  color: 'var(--color-text-1)',
+                  fontSize: 'var(--text-lg)',
+                  fontWeight: 700,
+                }}
+              />
+            </div>
+          ))}
         </div>
       </section>
 
@@ -305,7 +320,7 @@ export default function ListPage() {
                 background: active ? 'var(--color-text-1)' : 'var(--color-card)',
                 color: active ? 'var(--color-card)' : 'var(--color-text-2)',
                 fontSize: 'var(--text-xs)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             >
               {label}
@@ -363,9 +378,7 @@ export default function ListPage() {
 
       {/* Day groups */}
       <section className="space-y-3 px-5 pb-24">
-        {groupedByDay.length === 0 && (
-          <EmptyState icon={Inbox} iconColor="#94A3B8" title="내역이 없어요" />
-        )}
+        {groupedByDay.length === 0 && <EmptyState icon={Inbox} title="내역이 없어요" />}
         {groupedByDay.map(([day, items]) => {
           const total = items.reduce((s, t) => s + (isExpense(t) ? Math.abs(t.amount) : 0), 0);
           return (
@@ -375,7 +388,7 @@ export default function ListPage() {
                   style={{
                     color: 'var(--color-text-2)',
                     fontSize: 'var(--text-xxs)',
-                    fontWeight: 700,
+                    fontWeight: 600,
                   }}
                 >
                   {fmtDay(items[0].date)}
@@ -436,7 +449,7 @@ export default function ListPage() {
                           style={{
                             color: 'var(--color-text-1)',
                             fontSize: 'var(--text-sm)',
-                            fontWeight: 600,
+                            fontWeight: 500,
                           }}
                         >
                           {t.merchant}
@@ -452,9 +465,9 @@ export default function ListPage() {
                         value={t.amount}
                         sign="auto"
                         style={{
-                          color: t.amount > 0 ? 'var(--color-primary)' : 'var(--color-text-1)',
+                          color: t.amount > 0 ? 'var(--color-primary-ink)' : 'var(--color-text-1)',
                           fontSize: 'var(--text-sm)',
-                          fontWeight: 700,
+                          fontWeight: 600,
                         }}
                       />
                     </button>
@@ -465,7 +478,6 @@ export default function ListPage() {
                       showTime
                       // Search results span months and years; the day header alone would mislead.
                       showDate={searching}
-                      borderBottom={i < items.length - 1}
                     />
                   ),
                 )}
@@ -494,7 +506,7 @@ export default function ListPage() {
                 background: 'var(--color-primary)',
                 color: '#fff',
                 fontSize: 'var(--text-sm)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             >
               카테고리 변경
@@ -505,9 +517,9 @@ export default function ListPage() {
               className="tap h-12 flex-1 rounded-xl"
               style={{
                 background: 'var(--color-danger-soft)',
-                color: 'var(--color-danger)',
+                color: 'var(--color-danger-ink)',
                 fontSize: 'var(--text-sm)',
-                fontWeight: 700,
+                fontWeight: 600,
               }}
             >
               {selected.size}건 삭제
@@ -520,7 +532,7 @@ export default function ListPage() {
         <Sheet open onClose={() => setBulkCatPicker(false)}>
           <h3
             className="mb-3"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 600 }}
           >
             카테고리 선택
           </h3>
@@ -538,7 +550,7 @@ export default function ListPage() {
                   style={{
                     color: 'var(--color-text-2)',
                     fontSize: 'var(--text-xxs)',
-                    fontWeight: 600,
+                    fontWeight: 500,
                   }}
                 >
                   {c.name}
@@ -554,7 +566,7 @@ export default function ListPage() {
               background: 'var(--color-gray-100)',
               color: 'var(--color-text-1)',
               fontSize: 'var(--text-sm)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             취소

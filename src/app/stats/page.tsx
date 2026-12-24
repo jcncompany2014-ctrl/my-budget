@@ -1,16 +1,8 @@
 'use client';
 
-import {
-  CalendarDays,
-  Check,
-  ChevronRight,
-  Lightbulb,
-  TrendingDown,
-  TrendingUp,
-} from 'lucide-react';
+import { CalendarDays, Check, ChevronRight, TrendingDown, TrendingUp } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
-import CategoryDonut from '@/components/CategoryDonut';
 import CategoryIcon from '@/components/icons/CategoryIcon';
 import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import LineChart from '@/components/LineChart';
@@ -19,6 +11,8 @@ import Money from '@/components/Money';
 import PaceChart from '@/components/PaceChart';
 import { SkeletonHome } from '@/components/Skeleton';
 import TopBar from '@/components/TopBar';
+import CardTitle from '@/components/ui/CardTitle';
+import Hero from '@/components/ui/Hero';
 import { FIXED_CATS as BIZ_FIXED_CATS } from '@/lib/biz-pnl';
 import { isThinMonth } from '@/lib/budgets';
 import { CATEGORIES } from '@/lib/categories';
@@ -43,6 +37,9 @@ import type { Transaction } from '@/lib/types';
 
 type Period = 'month' | 'week';
 
+/** Categories shown before '더 보기'. */
+const FIRST_CATS = 6;
+
 // Categories that are fixed costs whatever the recurring flag says. The business
 // set is the P&L's own, so 고정비 here and on the 손익 screen agree.
 const PERSONAL_FIXED_CATS: ReadonlySet<string> = new Set([
@@ -53,19 +50,12 @@ const PERSONAL_FIXED_CATS: ReadonlySet<string> = new Set([
   'loan_principal',
 ]);
 
-const label11 = {
-  color: 'var(--color-text-3)',
-  fontSize: 11,
-  fontWeight: 800,
-  letterSpacing: '0.04em',
-} as const;
-
 export default function StatsPage() {
   const { tx: allTx, ready } = useAllTransactions();
   const { mode } = useMode();
   const { items: recurringItems } = useRecurring();
   const [period, setPeriod] = useState<Period>('month');
-  const [activeCat, setActiveCat] = useState<number | null>(null);
+  const [allCats, setAllCats] = useState(false);
   // A string, not a Date: everything below is recomputed when the day turns, not every render.
   const today = todayKey();
   const ym = today.slice(0, 7);
@@ -146,7 +136,7 @@ export default function StatsPage() {
                 type="button"
                 onClick={() => {
                   setPeriod(k);
-                  setActiveCat(null);
+                  setAllCats(false);
                 }}
                 className="tap flex-1 rounded-full py-2"
                 style={{
@@ -154,7 +144,7 @@ export default function StatsPage() {
                   color: active ? 'var(--color-text-1)' : 'var(--color-text-3)',
                   boxShadow: active ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 {text}
@@ -164,204 +154,154 @@ export default function StatsPage() {
         </div>
       </section>
 
-      {/* Spending pace — month-to-date vs last month at the same day */}
-      {period === 'month' && pace.thisToDate + pace.lastTotal > 0 && (
-        <section className="px-5 pb-3">
-          <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
-            <div className="mb-2 flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p style={label11}>{business ? '비용 페이스' : '소비 페이스'}</p>
-                <p
-                  className="mt-1"
-                  style={{
-                    color: 'var(--color-text-1)',
-                    fontSize: 15,
-                    fontWeight: 800,
-                    letterSpacing: '-0.02em',
-                    lineHeight: 1.35,
-                  }}
-                >
-                  {pace.deltaPct === null || thinPace ? (
-                    <>
-                      이번 달 <span className="tnum">{fmt(pace.thisToDate)}원</span>
-                    </>
-                  ) : (
-                    <>
-                      지난 달 이맘때보다{' '}
-                      <span className="tnum">
-                        {fmt(Math.abs(pace.diff))}원 {pace.diff <= 0 ? '적게' : '많이'}
-                      </span>
-                    </>
-                  )}
-                </p>
-                <p
-                  className="tnum mt-0.5"
-                  style={{ color: 'var(--color-text-3)', fontSize: 11, fontWeight: 600 }}
-                >
-                  {thinPace
-                    ? `${recordedDays}/${pace.today}일 기록`
-                    : `이 페이스면 월말 약 ${fmtShort(pace.projection)}원`}
-                  {pace.lastTotal > 0 && ` · 지난 달 ${fmtShort(pace.lastTotal)}원`}
-                </p>
-              </div>
-              {pace.deltaPct !== null && !thinPace && (
-                <span
-                  className="tnum shrink-0 rounded-full px-2.5 py-1"
-                  style={{
-                    background: 'var(--color-gray-100)',
-                    color: 'var(--color-text-2)',
-                    fontSize: 12,
-                    fontWeight: 800,
-                  }}
-                >
-                  {pace.deltaPct > 0 ? '+' : ''}
-                  {pace.deltaPct}%
-                </span>
+      {/* The period's total and, for the month, how it is going against the last one. */}
+      <Hero
+        label={`${periodWord} ${spendWord}`}
+        tag={
+          period === 'month' && pace.deltaPct !== null && !thinPace
+            ? `지난달 대비 ${pace.deltaPct > 0 ? '+' : ''}${pace.deltaPct}%`
+            : undefined
+        }
+        value={fmt(period === 'month' ? pace.thisToDate : total)}
+        sub={
+          period === 'week' ? undefined : thinPace ? (
+            `${pace.today}일 중 ${recordedDays}일만 기록됐어요`
+          ) : (
+            <>
+              {pace.deltaPct !== null && (
+                <>
+                  지난달 이맘때보다 {fmtShort(Math.abs(pace.diff))}
+                  {Math.abs(pace.diff) < 10_000 ? '원' : ''} {pace.diff <= 0 ? '덜' : '더'} 썼어요 ·{' '}
+                </>
               )}
-            </div>
+              이대로면 월말 {fmtShort(pace.projection)}
+            </>
+          )
+        }
+      >
+        {period === 'month' && pace.thisToDate + pace.lastTotal > 0 && (
+          <div className="mt-4">
             <PaceChart thisCum={pace.thisCum} lastCum={pace.lastCum} daysThis={pace.daysThis} />
-            <div className="mt-1 flex items-center justify-center gap-4">
-              <span style={{ color: 'var(--color-text-3)', fontSize: 10, fontWeight: 600 }}>
-                <span style={{ color: 'var(--color-primary)', fontWeight: 800 }}>●</span> 이번 달
-              </span>
-              <span style={{ color: 'var(--color-text-3)', fontSize: 10, fontWeight: 600 }}>
-                <span style={{ color: 'var(--color-gray-300)', fontWeight: 800 }}>●</span> 지난 달
-              </span>
+            <div
+              className="tnum mt-2 flex justify-center gap-4"
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}
+            >
+              <Key color="var(--color-primary)">이번 달</Key>
+              <Key color="var(--color-gray-300)">
+                지난달{pace.lastTotal > 0 ? ` ${fmtShort(pace.lastTotal)}` : ''}
+              </Key>
             </div>
+          </div>
+        )}
+      </Hero>
+
+      {/* Where it went — one hue, longest bar first: length carries the amount. */}
+      {total > 0 && (
+        <section className="px-5 pb-3">
+          <div className="rounded-2xl pb-2 pt-5" style={{ background: 'var(--color-card)' }}>
+            <div className="px-5">
+              <CardTitle className="mb-1">어디에 썼나</CardTitle>
+            </div>
+            {(allCats ? cats : cats.slice(0, FIRST_CATS)).map((c) => (
+              <Link
+                key={c.cat}
+                href="/search"
+                onClick={() =>
+                  presetSearch({
+                    cat: c.cat,
+                    ...(period === 'month' ? monthRange() : { datePreset: '7d' as const }),
+                  })
+                }
+                className="tap flex items-center gap-3 px-5 py-2.5"
+              >
+                <CategoryIcon catId={c.cat} size={40} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-baseline justify-between gap-2">
+                    <span
+                      className="truncate"
+                      style={{
+                        color: 'var(--color-text-1)',
+                        fontSize: 'var(--text-base)',
+                        fontWeight: 500,
+                      }}
+                    >
+                      {CATEGORIES[c.cat]?.name ?? '기타'}
+                    </span>
+                    <Money
+                      value={c.value}
+                      sign="never"
+                      style={{
+                        color: 'var(--color-text-1)',
+                        fontSize: 'var(--text-base)',
+                        fontWeight: 600,
+                      }}
+                    />
+                  </span>
+                  <span className="mt-1.5 flex items-center gap-2.5">
+                    <span
+                      className="h-1.5 flex-1 overflow-hidden rounded-full"
+                      style={{ background: 'var(--color-gray-150)' }}
+                    >
+                      <span
+                        className="block h-full rounded-full"
+                        style={{
+                          // Against the largest one, so small ones can still be told apart.
+                          width: `${Math.max(1, (c.value / cats[0].value) * 100)}%`,
+                          background: 'var(--color-primary)',
+                        }}
+                      />
+                    </span>
+                    <span
+                      className="tnum w-8 shrink-0 text-right"
+                      style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+                    >
+                      {Math.round((c.value / total) * 100)}%
+                    </span>
+                  </span>
+                </span>
+              </Link>
+            ))}
+            {!allCats && cats.length > FIRST_CATS && (
+              <button
+                type="button"
+                onClick={() => setAllCats(true)}
+                className="tap h-11 w-full"
+                style={{
+                  color: 'var(--color-text-3)',
+                  fontSize: 'var(--text-sm)',
+                  fontWeight: 500,
+                }}
+              >
+                {cats.length - FIRST_CATS}개 더 보기
+              </button>
+            )}
           </div>
         </section>
       )}
 
-      {/* Categories — the donut and its list in one card */}
-      <section className="px-5 pb-3">
-        <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
-          <p style={label11}>카테고리 · {periodWord}</p>
-          {total === 0 ? (
-            <p
-              className="mt-2"
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)' }}
-            >
-              {periodWord} {spendWord}이 없어요
-            </p>
-          ) : (
-            <>
-              <div className="flex justify-center pb-2 pt-3">
-                <CategoryDonut
-                  data={cats.map((c) => ({
-                    catId: c.cat,
-                    name: CATEGORIES[c.cat]?.name ?? '기타',
-                    color: CATEGORIES[c.cat]?.color ?? '#94A3B8',
-                    value: c.value,
-                  }))}
-                  total={total}
-                  size={176}
-                  thickness={22}
-                  label={`${periodWord} ${spendWord}`}
-                  active={activeCat}
-                  onActiveChange={setActiveCat}
-                />
-              </div>
-              <div className="-mx-4">
-                {cats.map((c, i) => {
-                  const pct = Math.round((c.value / total) * 100);
-                  const color = CATEGORIES[c.cat]?.color ?? '#94A3B8';
-                  return (
-                    <Link
-                      key={c.cat}
-                      href="/search"
-                      onClick={() =>
-                        presetSearch({
-                          cat: c.cat,
-                          ...(period === 'month' ? monthRange() : { datePreset: '7d' as const }),
-                        })
-                      }
-                      className="tap flex items-center gap-3 px-4 py-2.5"
-                      style={{
-                        background: activeCat === i ? 'var(--color-gray-50)' : 'transparent',
-                        opacity: activeCat !== null && activeCat !== i ? 0.55 : 1,
-                      }}
-                    >
-                      <CategoryIcon catId={c.cat} size={32} />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <p
-                            className="truncate"
-                            style={{
-                              color: 'var(--color-text-1)',
-                              fontSize: 'var(--text-sm)',
-                              fontWeight: 600,
-                            }}
-                          >
-                            {CATEGORIES[c.cat]?.name ?? '기타'}
-                          </p>
-                          <Money
-                            value={c.value}
-                            sign="never"
-                            style={{
-                              color: 'var(--color-text-1)',
-                              fontSize: 'var(--text-sm)',
-                              fontWeight: 700,
-                            }}
-                          />
-                        </div>
-                        <div className="mt-1 flex items-center gap-2">
-                          <div
-                            className="relative h-1.5 flex-1 overflow-hidden rounded-full"
-                            style={{ background: 'var(--color-gray-150)' }}
-                          >
-                            <div
-                              className="absolute inset-y-0 left-0 rounded-full"
-                              style={{ width: `${pct}%`, background: color }}
-                            />
-                          </div>
-                          <span
-                            className="tnum text-right"
-                            style={{
-                              color: 'var(--color-text-3)',
-                              fontSize: 'var(--text-xxs)',
-                              minWidth: 32,
-                            }}
-                          >
-                            {pct}%
-                          </span>
-                        </div>
-                      </div>
-                    </Link>
-                  );
-                })}
-              </div>
-            </>
-          )}
-        </div>
-      </section>
-
       {/* Fixed vs variable */}
       {period === 'month' && fixedVar.fixed + fixedVar.variable > 0 && (
         <section className="px-5 pb-3">
-          <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
-            <p style={label11}>{business ? '고정비 vs 변동비' : '고정 지출 vs 변동 지출'}</p>
-            <div
-              className="mt-3 flex h-2.5 overflow-hidden rounded-full"
-              style={{ background: 'var(--color-gray-150)' }}
-            >
+          <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
+            <CardTitle className="mb-0">고정 · 변동</CardTitle>
+            <div className="mt-3 flex h-2.5 gap-0.5 overflow-hidden rounded-full">
               <div
                 style={{
                   width: `${(fixedVar.fixed / (fixedVar.fixed + fixedVar.variable)) * 100}%`,
-                  background: '#8B5CF6',
-                  transition: 'width 700ms cubic-bezier(0.16, 1, 0.3, 1)',
+                  background: 'var(--color-primary)',
                 }}
               />
-              <div style={{ flex: 1, background: 'var(--color-primary)' }} />
+              <div style={{ flex: 1, background: 'var(--color-gray-300)' }} />
             </div>
             <div className="mt-3 grid grid-cols-2 gap-3">
               <SplitStat
-                color="#8B5CF6"
+                color="var(--color-primary)"
                 label="고정"
                 value={fixedVar.fixed}
                 pct={fixedVar.fixed / (fixedVar.fixed + fixedVar.variable)}
               />
               <SplitStat
-                color="var(--color-primary)"
+                color="var(--color-gray-300)"
                 label="변동"
                 value={fixedVar.variable}
                 pct={fixedVar.variable / (fixedVar.fixed + fixedVar.variable)}
@@ -375,8 +315,8 @@ export default function StatsPage() {
       {/* Anomalies */}
       {anomalies.length > 0 && (
         <section className="px-5 pb-3">
-          <div className="rounded-2xl px-4 py-3" style={{ background: 'var(--color-card)' }}>
-            <p style={label11}>평소보다 많은 카테고리</p>
+          <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
+            <CardTitle className="mb-0">평소보다 많이 쓴 곳</CardTitle>
             <div className="mt-2 space-y-1">
               {anomalies.map((a) => (
                 <div key={a.cat} className="flex items-center gap-2">
@@ -385,12 +325,12 @@ export default function StatsPage() {
                     className="flex-1"
                     style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xs)' }}
                   >
-                    <span style={{ fontWeight: 700 }}>{CATEGORIES[a.cat]?.name ?? a.cat}</span>{' '}
+                    <span style={{ fontWeight: 600 }}>{CATEGORIES[a.cat]?.name ?? a.cat}</span>{' '}
                     <span className="tnum" style={{ color: 'var(--color-text-3)' }}>
                       평소 {fmtShort(a.avg)}원
                     </span>
                   </span>
-                  <span className="tnum" style={{ fontSize: 'var(--text-xs)', fontWeight: 700 }}>
+                  <span className="tnum" style={{ fontSize: 'var(--text-xs)', fontWeight: 600 }}>
                     +{a.deltaPct}%
                   </span>
                 </div>
@@ -402,10 +342,8 @@ export default function StatsPage() {
 
       {/* Weekly — Monday-start weeks */}
       <section className="px-5 pb-3">
-        <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
-          <p className="mb-3" style={label11}>
-            주간 {spendWord}
-          </p>
+        <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
+          <CardTitle>주간 {spendWord}</CardTitle>
           <div className="flex items-end justify-between gap-2">
             {agg.weeks.map((w, i) => {
               const isThis = i === agg.weeks.length - 1;
@@ -421,15 +359,19 @@ export default function StatsPage() {
                   />
                   <span
                     className="tnum"
-                    style={{ color: 'var(--color-text-3)', fontSize: 9, fontWeight: 600 }}
+                    style={{
+                      color: 'var(--color-text-3)',
+                      fontSize: 'var(--text-xxs)',
+                      fontWeight: 500,
+                    }}
                   >
                     {w.expense > 0 ? `${fmtShort(w.expense)}` : '−'}
                   </span>
                   <span
                     style={{
-                      color: isThis ? 'var(--color-primary)' : 'var(--color-text-3)',
-                      fontSize: 9,
-                      fontWeight: 700,
+                      color: isThis ? 'var(--color-text-1)' : 'var(--color-text-3)',
+                      fontSize: 'var(--text-xxs)',
+                      fontWeight: 600,
                     }}
                   >
                     {w.label}
@@ -443,17 +385,15 @@ export default function StatsPage() {
 
       {/* 6-month trend line */}
       <section className="px-5 pb-3">
-        <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
-          <p className="mb-3" style={label11}>
-            6개월
-          </p>
+        <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
+          <CardTitle>6개월</CardTitle>
           <LineChart
             labels={agg.months.map((m) => m.label)}
             series={[
               {
                 label: spendWord,
                 values: agg.months.map((m) => m.expense),
-                color: 'var(--color-danger)',
+                color: 'var(--color-gray-500)',
               },
               {
                 label: business ? '매출' : '들어온 돈',
@@ -463,14 +403,12 @@ export default function StatsPage() {
             ]}
             height={140}
           />
-          <div className="mt-2 flex items-center justify-center gap-4">
-            <span style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}>
-              <span style={{ color: 'var(--color-danger)', fontWeight: 700 }}>●</span> {spendWord}
-            </span>
-            <span style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}>
-              <span style={{ color: 'var(--color-primary)', fontWeight: 700 }}>●</span>{' '}
-              {business ? '매출' : '들어온 돈 (보수 포함)'}
-            </span>
+          <div
+            className="mt-2 flex justify-center gap-4"
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}
+          >
+            <Key color="var(--color-gray-500)">{spendWord}</Key>
+            <Key color="var(--color-primary)">{business ? '매출' : '들어온 돈 (보수 포함)'}</Key>
           </div>
         </div>
       </section>
@@ -478,11 +416,8 @@ export default function StatsPage() {
       {/* Spending patterns (90일) */}
       {patterns.length > 0 && (
         <section className="px-5 pb-3">
-          <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
-            <div className="mb-2.5 flex items-center gap-1.5">
-              <Lightbulb size={14} strokeWidth={2.4} color="var(--color-text-3)" />
-              <p style={label11}>{business ? '비용 패턴' : '소비 패턴'} · 최근 90일</p>
-            </div>
+          <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
+            <CardTitle right="최근 90일">{business ? '비용 패턴' : '소비 패턴'}</CardTitle>
             <div className="space-y-2.5">
               {patterns.map((p) => (
                 <PatternRow key={patternKey(p)} p={p} spendWord={spendWord} />
@@ -496,6 +431,16 @@ export default function StatsPage() {
 
       <ReportsCard business={business} />
     </>
+  );
+}
+
+/** One legend entry: the mark carries the colour, the words stay in ink. */
+function Key({ color, children }: { color: string; children: React.ReactNode }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <span aria-hidden className="h-2 w-2 rounded-full" style={{ background: color }} />
+      {children}
+    </span>
   );
 }
 
@@ -513,20 +458,17 @@ function ReportsCard({ business }: { business: boolean }) {
   return (
     <section className="px-5 pb-10">
       <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
-        <p className="px-4 pt-4" style={label11}>
-          리포트
-        </p>
+        <div className="px-5 pt-5">
+          <CardTitle className="mb-1">리포트</CardTitle>
+        </div>
         {rows.map((r, i) => (
           <Link
             key={r.href}
             href={r.href}
-            className="tap flex items-center justify-between gap-2 px-4 py-3"
-            style={{
-              borderBottom: i < rows.length - 1 ? '1px solid var(--color-divider)' : 'none',
-            }}
+            className="tap flex items-center justify-between gap-2 px-5 py-3"
           >
             <span
-              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
             >
               {r.label}
             </span>
@@ -580,10 +522,12 @@ function CheckCard() {
           )}
         </span>
         <div className="min-w-0 flex-1">
-          <p style={label11}>돈 점검</p>
+          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}>
+            돈 점검
+          </p>
           <p
             className="tnum truncate"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
           >
             {monthLabel(ym, now)} ·{' '}
             {doneAt ? `${doneAt.getMonth() + 1}월 ${doneAt.getDate()}일 끝` : '아직이에요'}
@@ -621,7 +565,7 @@ function SplitStat({
             background: color,
           }}
         />
-        <span style={{ color: 'var(--color-text-2)', fontSize: 12, fontWeight: 700 }}>
+        <span style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}>
           {label} <span className="tnum">{Math.round(pct * 100)}%</span>
         </span>
       </div>
@@ -629,8 +573,8 @@ function SplitStat({
         className="tnum mt-0.5"
         style={{
           color: 'var(--color-text-1)',
-          fontSize: 15,
-          fontWeight: 800,
+          fontSize: 'var(--text-base)',
+          fontWeight: 700,
           letterSpacing: '-0.02em',
         }}
       >
@@ -647,7 +591,7 @@ function patternKey(p: SpendingPattern): string {
 }
 
 function PatternRow({ p, spendWord }: { p: SpendingPattern; spendWord: string }) {
-  const strong = { color: 'var(--color-text-1)', fontWeight: 800 } as const;
+  const strong = { color: 'var(--color-text-1)', fontWeight: 700 } as const;
   let icon: React.ReactNode;
   let body: React.ReactNode;
 
@@ -713,7 +657,7 @@ function PatternRow({ p, spendWord }: { p: SpendingPattern; spendWord: string })
       {icon}
       <p
         className="leading-snug"
-        style={{ color: 'var(--color-text-2)', fontSize: 13, fontWeight: 600 }}
+        style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
       >
         {body}
       </p>
@@ -741,25 +685,22 @@ function TopMerchants({ expenses }: { expenses: readonly Transaction[] }) {
   return (
     <section className="px-5 pb-3">
       <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
-        <p className="px-4 pt-4" style={label11}>
-          많이 쓴 곳
-        </p>
+        <div className="px-5 pt-5">
+          <CardTitle className="mb-1">많이 쓴 곳</CardTitle>
+        </div>
         {list.map((m, i) => (
           <Link
             key={m.merchant}
             href={`/merchant?name=${encodeURIComponent(m.merchant.trim())}`}
-            className="tap flex items-center justify-between gap-2 px-4 py-3"
-            style={{
-              borderBottom: i < list.length - 1 ? '1px solid var(--color-divider)' : 'none',
-            }}
+            className="tap flex items-center justify-between gap-2 px-5 py-3"
           >
             <div className="flex min-w-0 items-center gap-3">
               <span
                 className="tnum w-3 shrink-0 text-center"
                 style={{
-                  color: i === 0 ? 'var(--color-primary)' : 'var(--color-text-3)',
+                  color: 'var(--color-text-3)',
                   fontSize: 'var(--text-xs)',
-                  fontWeight: 800,
+                  fontWeight: 700,
                 }}
               >
                 {i + 1}
@@ -770,7 +711,7 @@ function TopMerchants({ expenses }: { expenses: readonly Transaction[] }) {
                 style={{
                   color: 'var(--color-text-1)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 600,
+                  fontWeight: 500,
                 }}
               >
                 {m.merchant}
@@ -783,7 +724,7 @@ function TopMerchants({ expenses }: { expenses: readonly Transaction[] }) {
                 style={{
                   color: 'var(--color-text-1)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               />
               <ChevronRight size={16} strokeWidth={2.4} color="var(--color-text-4)" />

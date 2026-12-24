@@ -35,7 +35,7 @@ export default function InboxPrompt() {
         >
           <span
             className="min-w-0 truncate"
-            style={{ color: 'var(--color-text-1)', fontSize: 13.5, fontWeight: 700 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
           >
             {[cards.length > 1 ? `새 카드 ${cards.length - 1}장 더` : null, ...unread]
               .filter(Boolean)

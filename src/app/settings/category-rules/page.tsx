@@ -1,7 +1,6 @@
 'use client';
 
 import { X } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import CategoryIcon from '@/components/icons/CategoryIcon';
 import { useMode } from '@/components/ModeProvider';
@@ -23,7 +22,7 @@ const inputStyle = {
   background: 'var(--color-gray-100)',
   color: 'var(--color-text-1)',
   fontSize: 'var(--text-sm)',
-  fontWeight: 600,
+  fontWeight: 500,
 } as const;
 
 /**
@@ -32,7 +31,6 @@ const inputStyle = {
  * makes); the whole-name rule wins when both fit.
  */
 export default function CategoryRulesPage() {
-  const router = useRouter();
   const toast = useToast();
   const { mode } = useMode();
   const { items, ready, set, update } = useCategoryRules();
@@ -100,19 +98,7 @@ export default function CategoryRulesPage() {
 
   return (
     <>
-      <TopBar
-        title="자동 분류 규칙"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="자동 분류 규칙" back />
 
       <section className="px-5 pb-3 pt-1">
         <div className="space-y-2 rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
@@ -150,7 +136,7 @@ export default function CategoryRulesPage() {
               background: matchInput.trim() ? 'var(--color-primary)' : 'var(--color-gray-200)',
               color: matchInput.trim() ? '#fff' : 'var(--color-text-4)',
               fontSize: 'var(--text-sm)',
-              fontWeight: 700,
+              fontWeight: 600,
             }}
           >
             규칙 넣기
@@ -206,7 +192,7 @@ function MatchToggle({
         background: exact ? 'var(--color-text-1)' : 'var(--color-gray-100)',
         color: exact ? 'var(--color-card)' : 'var(--color-text-2)',
         fontSize: 'var(--text-xs)',
-        fontWeight: 700,
+        fontWeight: 600,
       }}
       aria-pressed={exact}
     >

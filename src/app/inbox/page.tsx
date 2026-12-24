@@ -2,7 +2,6 @@
 
 import {
   AlertCircle,
-  ArrowLeft,
   Ban,
   BellRing,
   Briefcase,
@@ -55,17 +54,21 @@ const STATUS_META: Record<
   InboxLogEntry['status'],
   { label: string; color: string; Icon: typeof Inbox }
 > = {
-  added: { label: '기록됨', color: 'var(--color-primary)', Icon: BellRing },
-  duplicate: { label: '이미 있는 거래라 건너뜀', color: '#8B95A1', Icon: CopyX },
-  cancelled: { label: '승인취소 → 기존 거래 삭제', color: '#F59E0B', Icon: Undo2 },
-  refund: { label: '취소할 거래가 없어 환불로 기록', color: '#3182F6', Icon: RotateCcw },
-  unparsed: { label: '못 읽은 알림', color: 'var(--color-danger)', Icon: AlertCircle },
-  skipped: { label: '기록 안 함', color: '#8B95A1', Icon: Ban },
+  added: { label: '기록됨', color: 'var(--color-primary-ink)', Icon: BellRing },
+  duplicate: { label: '이미 있는 거래라 건너뜀', color: 'var(--color-text-3)', Icon: CopyX },
+  cancelled: { label: '승인취소 → 기존 거래 삭제', color: 'var(--color-text-2)', Icon: Undo2 },
+  refund: {
+    label: '취소할 거래가 없어 환불로 기록',
+    color: 'var(--color-text-2)',
+    Icon: RotateCcw,
+  },
+  unparsed: { label: '못 읽은 알림', color: 'var(--color-danger-ink)', Icon: AlertCircle },
+  skipped: { label: '기록 안 함', color: 'var(--color-text-3)', Icon: Ban },
 };
 /** A card's bill announcement: no row, but the card now knows its amount and day. */
 const BILL_META = {
   label: '카드 결제예정 반영',
-  color: 'var(--color-primary)',
+  color: 'var(--color-primary-ink)',
   Icon: CalendarClock,
 };
 
@@ -232,17 +235,7 @@ export default function InboxPage() {
   return (
     <>
       <TopBar
-        left={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            aria-label="뒤로"
-            className="tap -ml-2 flex h-10 w-10 items-center justify-center rounded-full"
-            style={{ color: 'var(--color-text-1)' }}
-          >
-            <ArrowLeft size={22} strokeWidth={2.4} />
-          </button>
-        }
+        back
         title="자동 기록 내역"
         right={
           <>
@@ -287,19 +280,33 @@ export default function InboxPage() {
             style={{ background: 'var(--color-card)' }}
           >
             <div>
-              <p style={{ color: 'var(--color-text-3)', fontSize: 11.5, fontWeight: 700 }}>
+              <p
+                style={{
+                  color: 'var(--color-text-3)',
+                  fontSize: 'var(--text-xxs)',
+                  fontWeight: 600,
+                }}
+              >
                 이번 달 자동 기록
               </p>
               <p
                 className="tnum mt-0.5"
-                style={{ color: 'var(--color-text-1)', fontSize: 20, fontWeight: 800 }}
+                style={{
+                  color: 'var(--color-text-1)',
+                  fontSize: 'var(--text-xl)',
+                  fontWeight: 700,
+                }}
               >
                 {month.count}건
               </p>
             </div>
             <Money
               value={month.spent}
-              style={{ color: 'var(--color-text-2)', fontSize: 15, fontWeight: 800 }}
+              style={{
+                color: 'var(--color-text-2)',
+                fontSize: 'var(--text-base)',
+                fontWeight: 700,
+              }}
             />
           </div>
         </section>
@@ -317,7 +324,6 @@ export default function InboxPage() {
         <section className="px-5">
           <EmptyState
             icon={key ? Inbox : BellRing}
-            iconColor={key ? 'var(--color-primary)' : '#2E3561'}
             title={key ? '들어온 알림이 없어요' : '자동 기록이 꺼져 있어요'}
           />
         </section>
@@ -326,7 +332,7 @@ export default function InboxPage() {
           <section key={g.key} className="px-5 pb-3">
             <h2
               className="mb-1.5 px-1"
-              style={{ color: 'var(--color-text-3)', fontSize: 12, fontWeight: 700 }}
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
             >
               {dayLabel(g.key)}
             </h2>
@@ -358,7 +364,7 @@ export default function InboxPage() {
       {log.length > 0 && (
         <p
           className="px-5 pb-12 pt-1 text-center"
-          style={{ color: 'var(--color-text-4)', fontSize: 11 }}
+          style={{ color: 'var(--color-text-4)', fontSize: 'var(--text-xxs)' }}
         >
           최근 100건 보관
         </p>
@@ -421,7 +427,7 @@ function AmountSheet({
         style={{
           background: 'var(--color-gray-50)',
           color: 'var(--color-text-2)',
-          fontSize: 11.5,
+          fontSize: 'var(--text-xxs)',
           lineHeight: 1.5,
         }}
       >
@@ -441,10 +447,10 @@ function AmountSheet({
           // biome-ignore lint/a11y/noAutofocus: the sheet opens to type an amount
           autoFocus
           className="tnum h-14 w-full min-w-0 bg-transparent outline-none"
-          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 800 }}
+          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 700 }}
         />
         <span
-          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-base)', fontWeight: 700 }}
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-base)', fontWeight: 600 }}
         >
           원
         </span>
@@ -457,8 +463,8 @@ function AmountSheet({
         style={{
           background: 'var(--color-primary)',
           color: '#fff',
-          fontSize: 15,
-          fontWeight: 800,
+          fontSize: 'var(--text-base)',
+          fontWeight: 700,
           opacity: amount > 0 ? 1 : 0.4,
         }}
       >
@@ -590,13 +596,17 @@ function LogRow({
           <span className="min-w-0 flex-1">
             <span
               className="block truncate"
-              style={{ color: 'var(--color-text-1)', fontSize: 14.5, fontWeight: 700 }}
+              style={{
+                color: 'var(--color-text-1)',
+                fontSize: 'var(--text-base)',
+                fontWeight: 600,
+              }}
             >
               {title}
             </span>
             <span
               className="block truncate"
-              style={{ color: 'var(--color-text-3)', fontSize: 11.5 }}
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
             >
               {sub}
             </span>
@@ -607,9 +617,9 @@ function LogRow({
             value={tx.amount}
             sign={tx.amount > 0 ? 'positive' : 'negative'}
             style={{
-              color: tx.amount > 0 ? 'var(--color-primary)' : 'var(--color-text-1)',
-              fontSize: 14.5,
-              fontWeight: 800,
+              color: tx.amount > 0 ? 'var(--color-primary-ink)' : 'var(--color-text-1)',
+              fontSize: 'var(--text-base)',
+              fontWeight: 700,
             }}
           />
         ) : (
@@ -622,9 +632,9 @@ function LogRow({
               className="tap shrink-0 rounded-full px-3 py-1.5"
               style={{
                 background: a.primary ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
-                color: a.primary ? 'var(--color-primary)' : 'var(--color-text-3)',
-                fontSize: 12,
-                fontWeight: 800,
+                color: a.primary ? 'var(--color-primary-ink)' : 'var(--color-text-3)',
+                fontSize: 'var(--text-xs)',
+                fontWeight: 700,
                 opacity: a.busy ? 0.4 : 1,
               }}
             >
@@ -640,7 +650,7 @@ function LogRow({
           style={{
             background: 'var(--color-gray-50)',
             color: 'var(--color-text-2)',
-            fontSize: 11.5,
+            fontSize: 'var(--text-xxs)',
             lineHeight: 1.5,
             fontFamily: 'inherit',
           }}
@@ -666,9 +676,9 @@ function FixChips({ tx, fix }: { tx: Transaction; fix: Fix }) {
   };
   const chip = (on: boolean) => ({
     background: on ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
-    color: on ? 'var(--color-primary)' : 'var(--color-text-2)',
-    fontSize: 12,
-    fontWeight: 800,
+    color: on ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+    fontSize: 'var(--text-xs)',
+    fontWeight: 700,
   });
 
   return (

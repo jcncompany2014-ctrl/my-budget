@@ -6,6 +6,8 @@ import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import { useMode } from '@/components/ModeProvider';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
+import CardTitle from '@/components/ui/CardTitle';
+import Hero from '@/components/ui/Hero';
 import Sheet from '@/components/ui/Sheet';
 import { fmt, fmtShort } from '@/lib/format';
 import {
@@ -23,7 +25,7 @@ import { useAllTransactions } from '@/lib/storage';
 import type { Hold, Transaction } from '@/lib/types';
 
 /** '35만' from 10,000 up, '9,900원' below. */
-const won = (n: number) => (Math.abs(n) >= 10_000 ? fmtShort(n) : `${fmt(n)}원`);
+const _won = (n: number) => (Math.abs(n) >= 10_000 ? fmtShort(n) : `${fmt(n)}원`);
 
 const stamp = (iso: string) => {
   const d = new Date(iso);
@@ -38,7 +40,7 @@ function LedgerTag({ hold }: { hold: Hold }) {
   if (!label) return null;
   return (
     <span
-      className="ml-1.5 rounded px-1 align-middle text-[10px] font-bold"
+      className="ml-1.5 rounded px-1 align-middle text-xxs font-semibold"
       style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-3)' }}
     >
       {label}
@@ -158,35 +160,13 @@ export default function HoldsPage() {
 
   return (
     <>
-      <TopBar
-        title="보류함"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2 text-sm font-semibold"
-            style={{ color: 'var(--color-text-3)' }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="보류함" back />
 
-      <section className="px-5 pb-3 pt-1">
-        <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
-          <p className="text-xs font-medium" style={{ color: 'var(--color-text-3)' }}>
-            올해 참은 돈
-          </p>
-          <p className="tnum mt-1 text-2xl font-extrabold" style={{ color: 'var(--color-text-1)' }}>
-            {won(saved.total)}
-            {saved.count > 0 && (
-              <span className="ml-1.5 text-sm font-bold" style={{ color: 'var(--color-text-3)' }}>
-                · {saved.count}건
-              </span>
-            )}
-          </p>
-        </div>
-      </section>
+      <Hero
+        label="올해 참은 돈"
+        tag={saved.count > 0 ? `${saved.count}건` : undefined}
+        value={fmt(saved.total)}
+      />
 
       {open.length > 0 && (
         <section className="space-y-2 px-5 pb-3">
@@ -203,22 +183,22 @@ export default function HoldsPage() {
                 <MerchantAvatar merchant={h.name} catId={h.cat ?? 'etc'} size={40} />
                 <div className="min-w-0 flex-1">
                   <p
-                    className="truncate text-[15px] font-semibold"
+                    className="truncate text-base font-medium"
                     style={{ color: 'var(--color-text-1)' }}
                   >
                     {h.name || '이름 없음'}
                     <LedgerTag hold={h} />
                   </p>
                   <p
-                    className="tnum truncate text-[11px] font-semibold"
-                    style={{ color: left > 0 ? 'var(--color-text-3)' : 'var(--color-primary)' }}
+                    className="tnum truncate text-xxs font-medium"
+                    style={{ color: left > 0 ? 'var(--color-text-3)' : 'var(--color-primary-ink)' }}
                   >
                     {left > 0 ? `결정까지 ${leftLabel(left)} 남음` : '결정할 수 있어요'}
                     {h.paidEarly ? ' · 24시간 전에 결제됐어요' : ''}
                   </p>
                 </div>
                 <p
-                  className="tnum shrink-0 text-[15px] font-bold"
+                  className="tnum shrink-0 text-base font-semibold"
                   style={{ color: 'var(--color-text-1)' }}
                 >
                   {fmt(h.amount)}원
@@ -231,9 +211,7 @@ export default function HoldsPage() {
 
       {decided.length > 0 && (
         <section className="px-5 pb-10 pt-2">
-          <h2 className="mb-2 px-1 text-[13px] font-bold" style={{ color: 'var(--color-text-2)' }}>
-            결정한 것
-          </h2>
+          <CardTitle className="mb-2">결정한 것</CardTitle>
           <div className="space-y-2">
             {decided.map((h) => (
               <button
@@ -251,13 +229,13 @@ export default function HoldsPage() {
                 />
                 <div className="min-w-0 flex-1">
                   <p
-                    className="truncate text-[14px] font-semibold"
+                    className="truncate text-sm font-medium"
                     style={{ color: 'var(--color-text-2)' }}
                   >
                     {h.name || '이름 없음'}
                     <LedgerTag hold={h} />
                   </p>
-                  <p className="tnum truncate text-[11px]" style={{ color: 'var(--color-text-3)' }}>
+                  <p className="tnum truncate text-xxs" style={{ color: 'var(--color-text-3)' }}>
                     {h.decidedAt ? stamp(h.decidedAt) : ''}
                     {h.paidEarly
                       ? ' · 24시간 전에 결제됐어요'
@@ -271,15 +249,16 @@ export default function HoldsPage() {
                   style={{
                     background:
                       h.decision === 'skip' ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
-                    color: h.decision === 'skip' ? 'var(--color-primary)' : 'var(--color-text-2)',
-                    fontSize: 11,
-                    fontWeight: 800,
+                    color:
+                      h.decision === 'skip' ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                    fontSize: 'var(--text-xxs)',
+                    fontWeight: 700,
                   }}
                 >
                   {h.decision === 'skip' ? '안 살래요' : '살게요'}
                 </span>
                 <p
-                  className="tnum shrink-0 text-[14px] font-bold"
+                  className="tnum shrink-0 text-sm font-semibold"
                   style={{ color: 'var(--color-text-2)' }}
                 >
                   {fmt(h.amount)}원
@@ -351,17 +330,14 @@ function HoldSheet({
       <div className="mb-4 flex items-center gap-3">
         <MerchantAvatar merchant={hold.name} catId={hold.cat ?? 'etc'} size={44} />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-lg font-bold" style={{ color: 'var(--color-text-1)' }}>
+          <p className="truncate text-lg font-semibold" style={{ color: 'var(--color-text-1)' }}>
             {hold.name || '이름 없음'}
           </p>
           <p className="tnum text-xs" style={{ color: 'var(--color-text-3)' }}>
             {stamp(hold.createdAt)}에 적음
           </p>
         </div>
-        <p
-          className="tnum shrink-0 text-lg font-extrabold"
-          style={{ color: 'var(--color-text-1)' }}
-        >
+        <p className="tnum shrink-0 text-lg font-bold" style={{ color: 'var(--color-text-1)' }}>
           {fmt(hold.amount)}원
         </p>
       </div>
@@ -380,13 +356,13 @@ function HoldSheet({
           style={{ background: 'var(--color-gray-100)' }}
         >
           <span
-            className="tnum min-w-0 flex-1 truncate text-xs font-semibold"
+            className="tnum min-w-0 flex-1 truncate text-xs font-medium"
             style={{ color: 'var(--color-text-2)' }}
           >
             {stamp(charge.date)} · {charge.merchant}
           </span>
           <span
-            className="tnum shrink-0 text-xs font-bold"
+            className="tnum shrink-0 text-xs font-semibold"
             style={{ color: 'var(--color-text-2)' }}
           >
             {fmt(charge.amount)}원
@@ -397,7 +373,7 @@ function HoldSheet({
       {([0, 1] as const).map((i) => (
         <div key={i} className="mb-3">
           <label
-            className="mb-1.5 block text-[13px] font-semibold"
+            className="mb-1.5 block text-sm font-medium"
             style={{ color: 'var(--color-text-2)' }}
           >
             대안 {i + 1}
@@ -407,7 +383,7 @@ function HoldSheet({
             onChange={(e) =>
               setAlt((cur) => (i === 0 ? [e.target.value, cur[1]] : [cur[0], e.target.value]))
             }
-            className="h-12 w-full rounded-xl px-4 text-[15px] font-medium outline-none"
+            className="h-12 w-full rounded-xl px-4 text-base font-medium outline-none"
             style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
           />
         </div>
@@ -418,15 +394,15 @@ function HoldSheet({
           <button
             type="button"
             onClick={onDelete}
-            className="tap h-12 rounded-xl px-4 text-sm font-bold"
-            style={{ background: 'var(--color-danger-soft)', color: 'var(--color-danger)' }}
+            className="tap h-12 rounded-xl px-4 text-sm font-semibold"
+            style={{ background: 'var(--color-danger-soft)', color: 'var(--color-danger-ink)' }}
           >
             삭제
           </button>
           <button
             type="button"
             onClick={onUndecide}
-            className="tap h-12 flex-1 rounded-xl text-sm font-bold"
+            className="tap h-12 flex-1 rounded-xl text-sm font-semibold"
             style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
           >
             결정 취소
@@ -434,7 +410,7 @@ function HoldSheet({
           <button
             type="button"
             onClick={() => onSaveAlternatives(alternatives)}
-            className="tap h-12 flex-1 rounded-xl text-sm font-bold"
+            className="tap h-12 flex-1 rounded-xl text-sm font-semibold"
             style={{ background: 'var(--color-primary)', color: '#fff' }}
           >
             {dirty ? '저장' : '닫기'}
@@ -443,7 +419,7 @@ function HoldSheet({
       ) : left > 0 ? (
         <>
           <p
-            className="tnum mb-3 text-center text-xs font-semibold"
+            className="tnum mb-3 text-center text-xs font-medium"
             style={{ color: 'var(--color-text-3)' }}
           >
             결정까지 {leftLabel(left)} 남음
@@ -452,15 +428,15 @@ function HoldSheet({
             <button
               type="button"
               onClick={onDelete}
-              className="tap h-12 rounded-xl px-4 text-sm font-bold"
-              style={{ background: 'var(--color-danger-soft)', color: 'var(--color-danger)' }}
+              className="tap h-12 rounded-xl px-4 text-sm font-semibold"
+              style={{ background: 'var(--color-danger-soft)', color: 'var(--color-danger-ink)' }}
             >
               삭제
             </button>
             <button
               type="button"
               onClick={() => (dirty ? onSaveAlternatives(alternatives) : onClose())}
-              className="tap h-12 flex-1 rounded-xl text-sm font-bold"
+              className="tap h-12 flex-1 rounded-xl text-sm font-semibold"
               style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
             >
               {dirty ? '저장' : '닫기'}
@@ -472,15 +448,15 @@ function HoldSheet({
           <button
             type="button"
             onClick={onDelete}
-            className="tap h-12 rounded-xl px-4 text-sm font-bold"
-            style={{ background: 'var(--color-danger-soft)', color: 'var(--color-danger)' }}
+            className="tap h-12 rounded-xl px-4 text-sm font-semibold"
+            style={{ background: 'var(--color-danger-soft)', color: 'var(--color-danger-ink)' }}
           >
             삭제
           </button>
           <button
             type="button"
             onClick={() => onDecide('skip', alternatives)}
-            className="tap h-12 flex-1 rounded-xl text-sm font-bold"
+            className="tap h-12 flex-1 rounded-xl text-sm font-semibold"
             style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
           >
             안 살래요
@@ -488,7 +464,7 @@ function HoldSheet({
           <button
             type="button"
             onClick={() => onDecide('buy', alternatives)}
-            className="tap h-12 flex-1 rounded-xl text-sm font-bold"
+            className="tap h-12 flex-1 rounded-xl text-sm font-semibold"
             style={{ background: 'var(--color-primary)', color: '#fff' }}
           >
             살게요

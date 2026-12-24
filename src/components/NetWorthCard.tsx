@@ -70,40 +70,40 @@ export default function NetWorthCard() {
   return (
     <Link
       href="/wallet"
-      className="tap rounded-2xl p-4"
+      className="tap flex items-center justify-between gap-3 rounded-2xl px-5 py-4"
       style={{ background: 'var(--color-card)' }}
     >
-      <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}>
-        순자산
-      </p>
-      <p
-        className="tnum mt-1.5 tracking-tight"
+      <span className="min-w-0">
+        <span
+          className="block"
+          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 600 }}
+        >
+          순자산
+        </span>
+        <span
+          className="tnum block truncate"
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
+        >
+          {empty
+            ? '계좌 없음'
+            : nw.fxWaiting > 0
+              ? '환율 대기'
+              : debt > 0
+                ? `부채 ${fmtShort(debt)}원 포함`
+                : `계좌 ${accounts.length}개`}
+        </span>
+      </span>
+      <span
+        className="tnum shrink-0"
         style={{
-          color: nw.net < 0 ? 'var(--color-danger)' : 'var(--color-text-1)',
+          color: nw.net < 0 ? 'var(--color-danger-ink)' : 'var(--color-text-1)',
           fontSize: 'var(--text-lg)',
-          fontWeight: 800,
+          fontWeight: 700,
         }}
       >
         {nw.net < 0 ? '−' : ''}
         {fmtShort(Math.abs(nw.net))}원
-      </p>
-      <p
-        className="tnum truncate"
-        style={{
-          color: 'var(--color-text-3)',
-          fontSize: 'var(--text-xxs)',
-          marginTop: 4,
-          fontWeight: 600,
-        }}
-      >
-        {empty
-          ? '계좌 없음'
-          : nw.fxWaiting > 0
-            ? '환율 대기'
-            : debt > 0
-              ? `부채 ${fmtShort(debt)}원 포함`
-              : `계좌 ${accounts.length}개`}
-      </p>
+      </span>
     </Link>
   );
 }

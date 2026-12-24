@@ -357,6 +357,33 @@ describe('돈의 골격 · the other rows', () => {
   });
 });
 
+describe('돈의 골격 · 어디까지 왔는지 (progress)', () => {
+  const progress = (over: Partial<SkeletonInput>, id: SkeletonRow['id']) =>
+    find(computeSkeleton(input(over)).rows, id)?.progress;
+
+  it('비상금 is measured to its floor first, and to the target once the floor holds', () => {
+    // 2.6 of 3 months; then the same cash over a 2-month floor counts toward 6.
+    expect(progress({}, 'emergency')).toBeCloseTo(2.6 / 3, 1);
+    const lower = { ...DEFAULT_PRINCIPLES, emergency: { floor: 2, target: 6 } };
+    const r = find(computeSkeleton(input({ principles: lower })).rows, 'emergency');
+    expect(r?.progress).toBeLessThan(0.5);
+  });
+
+  it('자동 저축 and 투자 are the share done, never past full', () => {
+    expect(progress({}, 'autosave')).toBeCloseTo(72 / 77, 2);
+    expect(progress({}, 'invest')).toBeCloseTo(0.69, 2);
+    const over = { ...DEFAULT_PRINCIPLES, investTarget: 1_000_000 };
+    expect(progress({ principles: over }, 'invest')).toBe(1);
+  });
+
+  it('a row without a figure or a goal has no bar', () => {
+    expect(
+      progress({ accounts: ACCOUNTS.filter((a) => a.type !== 'bank') }, 'emergency'),
+    ).toBeUndefined();
+    expect(progress({}, 'debt')).toBeUndefined();
+  });
+});
+
 describe('돈의 골격 · footer', () => {
   it('this month’s money in (대표 보수 included), spending and saving, and net worth since last month', () => {
     const tx = [

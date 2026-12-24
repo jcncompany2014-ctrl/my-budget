@@ -29,9 +29,9 @@ export default function Stat({
 }: Props) {
   const color =
     tone === 'primary'
-      ? 'var(--color-primary)'
+      ? 'var(--color-primary-ink)'
       : tone === 'danger'
-        ? 'var(--color-danger)'
+        ? 'var(--color-danger-ink)'
         : tone === 'muted'
           ? 'var(--color-text-3)'
           : 'var(--color-text-1)';
@@ -44,7 +44,7 @@ export default function Stat({
         className="tnum mt-1 truncate tracking-tight"
         style={{
           fontSize: sizeFs[size],
-          fontWeight: 800,
+          fontWeight: 700,
           color,
         }}
       >

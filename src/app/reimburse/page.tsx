@@ -2,13 +2,14 @@
 
 import { AlertTriangle, Check, ChevronRight } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import DatePickerSection from '@/components/DatePickerSection';
 import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import { SkeletonHome } from '@/components/Skeleton';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
+import CardTitle from '@/components/ui/CardTitle';
+import Hero from '@/components/ui/Hero';
 import Sheet from '@/components/ui/Sheet';
 import { useAllAccounts } from '@/lib/accounts';
 import { fmt, fmtShort } from '@/lib/format';
@@ -54,7 +55,6 @@ function usePickedDate() {
  * back: chosen 대납 rows, a part payment (oldest rows first), and the loan.
  */
 export default function ReimbursePage() {
-  const router = useRouter();
   const toast = useToast();
   const { tx, ready } = useAllTransactions();
   const { accounts } = useAllAccounts();
@@ -153,39 +153,16 @@ export default function ReimbursePage() {
 
   return (
     <>
-      <TopBar
-        title="대표 ↔ 사업 정산"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="대표 ↔ 사업 정산" back />
 
-      <section className="px-5 pb-3 pt-1">
-        <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}>
-            사업이 대표에게 갚을 돈
-          </p>
-          <p
-            className="tnum mt-1 tracking-tight"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 800 }}
-          >
-            {fmt(owed.total)}원
-          </p>
-          <p
-            className="tnum"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', marginTop: 4 }}
-          >
-            대여금 {fmtShort(owed.loans)} · 대납 {fmtShort(owed.reimburse)}
-          </p>
-        </div>
-      </section>
+      <Hero
+        label="사업이 대표에게 갚을 돈"
+        value={fmt(owed.total)}
+        stats={[
+          { label: '대여금', value: `${fmt(owed.loans)}원` },
+          { label: '대납', value: `${fmt(owed.reimburse)}원` },
+        ]}
+      />
 
       {due.length > 0 && (
         <>
@@ -194,7 +171,7 @@ export default function ReimbursePage() {
               <h2
                 style={{
                   color: 'var(--color-text-1)',
-                  fontSize: 'var(--text-sm)',
+                  fontSize: 'var(--text-lg)',
                   fontWeight: 700,
                 }}
               >
@@ -207,9 +184,9 @@ export default function ReimbursePage() {
                 }
                 className="tap -mr-2 rounded-full px-2 py-1.5"
                 style={{
-                  color: 'var(--color-primary)',
+                  color: 'var(--color-primary-ink)',
                   fontSize: 'var(--text-xs)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 {skipped.size === 0 ? '전체 해제' : '전체 선택'}
@@ -267,7 +244,7 @@ export default function ReimbursePage() {
                   background: valid ? 'var(--color-primary)' : 'var(--color-gray-200)',
                   color: valid ? '#fff' : 'var(--color-text-4)',
                   fontSize: 'var(--text-base)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 {total > 0 ? `${chosen.length}건 · ${fmt(total)}원 정산` : '정산'}
@@ -281,7 +258,7 @@ export default function ReimbursePage() {
                   background: 'var(--color-gray-100)',
                   color: 'var(--color-text-1)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 일부 돌려받기
@@ -293,12 +270,7 @@ export default function ReimbursePage() {
 
       {(receivable || lentOnLoan) && (
         <section className="px-5 pb-3">
-          <h2
-            className="mb-2"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            대여금
-          </h2>
+          <CardTitle className="mb-2">대여금</CardTitle>
           <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
             <div className="flex items-baseline justify-between gap-2">
               <span
@@ -306,7 +278,7 @@ export default function ReimbursePage() {
                 style={{
                   color: 'var(--color-text-2)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 600,
+                  fontWeight: 500,
                 }}
               >
                 {receivable?.name ?? ownerLoan?.name}
@@ -316,7 +288,7 @@ export default function ReimbursePage() {
                 style={{
                   color: 'var(--color-text-1)',
                   fontSize: 'var(--text-base)',
-                  fontWeight: 800,
+                  fontWeight: 700,
                 }}
               >
                 {fmt(receivable?.balance ?? ownerLoan?.remaining ?? 0)}원
@@ -328,7 +300,7 @@ export default function ReimbursePage() {
                 style={{
                   color: 'var(--color-text-3)',
                   fontSize: 'var(--text-xs)',
-                  fontWeight: 600,
+                  fontWeight: 500,
                 }}
               >
                 {loanLine}
@@ -342,9 +314,9 @@ export default function ReimbursePage() {
                 style={{
                   height: 46,
                   background: 'var(--color-primary-soft)',
-                  color: 'var(--color-primary)',
+                  color: 'var(--color-primary-ink)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 대여금 돌려받기
@@ -357,7 +329,7 @@ export default function ReimbursePage() {
                   background: 'var(--color-gray-100)',
                   color: 'var(--color-text-2)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 대출 관리
@@ -369,12 +341,7 @@ export default function ReimbursePage() {
 
       {history.length > 0 && (
         <section className="px-5 pb-6">
-          <h2
-            className="mb-2"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            정산 내역
-          </h2>
+          <CardTitle className="mb-2">정산 내역</CardTitle>
           <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
             {history.map((t, i) => {
               const loanRow = isOwnerMoveRow(t);
@@ -394,7 +361,7 @@ export default function ReimbursePage() {
                       style={{
                         color: 'var(--color-text-1)',
                         fontSize: 'var(--text-sm)',
-                        fontWeight: 600,
+                        fontWeight: 500,
                       }}
                     >
                       {loanRow
@@ -412,7 +379,7 @@ export default function ReimbursePage() {
                     style={{
                       color: 'var(--color-text-1)',
                       fontSize: 'var(--text-sm)',
-                      fontWeight: 700,
+                      fontWeight: 600,
                     }}
                   >
                     {fmt(Math.abs(t.amount))}원
@@ -519,7 +486,7 @@ function DueRow({
           style={{
             color: on ? 'var(--color-text-1)' : 'var(--color-text-4)',
             fontSize: 'var(--text-base)',
-            fontWeight: 600,
+            fontWeight: 500,
           }}
         >
           {fmt(-t.amount)}원
@@ -544,9 +511,9 @@ function Problem({ text, warn = false }: { text: string | null; warn?: boolean }
       className="tnum mt-3 flex items-center gap-1.5 rounded-xl px-3 py-2.5"
       style={{
         background: warn ? 'var(--color-gray-100)' : 'var(--color-danger-soft)',
-        color: warn ? 'var(--color-text-2)' : 'var(--color-danger)',
+        color: warn ? 'var(--color-text-2)' : 'var(--color-danger-ink)',
         fontSize: 'var(--text-xs)',
-        fontWeight: 700,
+        fontWeight: 600,
       }}
     >
       <AlertTriangle
@@ -575,13 +542,13 @@ function AmountField({ value, onChange }: { value: string; onChange: (v: string)
           background: 'var(--color-gray-100)',
           color: 'var(--color-text-1)',
           fontSize: 'var(--text-lg)',
-          fontWeight: 700,
+          fontWeight: 600,
         }}
       />
       {n > 0 && (
         <p
           className="tnum mt-1 px-1"
-          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
         >
           {fmt(n)}원
         </p>
@@ -625,7 +592,7 @@ function PartSheet({
       {amount > 0 && (
         <p
           className="tnum mt-2 px-1"
-          style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+          style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
         >
           오래된 순 · 전액 {plan.whole.length}건
           {plan.split
@@ -659,7 +626,7 @@ function PartSheet({
           background: valid ? 'var(--color-primary)' : 'var(--color-gray-200)',
           color: valid ? '#fff' : 'var(--color-text-4)',
           fontSize: 'var(--text-base)',
-          fontWeight: 700,
+          fontWeight: 600,
         }}
       >
         {plan.settled > 0 ? `${fmt(plan.settled)}원 정산` : '정산'}
@@ -734,7 +701,7 @@ function LoanSheet({
           background: valid ? 'var(--color-primary)' : 'var(--color-gray-200)',
           color: valid ? '#fff' : 'var(--color-text-4)',
           fontSize: 'var(--text-base)',
-          fontWeight: 700,
+          fontWeight: 600,
         }}
       >
         {amount > 0 ? `${fmt(amount)}원 돌려받기` : '돌려받기'}
@@ -758,7 +725,7 @@ function AccountChips({
     <div>
       <p
         className="mb-2"
-        style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+        style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
       >
         {label}
       </p>
@@ -778,13 +745,13 @@ function AccountChips({
                   background: on ? 'var(--color-primary)' : 'var(--color-gray-100)',
                   color: on ? '#fff' : 'var(--color-text-2)',
                   fontSize: 'var(--text-sm)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 {a.name}
                 <span
                   className="tnum ml-1.5"
-                  style={{ opacity: 0.75, fontSize: 'var(--text-xxs)', fontWeight: 600 }}
+                  style={{ opacity: 0.75, fontSize: 'var(--text-xxs)', fontWeight: 500 }}
                 >
                   {a.balance < 0 ? '−' : ''}
                   {fmtShort(Math.abs(a.balance))}

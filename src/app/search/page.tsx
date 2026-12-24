@@ -1,8 +1,7 @@
 'use client';
 
-import { Search, SlidersHorizontal } from 'lucide-react';
+import { History, Search, SlidersHorizontal } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import Highlight from '@/components/Highlight';
 import MerchantAvatar from '@/components/icons/MerchantAvatar';
@@ -30,7 +29,6 @@ import { useTransactions } from '@/lib/storage';
 const RESULT_LIMIT = 300;
 
 export default function SearchPage() {
-  const router = useRouter();
   const { tx, allTx, ready } = useTransactions();
   const { accounts } = useAccounts();
   const { accounts: everyAccount } = useAllAccounts();
@@ -165,19 +163,7 @@ export default function SearchPage() {
 
   return (
     <>
-      <TopBar
-        title="검색"
-        right={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
-          >
-            완료
-          </button>
-        }
-      />
+      <TopBar title="검색" back />
 
       <Section topGap={4} bottomGap={8}>
         <div
@@ -242,10 +228,10 @@ export default function SearchPage() {
               catFilter ||
               accFilter ||
               datePreset !== 'all'
-                ? 'var(--color-primary)'
+                ? 'var(--color-primary-ink)'
                 : 'var(--color-text-2)',
             fontSize: 'var(--text-xs)',
-            fontWeight: 700,
+            fontWeight: 600,
           }}
         >
           <SlidersHorizontal size={13} strokeWidth={2.6} />
@@ -256,8 +242,8 @@ export default function SearchPage() {
               style={{
                 background: 'var(--color-primary)',
                 color: '#fff',
-                fontSize: 10,
-                fontWeight: 800,
+                fontSize: 'var(--text-xxs)',
+                fontWeight: 700,
               }}
             >
               {
@@ -279,7 +265,7 @@ export default function SearchPage() {
           <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
             <p
               className="mb-2"
-              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
             >
               기간
             </p>
@@ -313,7 +299,7 @@ export default function SearchPage() {
                   style={{
                     background: 'var(--color-gray-100)',
                     color: 'var(--color-text-1)',
-                    fontSize: 13,
+                    fontSize: 'var(--text-sm)',
                   }}
                 />
                 <input
@@ -324,7 +310,7 @@ export default function SearchPage() {
                   style={{
                     background: 'var(--color-gray-100)',
                     color: 'var(--color-text-1)',
-                    fontSize: 13,
+                    fontSize: 'var(--text-sm)',
                   }}
                 />
               </div>
@@ -332,7 +318,7 @@ export default function SearchPage() {
 
             <p
               className="mb-2 mt-3"
-              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
             >
               금액 범위
             </p>
@@ -367,7 +353,7 @@ export default function SearchPage() {
 
             <p
               className="mb-2 mt-3"
-              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
             >
               카테고리
             </p>
@@ -389,7 +375,7 @@ export default function SearchPage() {
 
             <p
               className="mb-2 mt-3"
-              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
             >
               계좌
             </p>
@@ -414,11 +400,22 @@ export default function SearchPage() {
 
       {!query && !minAmount && !maxAmount && !catFilter && !accFilter && datePreset === 'all' && (
         <Section title="최근 소비처">
-          <div className="flex flex-wrap gap-2">
+          <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
             {recentMerchants.map((m) => (
-              <Pill key={m} tone="neutral" onClick={() => setQuery(m)}>
-                {m}
-              </Pill>
+              <button
+                key={m}
+                type="button"
+                onClick={() => setQuery(m)}
+                className="tap flex min-h-12 w-full items-center gap-3 px-5 text-left"
+                style={{
+                  color: 'var(--color-text-1)',
+                  fontSize: 'var(--text-base)',
+                  fontWeight: 500,
+                }}
+              >
+                <History size={18} strokeWidth={2} color="var(--color-text-4)" aria-hidden />
+                <span className="min-w-0 truncate">{m}</span>
+              </button>
             ))}
           </div>
         </Section>
@@ -438,7 +435,7 @@ export default function SearchPage() {
                 style={{
                   color: 'var(--color-text-1)',
                   fontSize: 'var(--text-xs)',
-                  fontWeight: 700,
+                  fontWeight: 600,
                 }}
               >
                 총 {fmt(totalFound)}원
@@ -446,7 +443,7 @@ export default function SearchPage() {
             )}
           </div>
           {results.length === 0 ? (
-            <EmptyState icon={Search} iconColor="#94A3B8" title="검색 결과가 없어요" />
+            <EmptyState icon={Search} title="검색 결과가 없어요" />
           ) : (
             <div
               className="overflow-hidden rounded-2xl"
@@ -494,9 +491,9 @@ export default function SearchPage() {
                     <span
                       className="tnum"
                       style={{
-                        color: t.amount > 0 ? 'var(--color-primary)' : 'var(--color-text-1)',
+                        color: t.amount > 0 ? 'var(--color-primary-ink)' : 'var(--color-text-1)',
                         fontSize: 'var(--text-base)',
-                        fontWeight: 600,
+                        fontWeight: 500,
                         whiteSpace: 'nowrap',
                       }}
                     >

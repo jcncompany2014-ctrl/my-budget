@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  ArrowLeft,
   BellRing,
   Check,
   ChevronDown,
@@ -16,7 +15,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import CaptureHealth, { useCaptureHealth } from '@/components/CaptureHealth';
 import BankIcon from '@/components/icons/BankIcon';
@@ -88,7 +87,6 @@ export default function AutoRecordPageWrap() {
 }
 
 function AutoRecordPage() {
-  const router = useRouter();
   const search = useSearchParams();
   // ?paste=1: the home screen's "주소 붙여넣기" — the paste field, focused, with its clipboard button.
   // ?copy=1: "새 주소 복사" — the Shortcut setup opened at the address.
@@ -255,42 +253,23 @@ function AutoRecordPage() {
 
   return (
     <>
-      <TopBar
-        left={
-          <button
-            type="button"
-            onClick={() => router.back()}
-            aria-label="뒤로"
-            className="tap -ml-2 flex h-10 w-10 items-center justify-center rounded-full"
-            style={{ color: 'var(--color-text-1)' }}
-          >
-            <ArrowLeft size={22} strokeWidth={2.4} />
-          </button>
-        }
-        title="카드 알림 자동 기록"
-      />
+      <TopBar back title="카드 알림 자동 기록" />
 
       {/* Hero */}
       <section className="px-5 pb-3 pt-1">
-        <div
-          className="relative overflow-hidden rounded-3xl px-5 pb-5 pt-5"
-          style={{
-            background: 'linear-gradient(135deg, #1B1F3B 0%, #2E3561 60%, #3D4785 100%)',
-            boxShadow: '0 8px 24px rgba(27, 31, 59, 0.28)',
-          }}
-        >
-          <div
-            aria-hidden
-            className="absolute -right-6 -top-6 h-28 w-28 rounded-full"
-            style={{ background: 'rgba(255,214,107,0.12)' }}
-          />
-          <span
-            className="flex h-11 w-11 items-center justify-center rounded-2xl"
-            style={{ background: 'rgba(255,255,255,0.12)', color: '#FFD66B' }}
+        <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
+          <p
+            className="flex items-center gap-2.5"
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 700 }}
           >
-            <BellRing size={22} strokeWidth={2.4} />
-          </span>
-          <p className="mt-3" style={{ color: '#fff', fontSize: 19, fontWeight: 800 }}>
+            <span
+              aria-hidden
+              className="h-2.5 w-2.5 shrink-0 rounded-full"
+              style={{
+                background:
+                  key && !isPaused && !broken ? 'var(--color-primary)' : 'var(--color-gray-300)',
+              }}
+            />
             {!ready
               ? '자동 기록'
               : !key
@@ -325,7 +304,12 @@ function AutoRecordPage() {
               type="button"
               onClick={resume}
               className="tap mt-4 flex h-12 w-full items-center justify-center gap-1.5 rounded-2xl"
-              style={{ background: '#FFD66B', color: '#1B1F3B', fontSize: 15, fontWeight: 800 }}
+              style={{
+                background: 'var(--color-primary)',
+                color: '#fff',
+                fontSize: 'var(--text-base)',
+                fontWeight: 700,
+              }}
             >
               다시 켜기
               <ChevronRight size={18} strokeWidth={2.6} />
@@ -340,7 +324,12 @@ function AutoRecordPage() {
                 void checkServerQueues({ force: true });
               }}
               className="tap mt-4 flex h-12 w-full items-center justify-center gap-1.5 rounded-2xl"
-              style={{ background: '#FFD66B', color: '#1B1F3B', fontSize: 15, fontWeight: 800 }}
+              style={{
+                background: 'var(--color-primary)',
+                color: '#fff',
+                fontSize: 'var(--text-base)',
+                fontWeight: 700,
+              }}
             >
               자동 기록 켜기
               <ChevronRight size={18} strokeWidth={2.6} />
@@ -348,7 +337,7 @@ function AutoRecordPage() {
           )}
           {ready && !key && (
             <div className="mt-2.5">
-              <AdoptAddress onAdopt={adopt} busy={checking} dark autoFocus={pasteParam} />
+              <AdoptAddress onAdopt={adopt} busy={checking} autoFocus={pasteParam} />
             </div>
           )}
         </div>
@@ -369,10 +358,16 @@ function AutoRecordPage() {
             <CloudOff
               size={18}
               strokeWidth={2.4}
-              color="var(--color-danger)"
+              color="var(--color-danger-ink)"
               className="mt-0.5 shrink-0"
             />
-            <p style={{ color: 'var(--color-danger)', fontSize: 13, fontWeight: 800 }}>
+            <p
+              style={{
+                color: 'var(--color-danger-ink)',
+                fontSize: 'var(--text-sm)',
+                fontWeight: 700,
+              }}
+            >
               서버 저장소(Vercel Blob)가 연결되지 않았어요
             </p>
           </div>
@@ -399,13 +394,20 @@ function AutoRecordPage() {
             >
               <span
                 className="flex h-9 w-9 items-center justify-center rounded-xl"
-                style={{ background: 'var(--color-primary-soft)', color: 'var(--color-primary)' }}
+                style={{
+                  background: 'var(--color-primary-soft)',
+                  color: 'var(--color-primary-ink)',
+                }}
               >
                 <History size={18} strokeWidth={2.4} />
               </span>
               <span
                 className="min-w-0 flex-1"
-                style={{ color: 'var(--color-text-1)', fontSize: 15, fontWeight: 700 }}
+                style={{
+                  color: 'var(--color-text-1)',
+                  fontSize: 'var(--text-base)',
+                  fontWeight: 600,
+                }}
               >
                 자동 기록 내역
               </span>
@@ -426,7 +428,11 @@ function AutoRecordPage() {
             >
               <code
                 className="min-w-0 flex-1 break-all leading-snug"
-                style={{ color: 'var(--color-text-1)', fontSize: 12, fontWeight: 600 }}
+                style={{
+                  color: 'var(--color-text-1)',
+                  fontSize: 'var(--text-xs)',
+                  fontWeight: 500,
+                }}
               >
                 {url}
               </code>
@@ -435,8 +441,8 @@ function AutoRecordPage() {
                 style={{
                   background: 'var(--color-primary)',
                   color: '#fff',
-                  fontSize: 12,
-                  fontWeight: 800,
+                  fontSize: 'var(--text-xs)',
+                  fontWeight: 700,
                 }}
               >
                 <Copy size={13} strokeWidth={2.6} />
@@ -454,7 +460,7 @@ function AutoRecordPage() {
               onClick={() => setAdopting((v) => !v)}
               aria-expanded={adopting}
               className="tap px-2 py-2"
-              style={{ color: 'var(--color-text-3)', fontSize: 12, fontWeight: 700 }}
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
             >
               쓰던 주소 넣기
             </button>
@@ -463,7 +469,7 @@ function AutoRecordPage() {
               onClick={() => setConfirm('rotate')}
               disabled={rotating}
               className="tap px-2 py-2"
-              style={{ color: 'var(--color-text-3)', fontSize: 12, fontWeight: 700 }}
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
             >
               {rotating ? '재발급 중…' : '주소 재발급'}
             </button>
@@ -472,7 +478,11 @@ function AutoRecordPage() {
                 type="button"
                 onClick={resume}
                 className="tap px-2 py-2"
-                style={{ color: 'var(--color-primary)', fontSize: 12, fontWeight: 700 }}
+                style={{
+                  color: 'var(--color-primary-ink)',
+                  fontSize: 'var(--text-xs)',
+                  fontWeight: 600,
+                }}
               >
                 다시 켜기
               </button>
@@ -481,7 +491,11 @@ function AutoRecordPage() {
                 type="button"
                 onClick={() => setConfirm('pause')}
                 className="tap px-2 py-2"
-                style={{ color: 'var(--color-danger)', fontSize: 12, fontWeight: 700 }}
+                style={{
+                  color: 'var(--color-danger-ink)',
+                  fontSize: 'var(--text-xs)',
+                  fontWeight: 600,
+                }}
               >
                 일시정지
               </button>
@@ -564,7 +578,7 @@ function AutoRecordPage() {
         }}
         title="이 기기는 비어 있어요"
       >
-        <p style={{ color: 'var(--color-text-3)', fontSize: 13, fontWeight: 600 }}>
+        <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 500 }}>
           서버에 이 주소의 백업이 없어요
         </p>
         <div className="mt-4 space-y-2">
@@ -576,8 +590,8 @@ function AutoRecordPage() {
             style={{
               background: 'var(--color-primary)',
               color: '#fff',
-              fontSize: 15,
-              fontWeight: 800,
+              fontSize: 'var(--text-base)',
+              fontWeight: 700,
             }}
           >
             {restoring ? '복원하는 중…' : '백업 파일 먼저 복원'}
@@ -594,8 +608,8 @@ function AutoRecordPage() {
             style={{
               background: 'var(--color-gray-100)',
               color: 'var(--color-text-1)',
-              fontSize: 15,
-              fontWeight: 800,
+              fontSize: 'var(--text-base)',
+              fontWeight: 700,
             }}
           >
             빈 장부로 시작
@@ -608,7 +622,7 @@ function AutoRecordPage() {
               toast.show('주소를 연결하지 않았어요', 'info');
             }}
             className="tap flex h-10 w-full items-center justify-center"
-            style={{ color: 'var(--color-text-3)', fontSize: 13, fontWeight: 700 }}
+            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
           >
             취소
           </button>
@@ -633,13 +647,11 @@ function AutoRecordPage() {
 function AdoptAddress({
   onAdopt,
   busy,
-  dark,
   autoFocus,
 }: {
   onAdopt: (key: string) => void;
   /** The pasted address is being looked up. */
   busy?: boolean;
-  dark?: boolean;
   autoFocus?: boolean;
 }) {
   const [text, setText] = useState('');
@@ -693,14 +705,12 @@ function AdoptAddress({
         autoCapitalize="off"
         autoCorrect="off"
         spellCheck={false}
-        className={`h-12 w-full min-w-0 rounded-2xl pl-4 pr-[104px] outline-none ${
-          dark ? 'placeholder:text-white/55' : ''
-        }`}
+        className="h-12 w-full min-w-0 rounded-2xl pl-4 pr-[104px] outline-none"
         style={{
-          background: dark ? 'rgba(255,255,255,0.1)' : 'var(--color-gray-100)',
-          color: dark ? '#fff' : 'var(--color-text-1)',
-          fontSize: 16,
-          fontWeight: 600,
+          background: 'var(--color-gray-100)',
+          color: 'var(--color-text-1)',
+          fontSize: 'var(--text-base)',
+          fontWeight: 500,
           boxShadow: bad ? 'inset 0 0 0 1.5px var(--color-danger)' : undefined,
         }}
       />
@@ -710,10 +720,10 @@ function AdoptAddress({
         disabled={busy}
         className="tap absolute right-1.5 top-1.5 flex h-9 items-center gap-1 rounded-xl px-3"
         style={{
-          background: dark ? '#FFD66B' : 'var(--color-text-1)',
-          color: dark ? '#1B1F3B' : 'var(--color-card)',
-          fontSize: 12.5,
-          fontWeight: 800,
+          background: 'var(--color-text-1)',
+          color: 'var(--color-card)',
+          fontSize: 'var(--text-xs)',
+          fontWeight: 700,
         }}
       >
         <ClipboardPaste size={14} strokeWidth={2.6} />
@@ -726,15 +736,20 @@ function AdoptAddress({
 function HeroChip({ label, tone }: { label: string; tone: 'good' | 'warn' | 'muted' }) {
   const bg =
     tone === 'good'
-      ? 'rgba(52,211,153,0.18)'
+      ? 'var(--color-primary-soft)'
       : tone === 'warn'
-        ? 'rgba(248,113,113,0.2)'
-        : 'rgba(255,255,255,0.1)';
-  const fg = tone === 'good' ? '#6EE7B7' : tone === 'warn' ? '#FCA5A5' : 'rgba(255,255,255,0.78)';
+        ? 'var(--color-danger-soft)'
+        : 'var(--color-gray-100)';
+  const fg =
+    tone === 'good'
+      ? 'var(--color-primary-ink)'
+      : tone === 'warn'
+        ? 'var(--color-danger-ink)'
+        : 'var(--color-text-2)';
   return (
     <span
       className="inline-flex items-center gap-1 rounded-full px-2.5 py-1"
-      style={{ background: bg, color: fg, fontSize: 11, fontWeight: 700 }}
+      style={{ background: bg, color: fg, fontSize: 'var(--text-xxs)', fontWeight: 600 }}
     >
       {tone === 'good' && <Check size={11} strokeWidth={3} />}
       {label}
@@ -763,8 +778,8 @@ function StepCard({
               style={{
                 background: 'var(--color-text-1)',
                 color: 'var(--color-card)',
-                fontSize: 12,
-                fontWeight: 800,
+                fontSize: 'var(--text-xs)',
+                fontWeight: 700,
               }}
             >
               {n}
@@ -772,7 +787,9 @@ function StepCard({
           ) : (
             <Icon size={17} strokeWidth={2.4} color="var(--color-text-2)" />
           )}
-          <h2 style={{ color: 'var(--color-text-1)', fontSize: 15, fontWeight: 800 }}>{title}</h2>
+          <h2 style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}>
+            {title}
+          </h2>
         </div>
         {children}
       </div>
@@ -808,7 +825,7 @@ function Fold({
           <Icon size={17} strokeWidth={2.4} color="var(--color-text-2)" />
           <span
             className="flex-1"
-            style={{ color: 'var(--color-text-1)', fontSize: 15, fontWeight: 800 }}
+            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-base)', fontWeight: 700 }}
           >
             {title}
           </span>
@@ -922,15 +939,19 @@ function ShortcutGuide({ onCopy }: { onCopy: () => void }) {
                 className="block"
                 style={{
                   color: on ? 'var(--color-text-1)' : 'var(--color-text-3)',
-                  fontSize: 12.5,
-                  fontWeight: 800,
+                  fontSize: 'var(--text-xs)',
+                  fontWeight: 700,
                 }}
               >
                 {GUIDES[k].label}
               </span>
               <span
                 className="block"
-                style={{ color: 'var(--color-text-3)', fontSize: 10, fontWeight: 600 }}
+                style={{
+                  color: 'var(--color-text-3)',
+                  fontSize: 'var(--text-xxs)',
+                  fontWeight: 500,
+                }}
               >
                 {GUIDES[k].badge}
               </span>
@@ -945,9 +966,9 @@ function ShortcutGuide({ onCopy }: { onCopy: () => void }) {
               className="tnum mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
               style={{
                 background: 'var(--color-primary-soft)',
-                color: 'var(--color-primary)',
-                fontSize: 11,
-                fontWeight: 800,
+                color: 'var(--color-primary-ink)',
+                fontSize: 'var(--text-xxs)',
+                fontWeight: 700,
               }}
             >
               {i + 1}
@@ -956,8 +977,8 @@ function ShortcutGuide({ onCopy }: { onCopy: () => void }) {
               <p
                 style={{
                   color: 'var(--color-text-1)',
-                  fontSize: 13,
-                  fontWeight: 700,
+                  fontSize: 'var(--text-sm)',
+                  fontWeight: 600,
                   lineHeight: 1.45,
                 }}
               >
@@ -966,7 +987,11 @@ function ShortcutGuide({ onCopy }: { onCopy: () => void }) {
               {s.detail && (
                 <p
                   className="mt-0.5"
-                  style={{ color: 'var(--color-text-3)', fontSize: 11.5, lineHeight: 1.45 }}
+                  style={{
+                    color: 'var(--color-text-3)',
+                    fontSize: 'var(--text-xxs)',
+                    lineHeight: 1.45,
+                  }}
                 >
                   {s.detail}
                 </p>
@@ -979,8 +1004,8 @@ function ShortcutGuide({ onCopy }: { onCopy: () => void }) {
                   style={{
                     background: 'var(--color-primary)',
                     color: '#fff',
-                    fontSize: 11.5,
-                    fontWeight: 800,
+                    fontSize: 'var(--text-xxs)',
+                    fontWeight: 700,
                   }}
                 >
                   <Copy size={12} strokeWidth={2.6} />내 전용 주소 복사
@@ -999,7 +1024,11 @@ function CardLinks() {
   const { accounts, update } = useAllAccounts();
   const linkable = accounts.filter((a) => a.type === 'card' || a.type === 'bank');
   if (linkable.length === 0) {
-    return <p style={{ color: 'var(--color-text-3)', fontSize: 12 }}>연결할 카드·계좌가 없어요</p>;
+    return (
+      <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}>
+        연결할 카드·계좌가 없어요
+      </p>
+    );
   }
   return (
     <div className="overflow-hidden rounded-xl" style={{ background: 'var(--color-gray-50)' }}>
@@ -1043,11 +1072,14 @@ function CardLinkRow({
       <div className="min-w-0 flex-1">
         <p
           className="truncate"
-          style={{ color: 'var(--color-text-1)', fontSize: 13.5, fontWeight: 700 }}
+          style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
         >
           {account.name}
         </p>
-        <p className="truncate" style={{ color: 'var(--color-text-3)', fontSize: 11 }}>
+        <p
+          className="truncate"
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
+        >
           {account.cards?.length
             ? account.cards.map(cardLabel).join(' · ')
             : account.bank || (account.type === 'card' ? '카드' : '계좌')}
@@ -1067,8 +1099,8 @@ function CardLinkRow({
         style={{
           background: 'var(--color-card)',
           color: 'var(--color-text-1)',
-          fontSize: 14,
-          fontWeight: 700,
+          fontSize: 'var(--text-sm)',
+          fontWeight: 600,
           letterSpacing: draft ? '0.12em' : undefined,
         }}
       />
@@ -1127,7 +1159,7 @@ function TestPanel({ inboxKey }: { inboxKey: string }) {
           style={{
             background: 'var(--color-gray-100)',
             color: 'var(--color-text-1)',
-            fontSize: 13,
+            fontSize: 'var(--text-sm)',
             fontWeight: 500,
             lineHeight: 1.5,
           }}
@@ -1139,8 +1171,8 @@ function TestPanel({ inboxKey }: { inboxKey: string }) {
           style={{
             background: 'var(--color-text-1)',
             color: 'var(--color-card)',
-            fontSize: 12,
-            fontWeight: 800,
+            fontSize: 'var(--text-xs)',
+            fontWeight: 700,
           }}
         >
           <ClipboardPaste size={13} strokeWidth={2.6} />
@@ -1162,13 +1194,21 @@ function TestPanel({ inboxKey }: { inboxKey: string }) {
                 <div className="min-w-0 flex-1">
                   <p
                     className="truncate"
-                    style={{ color: 'var(--color-text-1)', fontSize: 14, fontWeight: 800 }}
+                    style={{
+                      color: 'var(--color-text-1)',
+                      fontSize: 'var(--text-sm)',
+                      fontWeight: 700,
+                    }}
                   >
                     {noticeSummary(ok)}
                   </p>
                   <p
                     className="truncate"
-                    style={{ color: 'var(--color-text-2)', fontSize: 11.5, fontWeight: 600 }}
+                    style={{
+                      color: 'var(--color-text-2)',
+                      fontSize: 'var(--text-xxs)',
+                      fontWeight: 500,
+                    }}
                   >
                     {[
                       ok.kind === 'cancel' ? '승인취소' : CATEGORIES[preview.cat ?? '']?.name,
@@ -1182,7 +1222,10 @@ function TestPanel({ inboxKey }: { inboxKey: string }) {
                 </div>
               </div>
               {ok.date && (
-                <p className="mt-1.5" style={{ color: 'var(--color-text-3)', fontSize: 11 }}>
+                <p
+                  className="mt-1.5"
+                  style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
+                >
                   {ok.date.toLocaleString('ko-KR', {
                     month: 'long',
                     day: 'numeric',
@@ -1193,11 +1236,15 @@ function TestPanel({ inboxKey }: { inboxKey: string }) {
               )}
             </>
           ) : bill ? (
-            <p style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}>
+            <p
+              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+            >
               {billSummary(bill)} — 기록 없이 카드에 반영
             </p>
           ) : (
-            <p style={{ color: 'var(--color-text-2)', fontSize: 12, fontWeight: 600 }}>
+            <p
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
+            >
               {preview.result.ok ? '' : `${skipLabel(preview.result.reason)} — 기록하지 않아요`}
             </p>
           )}
@@ -1212,8 +1259,8 @@ function TestPanel({ inboxKey }: { inboxKey: string }) {
         style={{
           background: text.trim() ? 'var(--color-text-1)' : 'var(--color-gray-200)',
           color: text.trim() ? 'var(--color-card)' : 'var(--color-text-4)',
-          fontSize: 13.5,
-          fontWeight: 800,
+          fontSize: 'var(--text-sm)',
+          fontWeight: 700,
         }}
       >
         <Send size={15} strokeWidth={2.6} />
@@ -1224,9 +1271,9 @@ function TestPanel({ inboxKey }: { inboxKey: string }) {
           className="mt-2 whitespace-pre-wrap rounded-xl px-3.5 py-3"
           style={{
             background: reply.startsWith('⚠') ? 'var(--color-danger-soft)' : 'var(--color-gray-50)',
-            color: reply.startsWith('⚠') ? 'var(--color-danger)' : 'var(--color-text-1)',
-            fontSize: 12.5,
-            fontWeight: 700,
+            color: reply.startsWith('⚠') ? 'var(--color-danger-ink)' : 'var(--color-text-1)',
+            fontSize: 'var(--text-xs)',
+            fontWeight: 600,
             lineHeight: 1.5,
           }}
         >

@@ -1,7 +1,5 @@
 'use client';
 
-import { useId } from 'react';
-
 /**
  * Cumulative spending pace — this month (solid, filled) vs last month
  * (muted line) on a shared day-of-month axis. Copilot-Money-style.
@@ -18,7 +16,6 @@ export default function PaceChart({
   daysThis: number;
   height?: number;
 }) {
-  const gradId = useId();
   const width = 320;
   const padX = 6;
   const padTop = 10;
@@ -54,13 +51,6 @@ export default function PaceChart({
       role="img"
       aria-label="이번 달과 지난 달 누적 지출 비교"
     >
-      <defs>
-        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--color-primary)" stopOpacity={0.22} />
-          <stop offset="100%" stopColor="var(--color-primary)" stopOpacity={0} />
-        </linearGradient>
-      </defs>
-
       <line x1={padX} x2={width - padX} y1={baseY} y2={baseY} stroke="var(--color-divider)" />
 
       {lastCum.length > 1 && (
@@ -74,13 +64,13 @@ export default function PaceChart({
         />
       )}
 
-      {area && <path d={area} fill={`url(#${gradId})`} />}
+      {area && <path d={area} fill="var(--color-primary)" opacity={0.08} />}
       {thisCum.length > 1 && (
         <path
           d={thisPath}
           fill="none"
           stroke="var(--color-primary)"
-          strokeWidth={2.6}
+          strokeWidth={2.4}
           strokeLinejoin="round"
           strokeLinecap="round"
         />
@@ -110,7 +100,7 @@ export default function PaceChart({
       )}
 
       {showStart && (
-        <text x={xAt(0)} y={height - 3} fontSize={9} fill="var(--color-text-3)" fontWeight={600}>
+        <text x={xAt(0)} y={height - 3} fontSize={11} fill="var(--color-text-3)" fontWeight={500}>
           1일
         </text>
       )}
@@ -118,10 +108,10 @@ export default function PaceChart({
         <text
           x={todayX}
           y={height - 3}
-          fontSize={9}
+          fontSize={11}
           textAnchor={todayIdx < 2 ? 'start' : todayIdx > days - 3 ? 'end' : 'middle'}
-          fill="var(--color-primary)"
-          fontWeight={800}
+          fill="var(--color-text-1)"
+          fontWeight={600}
         >
           오늘
         </text>
@@ -130,10 +120,10 @@ export default function PaceChart({
         <text
           x={xAt(days - 1)}
           y={height - 3}
-          fontSize={9}
+          fontSize={11}
           textAnchor="end"
           fill="var(--color-text-3)"
-          fontWeight={600}
+          fontWeight={500}
         >
           {days}일
         </text>

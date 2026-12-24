@@ -35,13 +35,18 @@ export default function BusinessProfilePage() {
   return (
     <>
       <TopBar
+        back
         title="수수료 · 인건비"
         right={
           <button
             type="button"
             onClick={save}
             className="tap rounded-full px-3 py-2"
-            style={{ color: 'var(--color-primary)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            style={{
+              color: 'var(--color-primary-ink)',
+              fontSize: 'var(--text-sm)',
+              fontWeight: 600,
+            }}
           >
             저장
           </button>
@@ -89,7 +94,7 @@ export default function BusinessProfilePage() {
             style={{ background: 'var(--color-gray-100)' }}
           >
             <span
-              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
             >
               매월 자동으로 인건비 거래 생성
             </span>
@@ -132,7 +137,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
     <div>
       <label
         className="mb-1.5 block"
-        style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+        style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
       >
         {label}
       </label>
