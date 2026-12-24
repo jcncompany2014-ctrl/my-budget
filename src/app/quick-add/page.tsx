@@ -386,8 +386,8 @@ function QuickAddPage() {
               onClick={saveHold}
               className="tap mt-3 h-12 w-full rounded-xl"
               style={{
-                background: 'var(--color-text-1)',
-                color: 'var(--color-card)',
+                background: 'var(--color-primary)',
+                color: '#fff',
                 fontSize: 'var(--text-sm)',
                 fontWeight: 600,
               }}

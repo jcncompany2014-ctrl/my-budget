@@ -11,6 +11,7 @@ import Keypad from '@/components/Keypad';
 import { useMode } from '@/components/ModeProvider';
 import { useToast } from '@/components/Toast';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import Segmented from '@/components/ui/Segmented';
 import { useAccounts } from '@/lib/accounts';
 import {
   detectDuplicate,
@@ -43,7 +44,6 @@ import { useAllRecurring } from '@/lib/recurring';
 import { toBusinessPatch } from '@/lib/reimburse';
 import { addTransactions, allTransactions, useAllTransactions } from '@/lib/storage';
 import { deriveTemplates, type TxTemplate } from '@/lib/templates';
-import { tint } from '@/lib/tint';
 import { buildTransferLegs } from '@/lib/transfers';
 import type { Transaction } from '@/lib/types';
 import { useVendors } from '@/lib/vendors';
@@ -544,37 +544,20 @@ function AddPage() {
           >
             {mode === 'business' ? '사업' : '개인'}
           </span>
-          <div
-            className="flex rounded-full p-[3px]"
-            style={{ background: 'var(--color-gray-100)' }}
-          >
-            {(['expense', 'income'] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => {
-                  if (k === type) return;
-                  setType(k);
-                  // A category picked for the other side says nothing about this one.
-                  setCatTouched(false);
-                }}
-                className="tap rounded-full px-4 py-1.5 text-sm font-medium transition-colors"
-                style={{
-                  background: type === k ? 'var(--color-card)' : 'transparent',
-                  color: type === k ? 'var(--color-text-1)' : 'var(--color-text-3)',
-                  boxShadow: type === k ? '0 1px 2px rgba(0,0,0,0.08)' : 'none',
-                }}
-              >
-                {mode === 'business'
-                  ? k === 'expense'
-                    ? '비용'
-                    : '매출'
-                  : k === 'expense'
-                    ? '지출'
-                    : '수입'}
-              </button>
-            ))}
-          </div>
+          <Segmented<'expense' | 'income'>
+            size="sm"
+            fit
+            options={[
+              ['expense', mode === 'business' ? '비용' : '지출'],
+              ['income', mode === 'business' ? '매출' : '수입'],
+            ]}
+            value={type}
+            onChange={(k) => {
+              setType(k);
+              // A category picked for the other side says nothing about this one.
+              setCatTouched(false);
+            }}
+          />
         </div>
         <div className="flex items-center">
           <Link
@@ -766,9 +749,9 @@ function AddPage() {
                     }}
                     className="tap shrink-0 rounded-2xl px-4 py-2 text-sm font-medium"
                     style={{
-                      background: sel ? tint(a.color) : 'var(--color-gray-100)',
-                      color: sel ? a.color : 'var(--color-text-2)',
-                      border: `1.5px solid ${sel ? a.color : 'transparent'}`,
+                      background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                      color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                      border: `1.5px solid ${sel ? 'var(--color-primary)' : 'transparent'}`,
                     }}
                   >
                     {a.name}
@@ -794,9 +777,9 @@ function AddPage() {
                       onClick={() => setSaveTo(a.id)}
                       className="tap shrink-0 rounded-2xl px-4 py-2 text-sm font-medium"
                       style={{
-                        background: sel ? tint(a.color) : 'var(--color-gray-100)',
-                        color: sel ? a.color : 'var(--color-text-2)',
-                        border: `1.5px solid ${sel ? a.color : 'transparent'}`,
+                        background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                        color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                        border: `1.5px solid ${sel ? 'var(--color-primary)' : 'transparent'}`,
                       }}
                     >
                       {a.name}
@@ -865,14 +848,14 @@ function AddPage() {
                     }}
                     className="tap flex flex-col items-center gap-1.5 rounded-2xl px-1 py-3"
                     style={{
-                      background: sel ? tint(c.color) : 'var(--color-gray-100)',
-                      border: `2px solid ${sel ? c.color : 'transparent'}`,
+                      background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                      border: `2px solid ${sel ? 'var(--color-primary)' : 'transparent'}`,
                     }}
                   >
                     <CategoryIcon catId={c.id} size={32} />
                     <span
                       className="text-xxs font-medium"
-                      style={{ color: sel ? c.color : 'var(--color-text-2)' }}
+                      style={{ color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)' }}
                     >
                       {c.name}
                     </span>
@@ -1042,8 +1025,9 @@ function AddPage() {
                   onClick={() => setVendorId('')}
                   className="tap shrink-0 rounded-2xl px-4 py-2"
                   style={{
-                    background: !vendorId ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                    color: !vendorId ? '#fff' : 'var(--color-text-2)',
+                    background: !vendorId ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                    color: !vendorId ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                    boxShadow: !vendorId ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                     fontSize: 'var(--text-xs)',
                     fontWeight: 600,
                   }}
@@ -1061,9 +1045,9 @@ function AddPage() {
                         onClick={() => setVendorId(v.id)}
                         className="tap shrink-0 rounded-2xl px-4 py-2"
                         style={{
-                          background: sel ? tint(v.color) : 'var(--color-gray-100)',
-                          color: sel ? v.color : 'var(--color-text-2)',
-                          border: `1.5px solid ${sel ? v.color : 'transparent'}`,
+                          background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                          color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                          border: `1.5px solid ${sel ? 'var(--color-primary)' : 'transparent'}`,
                           fontSize: 'var(--text-xs)',
                           fontWeight: 600,
                         }}

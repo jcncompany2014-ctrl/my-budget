@@ -307,8 +307,8 @@ export default function ListPage() {
         {(
           [
             ['all', '전체'],
-            ['expense', '지출'],
-            ['income', '수입'],
+            ['expense', mode === 'business' ? '비용' : '지출'],
+            ['income', mode === 'business' ? '매출' : '수입'],
             ['transfer', '이체'],
           ] as const
         ).map(([k, label]) => {
@@ -320,8 +320,9 @@ export default function ListPage() {
               onClick={() => setFilter(k)}
               className="tap rounded-full px-3.5 py-2"
               style={{
-                background: active ? 'var(--color-text-1)' : 'var(--color-card)',
-                color: active ? 'var(--color-card)' : 'var(--color-text-2)',
+                background: active ? 'var(--color-primary-soft)' : 'var(--color-card)',
+                color: active ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                boxShadow: active ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                 fontSize: 'var(--text-xs)',
                 fontWeight: 600,
               }}

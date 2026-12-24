@@ -7,6 +7,7 @@ import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import EmptyState from '@/components/ui/EmptyState';
+import Hero from '@/components/ui/Hero';
 import Sheet from '@/components/ui/Sheet';
 import WonInput from '@/components/ui/WonInput';
 import { payrollCostOf, socialInsuranceRateOf, useBusinessProfile } from '@/lib/business-profile';
@@ -48,22 +49,13 @@ export default function EmployeesPage() {
     <>
       <TopBar title="직원·인건비" back />
 
-      <section className="px-5 pb-3 pt-1">
-        <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}>
-            매월 인건비 합계
-          </p>
-          <Money
-            value={totalSalary}
-            sign="never"
-            className="mt-1 block tracking-tight"
-            style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--color-text-1)' }}
-          />
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 4 }}>
-            재직 중 {items.filter((e) => e.active).length}명 / 전체 {items.length}명
-          </p>
-        </div>
-      </section>
+      {items.length > 0 && (
+        <Hero
+          label="매달 인건비"
+          tag={`재직 ${items.filter((e) => e.active).length}명`}
+          value={fmt(totalSalary)}
+        />
+      )}
 
       <section className="px-5 pb-3 pt-2">
         {items.length === 0 ? (

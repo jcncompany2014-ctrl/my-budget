@@ -9,6 +9,7 @@ import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import DecimalInput from '@/components/ui/DecimalInput';
 import EmptyState from '@/components/ui/EmptyState';
+import Hero from '@/components/ui/Hero';
 import { IconDisplay, IconPicker } from '@/components/ui/IconPicker';
 import Sheet from '@/components/ui/Sheet';
 import WonInput from '@/components/ui/WonInput';
@@ -60,26 +61,17 @@ export default function CreditLinePage() {
     <>
       <TopBar title={mode === 'business' ? '사업 마이너스 통장' : '마이너스 통장'} back />
 
-      <section className="px-5 pb-3 pt-1">
-        <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}>
-            총 사용액
-          </p>
-          <Money
-            value={-totalUsed}
-            sign="negative"
-            className="mt-1 block tracking-tight"
-            style={{
-              fontSize: 'var(--text-xl)',
-              fontWeight: 700,
-              color: 'var(--color-danger-ink)',
-            }}
-          />
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 4 }}>
-            한도 합계 {fmt(totalLimit)}원 · {list.length}건
-          </p>
-        </div>
-      </section>
+      {list.length > 0 && (
+        <Hero
+          label="쓰고 있는 한도"
+          value={fmt(totalUsed)}
+          sub={
+            totalLimit > 0
+              ? `한도 ${fmt(totalLimit)}원 중 ${Math.round((totalUsed / totalLimit) * 100)}%`
+              : undefined
+          }
+        />
+      )}
 
       <section className="px-5 pb-3 pt-2">
         {list.length === 0 ? (
@@ -202,7 +194,7 @@ export default function CreditLinePage() {
                       className="h-full rounded-full"
                       style={{
                         width: `${Math.min(100, pct)}%`,
-                        background: l.color,
+                        background: 'var(--color-primary)',
                         transition: 'width 700ms cubic-bezier(0.16, 1, 0.3, 1)',
                       }}
                     />
@@ -212,11 +204,15 @@ export default function CreditLinePage() {
                     style={{ fontSize: 'var(--text-xxs)', color: 'var(--color-text-3)' }}
                   >
                     <span>
-                      <span style={{ color: l.color, fontWeight: 700 }}>{fmt(l.used)}</span>
+                      <span style={{ color: 'var(--color-text-1)', fontWeight: 600 }}>
+                        {fmt(l.used)}
+                      </span>
                       {' / '}
                       {fmt(l.limit)}원
                     </span>
-                    <span style={{ color: l.color, fontWeight: 700 }}>{pct}% 사용</span>
+                    <span style={{ color: 'var(--color-text-1)', fontWeight: 600 }}>
+                      {pct}% 사용
+                    </span>
                   </div>
                 </button>
               );
@@ -511,9 +507,9 @@ function Editor({
                     onClick={() => setDraft({ ...draft, linkedAccountId: a.id })}
                     className="tap shrink-0 rounded-2xl px-4 py-2 text-sm font-medium"
                     style={{
-                      background: sel ? tint(a.color) : 'var(--color-gray-100)',
-                      color: sel ? a.color : 'var(--color-text-2)',
-                      border: `1.5px solid ${sel ? a.color : 'transparent'}`,
+                      background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                      color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                      border: `1.5px solid ${sel ? 'var(--color-primary)' : 'transparent'}`,
                     }}
                   >
                     {a.name}

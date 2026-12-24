@@ -5,6 +5,7 @@ import { useMode } from '@/components/ModeProvider';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import { IconDisplay, IconPicker } from '@/components/ui/IconPicker';
+import Segmented from '@/components/ui/Segmented';
 import Sheet from '@/components/ui/Sheet';
 import WonInput from '@/components/ui/WonInput';
 import { useAllAccounts } from '@/lib/accounts';
@@ -181,7 +182,7 @@ function GoalRows({
             <p
               className="tnum shrink-0"
               style={{
-                color: p.pct === null ? 'var(--color-text-3)' : color,
+                color: p.pct === null ? 'var(--color-text-3)' : 'var(--color-text-1)',
                 fontSize: 'var(--text-base)',
                 fontWeight: 700,
               }}
@@ -223,8 +224,9 @@ function Chip({
       onClick={onClick}
       className="tap rounded-full px-3 py-1.5"
       style={{
-        background: selected ? 'var(--color-text-1)' : 'var(--color-gray-100)',
-        color: selected ? 'var(--color-card)' : 'var(--color-text-2)',
+        background: selected ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+        color: selected ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+        boxShadow: selected ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
         fontSize: 'var(--text-xs)',
         fontWeight: 600,
       }}
@@ -303,35 +305,16 @@ function GoalEditor({
       <div className="mb-3">
         <div className="mb-1.5 flex items-center justify-between">
           <p style={fieldLabel}>목표</p>
-          <div
-            className="flex rounded-full p-[3px]"
-            style={{ background: 'var(--color-gray-100)' }}
-          >
-            {(
-              [
-                ['amount', '금액'],
-                ['months', '지출 N개월치'],
-              ] as const
-            ).map(([k, label]) => {
-              const sel = (k === 'months') === months;
-              return (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setDraft({ ...draft, kind: k })}
-                  className="tap rounded-full px-3 py-1"
-                  style={{
-                    background: sel ? 'var(--color-card)' : 'transparent',
-                    color: sel ? 'var(--color-text-1)' : 'var(--color-text-3)',
-                    fontSize: 'var(--text-xs)',
-                    fontWeight: 600,
-                  }}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
+          <Segmented<'amount' | 'months'>
+            size="sm"
+            fit
+            options={[
+              ['amount', '금액'],
+              ['months', '지출 N개월치'],
+            ]}
+            value={months ? 'months' : 'amount'}
+            onChange={(k) => setDraft({ ...draft, kind: k })}
+          />
         </div>
         {months ? (
           <div className="flex items-center gap-2">

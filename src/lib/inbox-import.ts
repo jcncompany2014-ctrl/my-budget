@@ -90,7 +90,8 @@ const SKIP_LABEL: Record<NonNullable<InboxLogEntry['reason']>, string> = {
 
 /** Why a text was left unrecorded, in a few words. */
 export function skipLabel(reason: InboxLogEntry['reason']): string {
-  return reason ? SKIP_LABEL[reason] : '못 읽은 알림';
+  // An entry an older version logged may carry a word this one doesn't know.
+  return (reason && SKIP_LABEL[reason]) || '못 읽은 알림';
 }
 
 export type ImportContext = {

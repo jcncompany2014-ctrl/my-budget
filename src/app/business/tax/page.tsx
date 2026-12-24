@@ -4,6 +4,7 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 import { SkeletonHome } from '@/components/Skeleton';
 import TopBar from '@/components/TopBar';
+import Segmented from '@/components/ui/Segmented';
 import { useAllTransactions } from '@/lib/storage';
 import CalendarPanel from './CalendarPanel';
 import IncomeTaxPanel from './IncomeTaxPanel';
@@ -37,28 +38,7 @@ function TaxPage() {
     <>
       <TopBar back title="세금" />
       <section className="px-5 pb-3 pt-1">
-        <div className="flex rounded-full p-[3px]" style={{ background: 'var(--color-gray-100)' }}>
-          {TABS.map(([k, label]) => {
-            const sel = tab === k;
-            return (
-              <button
-                key={k}
-                type="button"
-                onClick={() => pick(k)}
-                className="tap flex-1 rounded-full py-2"
-                style={{
-                  background: sel ? 'var(--color-card)' : 'transparent',
-                  color: sel ? 'var(--color-text-1)' : 'var(--color-text-3)',
-                  boxShadow: sel ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
-                  fontSize: 'var(--text-sm)',
-                  fontWeight: 600,
-                }}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
+        <Segmented options={TABS} value={tab} onChange={pick} />
       </section>
       {!ready ? (
         <SkeletonHome />

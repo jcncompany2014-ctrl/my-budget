@@ -51,6 +51,7 @@ export default function Pill({
         background: colors.bg,
         color: colors.fg,
         border: 'none',
+        boxShadow: colors.ring ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
         whiteSpace: 'nowrap',
       }}
     >
@@ -59,13 +60,11 @@ export default function Pill({
   );
 }
 
-function pillColors(tone: Tone, active?: boolean) {
+function pillColors(tone: Tone, active?: boolean): { bg: string; fg: string; ring?: boolean } {
   if (active) {
-    if (tone === 'dark') return { bg: 'var(--color-text-1)', fg: 'var(--color-card)' };
-    if (tone === 'primary') return { bg: 'var(--color-primary)', fg: '#fff' };
     if (tone === 'danger') return { bg: 'var(--color-danger)', fg: '#fff' };
     if (tone === 'warn') return { bg: 'var(--color-warn-soft)', fg: 'var(--color-warn-ink)' };
-    return { bg: 'var(--color-text-1)', fg: 'var(--color-card)' };
+    return { bg: 'var(--color-primary-soft)', fg: 'var(--color-primary-ink)', ring: true };
   }
   switch (tone) {
     case 'primary':

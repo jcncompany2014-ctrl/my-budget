@@ -1,6 +1,5 @@
 'use client';
 
-import { ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 import { useDeferredValue, useMemo, useState } from 'react';
 import CategoryIcon from '@/components/icons/CategoryIcon';
@@ -9,6 +8,7 @@ import { useMode } from '@/components/ModeProvider';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import Hero from '@/components/ui/Hero';
 import Sheet from '@/components/ui/Sheet';
 import WonInput from '@/components/ui/WonInput';
 import { useAccounts } from '@/lib/accounts';
@@ -34,7 +34,6 @@ import {
 } from '@/lib/recurring';
 import { sameMerchant } from '@/lib/same-charge';
 import { useAllTransactions } from '@/lib/storage';
-import { tint } from '@/lib/tint';
 import type { Account, RecurringItem, Transaction } from '@/lib/types';
 
 /** '7.2만' from 10,000 up, '9,900원' below. */
@@ -102,125 +101,128 @@ export default function RecurringSettingsPage() {
     setCreating(true);
   };
 
+  const parts = [
+    { label: '구독', n: totals.subsMonthly },
+    { label: '저축', n: totals.savingMonthly },
+    { label: '고정비', n: totals.otherMonthly },
+  ]
+    .filter((p) => p.n > 0)
+    .map((p) => ({ label: p.label, value: won(p.n) }));
+
   return (
     <>
-      <TopBar title="정기결제" back />
-
-      <section className="px-5 pb-3 pt-1">
-        <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
-          <Link href="/subscriptions" className="tap flex items-center justify-between">
-            <span className="text-xs font-medium" style={{ color: 'var(--color-text-3)' }}>
-              구독 월 환산
-            </span>
-            <span
-              className="inline-flex items-center gap-0.5 text-xs font-semibold"
-              style={{ color: 'var(--color-text-2)' }}
+      <TopBar
+        title="정기결제"
+        back
+        right={
+          totals.subsMonthly > 0 && (
+            <Link
+              href="/subscriptions"
+              className="tap rounded-full px-3 py-2 text-sm font-semibold"
+              style={{ color: 'var(--color-primary-ink)' }}
             >
               구독 정리
-              <ChevronRight size={14} strokeWidth={2.4} />
-            </span>
-          </Link>
-          <p className="tnum mt-1 text-2xl font-bold" style={{ color: 'var(--color-text-1)' }}>
-            {won(totals.subsMonthly)}
-            <span className="ml-1.5 text-sm font-semibold" style={{ color: 'var(--color-text-3)' }}>
-              · 연 {won(totals.subsYearly)}
-            </span>
-          </p>
-          <p
-            className="tnum mt-1.5 flex flex-wrap gap-x-3 text-xs font-medium"
-            style={{ color: 'var(--color-text-2)' }}
-          >
-            <span>자동 저축 월 {won(totals.savingMonthly)}</span>
-            {totals.otherMonthly > 0 && <span>그 외 월 {won(totals.otherMonthly)}</span>}
-            {totals.estimated && <span style={{ color: 'var(--color-text-3)' }}>환율 추정</span>}
-          </p>
-        </div>
-      </section>
+            </Link>
+          )
+        }
+      />
+
+      <Hero
+        label="매달 정해진 돈"
+        tag={totals.estimated ? '환율 추정' : undefined}
+        value={fmt(Math.round(totals.subsMonthly + totals.savingMonthly + totals.otherMonthly))}
+        stats={parts.length > 1 ? parts : undefined}
+      />
 
       {list.length > 0 && (
-        <section className="space-y-2 px-5 pb-3 pt-2">
-          {list.map(({ r, days, active }) => {
-            const m = modeOf(r);
-            // Not posted until it has somewhere to land (see ensureAutoRecurring).
-            const waits = active && m === 'post' && transferWaits(r, allAccounts);
-            const where = waits
-              ? '입금 계좌를 다시 골라 주세요'
-              : r.toAcc
-                ? `→ ${accountName(r.toAcc) ?? '계좌'}`
-                : `${accountName(r.acc) ?? '주거래'} · ${MODE_SHORT[m]}`;
-            const urgent = active && days !== null && days <= 3;
-            const badge = !active
-              ? r.cancelledAt
-                ? '해지'
-                : '종료'
-              : days === null
-                ? null
-                : days === 0
-                  ? '오늘'
-                  : `D-${days}`;
-            return (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => {
-                  setEditing(r);
-                  setCreating(false);
-                }}
-                className="tap flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left"
-                style={{ background: 'var(--color-card)', opacity: active ? 1 : 0.55 }}
-              >
-                <MerchantAvatar merchant={r.name} catId={r.cat} size={40} />
-                <div className="min-w-0 flex-1">
-                  <p
-                    className="truncate text-base font-medium"
-                    style={{ color: 'var(--color-text-1)' }}
-                  >
-                    {r.name}
-                  </p>
-                  <div className="mt-0.5 flex items-center gap-1.5">
-                    <span
-                      className="truncate"
-                      style={{
-                        color: waits ? 'var(--color-danger-ink)' : 'var(--color-text-3)',
-                        fontSize: 'var(--text-xxs)',
-                      }}
+        <section className="px-5 pb-3">
+          <div
+            className="overflow-hidden rounded-2xl py-1"
+            style={{ background: 'var(--color-card)' }}
+          >
+            {list.map(({ r, days, active }) => {
+              const m = modeOf(r);
+              // Not posted until it has somewhere to land (see ensureAutoRecurring).
+              const waits = active && m === 'post' && transferWaits(r, allAccounts);
+              const where = waits
+                ? '입금 계좌를 다시 골라 주세요'
+                : r.toAcc
+                  ? `→ ${accountName(r.toAcc) ?? '계좌'}`
+                  : `${accountName(r.acc) ?? '주거래'} · ${MODE_SHORT[m]}`;
+              const urgent = active && days !== null && days <= 3;
+              const badge = !active
+                ? r.cancelledAt
+                  ? '해지'
+                  : '종료'
+                : days === null
+                  ? null
+                  : days === 0
+                    ? '오늘'
+                    : `D-${days}`;
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => {
+                    setEditing(r);
+                    setCreating(false);
+                  }}
+                  className="tap flex w-full items-center gap-3 px-5 py-3 text-left"
+                  style={{ opacity: active ? 1 : 0.55 }}
+                >
+                  <MerchantAvatar merchant={r.name} catId={r.cat} size={40} />
+                  <div className="min-w-0 flex-1">
+                    <p
+                      className="truncate text-base font-medium"
+                      style={{ color: 'var(--color-text-1)' }}
                     >
-                      {cycleLabel(r)} · {where}
-                    </span>
-                    {badge && (
+                      {r.name}
+                    </p>
+                    <div className="mt-0.5 flex items-center gap-1.5">
                       <span
-                        className="tnum shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5"
+                        className="truncate"
                         style={{
-                          background: urgent ? 'var(--color-danger)' : 'var(--color-gray-100)',
-                          color: urgent ? '#fff' : 'var(--color-text-3)',
+                          color: waits ? 'var(--color-danger-ink)' : 'var(--color-text-3)',
                           fontSize: 'var(--text-xxs)',
-                          fontWeight: 700,
                         }}
                       >
-                        {badge}
+                        {cycleLabel(r)} · {where}
                       </span>
-                    )}
+                      {badge && (
+                        <span
+                          className="tnum shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5"
+                          style={{
+                            background: 'var(--color-gray-100)',
+                            color: urgent ? 'var(--color-text-1)' : 'var(--color-text-3)',
+                            fontSize: 'var(--text-xxs)',
+                            fontWeight: 700,
+                          }}
+                        >
+                          {badge}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                </div>
-                <div className="shrink-0 text-right">
-                  <p
-                    className="tnum text-base font-semibold"
-                    style={{ color: 'var(--color-text-1)' }}
-                  >
-                    {r.usd ? usdLabel(r.usd) : `${fmt(r.amount)}원`}
-                  </p>
-                  {r.usd ? (
+                  <div className="shrink-0 text-right">
                     <p
-                      className="tnum"
-                      style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
+                      className="tnum text-base font-semibold"
+                      style={{ color: 'var(--color-text-1)' }}
                     >
-                      ≈{fmt(chargeKRW(r, rate))}원
+                      {r.usd ? usdLabel(r.usd) : `${fmt(r.amount)}원`}
                     </p>
-                  ) : null}
-                </div>
-              </button>
-            );
-          })}
+                    {r.usd ? (
+                      <p
+                        className="tnum"
+                        style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
+                      >
+                        ≈{fmt(chargeKRW(r, rate))}원
+                      </p>
+                    ) : null}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </section>
       )}
 
@@ -461,8 +463,9 @@ function RecurringEditor({
                   onClick={() => patch({ month: m })}
                   className="tap tnum h-9 rounded-lg text-sm font-semibold"
                   style={{
-                    background: on ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                    color: on ? '#fff' : 'var(--color-text-2)',
+                    background: on ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                    color: on ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                    boxShadow: on ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                   }}
                 >
                   {m}월
@@ -546,8 +549,8 @@ function RecurringEditor({
                 }}
                 className="tap flex flex-col items-center gap-1 rounded-2xl px-1 py-2.5"
                 style={{
-                  background: sel ? tint(c.color) : 'var(--color-gray-100)',
-                  border: `2px solid ${sel ? c.color : 'transparent'}`,
+                  background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                  border: `2px solid ${sel ? 'var(--color-primary)' : 'transparent'}`,
                 }}
               >
                 <CategoryIcon catId={c.id} bare size={16} />
@@ -745,7 +748,7 @@ function Segmented({
             onClick={() => onChange(v)}
             className="tap flex-1 rounded-lg text-sm font-semibold"
             style={{
-              background: on ? 'var(--color-card)' : 'transparent',
+              background: on ? 'var(--color-thumb)' : 'transparent',
               color: on ? 'var(--color-text-1)' : 'var(--color-text-3)',
               boxShadow: on ? '0 1px 2px rgba(0,0,0,0.08)' : 'none',
             }}
@@ -772,9 +775,10 @@ function AccountChips({
   options: Account[];
   onChange: (id: string | undefined) => void;
 }) {
-  const chip = (selected: boolean, color: string) => ({
-    background: selected ? color : 'var(--color-gray-100)',
-    color: selected ? '#fff' : 'var(--color-text-2)',
+  const chip = (selected: boolean) => ({
+    background: selected ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+    color: selected ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+    boxShadow: selected ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
     fontSize: 'var(--text-xs)',
     fontWeight: 600,
   });
@@ -788,7 +792,7 @@ function AccountChips({
           type="button"
           onClick={() => onChange(undefined)}
           className="tap rounded-lg px-3 py-2"
-          style={chip(!value, 'var(--color-text-1)')}
+          style={chip(!value)}
         >
           {none}
         </button>
@@ -798,7 +802,7 @@ function AccountChips({
             type="button"
             onClick={() => onChange(a.id)}
             className="tap rounded-lg px-3 py-2"
-            style={chip(value === a.id, 'var(--color-primary)')}
+            style={chip(value === a.id)}
           >
             {a.name}
           </button>

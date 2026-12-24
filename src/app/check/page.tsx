@@ -642,8 +642,8 @@ function StepHead({ n, title, right }: { n: number; title: string; right?: strin
       <span
         className="tnum flex h-5 w-5 items-center justify-center rounded-full"
         style={{
-          background: 'var(--color-text-1)',
-          color: 'var(--color-card)',
+          background: 'var(--color-gray-100)',
+          color: 'var(--color-text-2)',
           fontSize: 'var(--text-xxs)',
           fontWeight: 700,
         }}

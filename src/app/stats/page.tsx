@@ -14,6 +14,7 @@ import TopBar from '@/components/TopBar';
 import BarList from '@/components/ui/BarList';
 import CardTitle from '@/components/ui/CardTitle';
 import Hero from '@/components/ui/Hero';
+import Segmented from '@/components/ui/Segmented';
 import { computePnl, pnlByMonth } from '@/lib/biz-pnl';
 import { isThinMonth } from '@/lib/budgets';
 import { CATEGORIES } from '@/lib/categories';
@@ -135,36 +136,17 @@ export default function StatsPage() {
       <CheckCard />
 
       <section className="px-5 pb-3">
-        <div className="flex rounded-full p-[3px]" style={{ background: 'var(--color-gray-100)' }}>
-          {(
-            [
-              ['month', '이번 달'],
-              ['week', '최근 7일'],
-            ] as const
-          ).map(([k, text]) => {
-            const active = period === k;
-            return (
-              <button
-                key={k}
-                type="button"
-                onClick={() => {
-                  setPeriod(k);
-                  setAllCats(false);
-                }}
-                className="tap flex-1 rounded-full py-2"
-                style={{
-                  background: active ? 'var(--color-card)' : 'transparent',
-                  color: active ? 'var(--color-text-1)' : 'var(--color-text-3)',
-                  boxShadow: active ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
-                  fontSize: 'var(--text-sm)',
-                  fontWeight: 600,
-                }}
-              >
-                {text}
-              </button>
-            );
-          })}
-        </div>
+        <Segmented<Period>
+          options={[
+            ['month', '이번 달'],
+            ['week', '최근 7일'],
+          ]}
+          value={period}
+          onChange={(k) => {
+            setPeriod(k);
+            setAllCats(false);
+          }}
+        />
       </section>
 
       {/* The period's total and, for the month, how it is going against the last one. */}

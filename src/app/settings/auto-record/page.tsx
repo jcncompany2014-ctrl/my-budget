@@ -720,8 +720,8 @@ function AdoptAddress({
         disabled={busy}
         className="tap absolute right-1.5 top-1.5 flex h-9 items-center gap-1 rounded-xl px-3"
         style={{
-          background: 'var(--color-text-1)',
-          color: 'var(--color-card)',
+          background: 'var(--color-primary-soft)',
+          color: 'var(--color-primary-ink)',
           fontSize: 'var(--text-xs)',
           fontWeight: 700,
         }}
@@ -776,8 +776,8 @@ function StepCard({
             <span
               className="tnum flex h-6 w-6 items-center justify-center rounded-full"
               style={{
-                background: 'var(--color-text-1)',
-                color: 'var(--color-card)',
+                background: 'var(--color-gray-100)',
+                color: 'var(--color-text-2)',
                 fontSize: 'var(--text-xs)',
                 fontWeight: 700,
               }}
@@ -931,7 +931,7 @@ function ShortcutGuide({ onCopy }: { onCopy: () => void }) {
               onClick={() => setTab(k)}
               className="tap rounded-lg py-2"
               style={{
-                background: on ? 'var(--color-card)' : 'transparent',
+                background: on ? 'var(--color-thumb)' : 'transparent',
                 boxShadow: on ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
               }}
             >
@@ -1169,8 +1169,8 @@ function TestPanel({ inboxKey }: { inboxKey: string }) {
           onClick={paste}
           className="tap absolute right-2 top-2 flex h-8 items-center gap-1 rounded-lg px-2.5"
           style={{
-            background: 'var(--color-text-1)',
-            color: 'var(--color-card)',
+            background: 'var(--color-primary-soft)',
+            color: 'var(--color-primary-ink)',
             fontSize: 'var(--text-xs)',
             fontWeight: 700,
           }}

@@ -1,10 +1,12 @@
 'use client';
 
+import { ChevronLeft } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import CategoryIcon from '@/components/icons/CategoryIcon';
 import { SkeletonHome } from '@/components/Skeleton';
 import { useToast } from '@/components/Toast';
+import Segmented from '@/components/ui/Segmented';
 import Sheet from '@/components/ui/Sheet';
 import WonInput from '@/components/ui/WonInput';
 import { useAccounts } from '@/lib/accounts';
@@ -12,7 +14,6 @@ import { CATEGORIES, categoriesForRow, expenseCategoriesByScope } from '@/lib/ca
 import { localDayKey, localTimeHHMM } from '@/lib/dates';
 import { fmt } from '@/lib/format';
 import { useAllTransactions } from '@/lib/storage';
-import { tint } from '@/lib/tint';
 import { accountChoices, isOwnerMoveRow } from '@/lib/tx-effects';
 import type { Scope, Transaction } from '@/lib/types';
 
@@ -126,64 +127,35 @@ function EditTxPage() {
 
   return (
     <div className="flex min-h-dvh flex-col" style={{ background: 'var(--color-card)' }}>
-      <header className="flex items-center justify-between px-3 pt-3">
+      <header className="flex items-center gap-1 px-2 pt-3">
         <button
           type="button"
           onClick={() => router.back()}
-          className="tap rounded-full px-3 py-2 text-sm font-medium"
-          style={{ color: 'var(--color-text-3)' }}
+          aria-label="뒤로"
+          className="tap flex h-10 w-10 items-center justify-center rounded-full"
+          style={{ color: 'var(--color-text-1)' }}
         >
-          취소
+          <ChevronLeft size={24} strokeWidth={2.2} />
         </button>
-        <h1 className="text-base font-semibold" style={{ color: 'var(--color-text-1)' }}>
+        <h1 style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}>
           거래 편집
         </h1>
-        <button
-          type="button"
-          disabled={!valid}
-          onClick={submit}
-          className="tap rounded-full px-3 py-2 text-sm font-semibold disabled:opacity-40"
-          style={{ color: 'var(--color-primary-ink)' }}
-        >
-          저장
-        </button>
       </header>
 
       {!isLeg && (
         <section className="px-4 pb-3 pt-4">
-          <div
-            className="flex rounded-full p-[3px]"
-            style={{ background: 'var(--color-gray-100)' }}
-          >
-            {(['expense', 'income'] as const).map((k) => {
-              const sel = type === k;
-              return (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => {
-                    setType(k);
-                    const list = k === 'expense' ? expenseList : incomeList;
-                    if (!list.find((c) => c.id === cat)) setCat(list[0]?.id ?? '');
-                  }}
-                  className="tap flex-1 rounded-full py-2 text-sm font-semibold"
-                  style={{
-                    background: sel ? 'var(--color-card)' : 'transparent',
-                    color: sel ? 'var(--color-text-1)' : 'var(--color-text-3)',
-                    boxShadow: sel ? '0 1px 2px rgba(0,0,0,0.08)' : 'none',
-                  }}
-                >
-                  {scope === 'business'
-                    ? k === 'expense'
-                      ? '비용'
-                      : '매출'
-                    : k === 'expense'
-                      ? '지출'
-                      : '수입'}
-                </button>
-              );
-            })}
-          </div>
+          <Segmented<'expense' | 'income'>
+            options={[
+              ['expense', scope === 'business' ? '비용' : '지출'],
+              ['income', scope === 'business' ? '매출' : '수입'],
+            ]}
+            value={type}
+            onChange={(k) => {
+              setType(k);
+              const list = k === 'expense' ? expenseList : incomeList;
+              if (!list.find((c) => c.id === cat)) setCat(list[0]?.id ?? '');
+            }}
+          />
         </section>
       )}
 
@@ -217,14 +189,14 @@ function EditTxPage() {
                   onClick={() => setCat(c.id)}
                   className="tap flex flex-col items-center gap-1.5 rounded-2xl px-1 py-3"
                   style={{
-                    background: sel ? tint(c.color) : 'var(--color-gray-100)',
-                    border: `2px solid ${sel ? c.color : 'transparent'}`,
+                    background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                    border: `2px solid ${sel ? 'var(--color-primary)' : 'transparent'}`,
                   }}
                 >
                   <CategoryIcon catId={c.id} size={28} />
                   <span
                     className="text-xxs font-medium"
-                    style={{ color: sel ? c.color : 'var(--color-text-2)' }}
+                    style={{ color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)' }}
                   >
                     {c.name}
                   </span>
@@ -270,9 +242,9 @@ function EditTxPage() {
                 onClick={() => setAccId(a.id)}
                 className="tap shrink-0 rounded-2xl px-4 py-2 text-sm font-medium"
                 style={{
-                  background: sel ? tint(a.color) : 'var(--color-gray-100)',
-                  color: sel ? a.color : 'var(--color-text-2)',
-                  border: `1.5px solid ${sel ? a.color : 'transparent'}`,
+                  background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                  color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                  border: `1.5px solid ${sel ? 'var(--color-primary)' : 'transparent'}`,
                 }}
               >
                 {a.name}
@@ -371,14 +343,6 @@ function EditTxPage() {
           paddingBottom: 'calc(env(safe-area-inset-bottom) + 16px)',
         }}
       >
-        <button
-          type="button"
-          onClick={() => router.back()}
-          className="tap h-14 w-20 rounded-2xl text-base font-semibold"
-          style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
-        >
-          취소
-        </button>
         <button
           type="button"
           disabled={!valid}

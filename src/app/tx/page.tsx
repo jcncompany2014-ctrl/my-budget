@@ -336,60 +336,14 @@ function TxDetailPage() {
         </div>
       </header>
 
-      <section className="px-6 pb-8 pt-6 text-center">
+      <section className="px-6 pb-7 pt-4 text-center">
         {isTransferCategory(item.cat) || item.transferPairId ? (
-          <CategoryIcon catId={item.cat} size={72} style={{ margin: '0 auto 16px' }} />
+          <CategoryIcon catId={item.cat} size={60} style={{ margin: '0 auto 12px' }} />
         ) : (
-          <div className="mb-4 flex justify-center">
-            <MerchantAvatar merchant={item.merchant} catId={item.cat} size={72} />
+          <div className="mb-3 flex justify-center">
+            <MerchantAvatar merchant={item.merchant} catId={item.cat} size={60} />
           </div>
         )}
-        {fixedCat || (item.reimburse && !costed) ? (
-          <p
-            style={{
-              color: 'var(--color-text-3)',
-              fontSize: 'var(--text-xxs)',
-              fontWeight: 600,
-              letterSpacing: '0.04em',
-            }}
-          >
-            {item.reimburse && !costed
-              ? '사업 대납 · 채무'
-              : `${cat?.name ?? '기타'}${transfer ? ' · 이체' : ''}`}
-          </p>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setPicking('cat')}
-            aria-label={`카테고리 ${cat?.name ?? '기타'} 바꾸기`}
-            className="tap mx-auto flex h-10 items-center gap-0.5 rounded-full pl-3.5 pr-2"
-            style={{
-              background: 'var(--color-card)',
-              color: 'var(--color-text-2)',
-              fontSize: 'var(--text-sm)',
-              fontWeight: 600,
-            }}
-          >
-            {cat?.name ?? '기타'}
-            <ChevronRight size={15} strokeWidth={2.6} color="var(--color-text-3)" />
-          </button>
-        )}
-        <p
-          className="tnum mt-1.5 tracking-tight"
-          style={{
-            color: isIncome ? 'var(--color-primary-ink)' : 'var(--color-text-1)',
-            fontSize: 32,
-            fontWeight: 700,
-            letterSpacing: '-0.03em',
-            lineHeight: 1.1,
-          }}
-        >
-          {isIncome ? '+' : '−'}
-          {fmt(item.amount)}
-          <span style={{ fontSize: 'var(--text-lg)', marginLeft: 2, color: 'var(--color-text-3)' }}>
-            원
-          </span>
-        </p>
         <button
           type="button"
           onClick={() => {
@@ -397,17 +351,15 @@ function TxDetailPage() {
               router.push(`/merchant?name=${encodeURIComponent(item.merchant.trim())}`);
             }
           }}
-          className="tap mt-2 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5"
+          className="tap inline-flex max-w-full items-center gap-1 rounded-full px-3 py-1"
           style={{
-            background: 'var(--color-card)',
-            boxShadow: '0 1px 2px rgba(20, 28, 40, 0.06)',
-            color: 'var(--color-text-1)',
+            color: 'var(--color-text-2)',
             fontSize: 'var(--text-base)',
             fontWeight: 600,
           }}
           aria-label={`${item.merchant}의 모든 거래 보기`}
         >
-          {item.merchant}
+          <span className="truncate">{item.merchant}</span>
           <svg viewBox="0 0 24 24" width={14} height={14} fill="none">
             <path
               d="M9 6l6 6-6 6"
@@ -418,21 +370,68 @@ function TxDetailPage() {
             />
           </svg>
         </button>
-        {item.source === 'notification' && (
-          <Link
-            href="/inbox"
-            className="tap mx-auto mt-2.5 flex w-fit items-center gap-1 rounded-full px-2.5 py-1"
-            style={{
-              background: 'var(--color-primary-soft)',
-              color: 'var(--color-primary-ink)',
-              fontSize: 'var(--text-xxs)',
-              fontWeight: 700,
-            }}
-          >
-            <BellRing size={11} strokeWidth={2.8} />
-            카드 알림으로 자동 기록
-          </Link>
-        )}
+        <p
+          className="tnum mt-1"
+          style={{
+            color: isIncome ? 'var(--color-primary-ink)' : 'var(--color-text-1)',
+            fontSize: 'var(--text-3xl)',
+            fontWeight: 700,
+            letterSpacing: '-0.03em',
+            lineHeight: 1.1,
+          }}
+        >
+          {isIncome ? '+' : '−'}
+          {fmt(item.amount)}
+          <span style={{ fontSize: 'var(--text-xl)', marginLeft: 2, color: 'var(--color-text-3)' }}>
+            원
+          </span>
+        </p>
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+          {fixedCat || (item.reimburse && !costed) ? (
+            <p
+              style={{
+                color: 'var(--color-text-3)',
+                fontSize: 'var(--text-xxs)',
+                fontWeight: 600,
+              }}
+            >
+              {item.reimburse && !costed
+                ? '사업 대납 · 채무'
+                : `${cat?.name ?? '기타'}${transfer ? ' · 이체' : ''}`}
+            </p>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setPicking('cat')}
+              aria-label={`카테고리 ${cat?.name ?? '기타'} 바꾸기`}
+              className="tap flex h-9 items-center gap-0.5 rounded-full pl-3.5 pr-2"
+              style={{
+                background: 'var(--color-card)',
+                color: 'var(--color-text-2)',
+                fontSize: 'var(--text-sm)',
+                fontWeight: 600,
+              }}
+            >
+              {cat?.name ?? '기타'}
+              <ChevronRight size={15} strokeWidth={2.6} color="var(--color-text-3)" />
+            </button>
+          )}
+          {item.source === 'notification' && (
+            <Link
+              href="/inbox"
+              className="tap flex h-9 items-center gap-1 rounded-full px-3"
+              style={{
+                background: 'var(--color-primary-soft)',
+                color: 'var(--color-primary-ink)',
+                fontSize: 'var(--text-xs)',
+                fontWeight: 600,
+              }}
+            >
+              <BellRing size={13} strokeWidth={2.4} />
+              자동 기록
+            </Link>
+          )}
+        </div>
       </section>
 
       <section
@@ -448,7 +447,6 @@ function TxDetailPage() {
             type="button"
             onClick={() => setPicking('acc')}
             className="tap flex w-full items-center justify-between px-5 py-4 text-left"
-            style={{ borderBottom: '1px solid var(--color-divider)' }}
           >
             <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
               계좌
@@ -467,7 +465,6 @@ function TxDetailPage() {
             type="button"
             onClick={() => setPicking('inst')}
             className="tap flex w-full items-center justify-between px-5 py-4 text-left"
-            style={{ borderBottom: '1px solid var(--color-divider)' }}
           >
             <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
               할부
@@ -488,7 +485,6 @@ function TxDetailPage() {
             aria-checked={due}
             onClick={toggleReimburse}
             className="tap flex w-full items-center justify-between px-5 py-3.5 text-left"
-            style={{ borderBottom: '1px solid var(--color-divider)' }}
           >
             <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
               사업 대납
@@ -519,7 +515,6 @@ function TxDetailPage() {
             aria-checked={costed}
             onClick={toggleCosted}
             className="tap flex w-full items-center justify-between px-5 py-3.5 text-left"
-            style={{ borderBottom: '1px solid var(--color-divider)' }}
           >
             <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
               사업 비용으로 잡기
@@ -566,7 +561,6 @@ function TxDetailPage() {
               );
             }}
             className="tap flex w-full items-center justify-between px-5 py-4 text-left"
-            style={{ borderBottom: '1px solid var(--color-divider)' }}
           >
             <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
               사업 대납
@@ -587,7 +581,6 @@ function TxDetailPage() {
               });
             }}
             className="tap flex w-full items-center justify-between px-5 py-4 text-left"
-            style={{ borderBottom: '1px solid var(--color-divider)' }}
           >
             <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
               외상
@@ -691,8 +684,9 @@ function InstallmentSheet({
               aria-pressed={on}
               className="tap tnum h-12 rounded-xl"
               style={{
-                background: on ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                color: on ? '#fff' : 'var(--color-text-1)',
+                background: on ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                color: on ? 'var(--color-primary-ink)' : 'var(--color-text-1)',
+                boxShadow: on ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                 fontSize: 'var(--text-sm)',
                 fontWeight: 600,
               }}
@@ -776,10 +770,7 @@ function InstallmentSheet({
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
-    <div
-      className="flex items-center justify-between px-5 py-4"
-      style={{ borderBottom: '1px solid var(--color-divider)' }}
-    >
+    <div className="flex items-center justify-between px-5 py-4">
       <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
         {label}
       </span>

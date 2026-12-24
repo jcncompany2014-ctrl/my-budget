@@ -9,8 +9,8 @@ import TopBar from '@/components/TopBar';
 import BarList from '@/components/ui/BarList';
 import Card from '@/components/ui/Card';
 import Hero from '@/components/ui/Hero';
-import Pill from '@/components/ui/Pill';
 import Section from '@/components/ui/Section';
+import Segmented from '@/components/ui/Segmented';
 import {
   computePnl,
   drawShare,
@@ -34,6 +34,8 @@ const PERIOD_LABEL: Record<Period, string> = {
   quarter: '이번 분기',
   year: '올해',
 };
+
+const PERIODS = (Object.keys(PERIOD_LABEL) as Period[]).map((k) => [k, PERIOD_LABEL[k]] as const);
 
 export default function PnLPage() {
   const { tx, ready } = useAllTransactions();
@@ -75,13 +77,7 @@ export default function PnLPage() {
       <TopBar back title="손익" />
 
       <Section topGap={4} bottomGap={4}>
-        <div className="flex gap-1.5">
-          {(Object.keys(PERIOD_LABEL) as Period[]).map((k) => (
-            <Pill key={k} tone="primary" active={period === k} onClick={() => setPeriod(k)}>
-              {PERIOD_LABEL[k]}
-            </Pill>
-          ))}
-        </div>
+        <Segmented options={PERIODS} value={period} onChange={setPeriod} />
       </Section>
 
       <Hero

@@ -159,8 +159,9 @@ export default function PrinciplesPage() {
                   onClick={() => toggleMonth(m)}
                   className="tap tnum h-9 rounded-lg"
                   style={{
-                    background: on ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                    color: on ? '#fff' : 'var(--color-text-2)',
+                    background: on ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                    color: on ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                    boxShadow: on ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                     fontSize: 'var(--text-sm)',
                     fontWeight: 600,
                   }}
@@ -225,8 +226,9 @@ export default function PrinciplesPage() {
                 }}
                 className="tap tnum h-11 rounded-xl"
                 style={{
-                  background: on ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                  color: on ? '#fff' : 'var(--color-text-1)',
+                  background: on ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                  color: on ? 'var(--color-primary-ink)' : 'var(--color-text-1)',
+                  boxShadow: on ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                   fontSize: 'var(--text-base)',
                   fontWeight: 600,
                 }}

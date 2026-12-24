@@ -339,8 +339,8 @@ function SubscriptionCard({
               <span
                 className="tnum shrink-0 rounded-full px-1.5 py-0.5"
                 style={{
-                  background: soon ? 'var(--color-danger)' : 'var(--color-gray-100)',
-                  color: soon ? '#fff' : 'var(--color-text-3)',
+                  background: 'var(--color-gray-100)',
+                  color: soon ? 'var(--color-text-1)' : 'var(--color-text-3)',
                   fontSize: 'var(--text-xxs)',
                   fontWeight: 700,
                 }}

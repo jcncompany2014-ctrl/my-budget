@@ -271,8 +271,9 @@ export default function TransferPage() {
                 onClick={() => applyPreset(p)}
                 className="tap shrink-0 rounded-full px-3 py-1.5 disabled:opacity-40"
                 style={{
-                  background: on ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                  color: on ? '#fff' : 'var(--color-text-2)',
+                  background: on ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                  color: on ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                  boxShadow: on ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                   fontSize: 'var(--text-xs)',
                   fontWeight: 600,
                 }}

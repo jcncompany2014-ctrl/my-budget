@@ -8,8 +8,8 @@ import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import Money from '@/components/Money';
 import { SkeletonHome } from '@/components/Skeleton';
 import TopBar from '@/components/TopBar';
-import Pill from '@/components/ui/Pill';
 import Section from '@/components/ui/Section';
+import Segmented from '@/components/ui/Segmented';
 import { useAllAccounts } from '@/lib/accounts';
 import { type CashMonth, cashflowByMonth, cashNet, mmdd, type OwnerDebt } from '@/lib/biz-forecast';
 import { monthKeys } from '@/lib/biz-pnl';
@@ -184,19 +184,17 @@ export default function CashflowPage() {
       <Section
         title="지난 현금흐름"
         right={
-          <div className="flex gap-1">
-            {([3, 6, 12] as Period[]).map((p) => (
-              <Pill
-                key={p}
-                size="sm"
-                tone="primary"
-                active={period === p}
-                onClick={() => setPeriod(p)}
-              >
-                {p}개월
-              </Pill>
-            ))}
-          </div>
+          <Segmented<Period>
+            size="sm"
+            fit
+            options={[
+              [3, '3개월'],
+              [6, '6개월'],
+              [12, '12개월'],
+            ]}
+            value={period}
+            onChange={setPeriod}
+          />
         }
       >
         <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
@@ -336,8 +334,41 @@ function Flows({ m, compact }: { m: CashMonth; compact?: boolean }) {
     },
     { label: '이체', value: m.transfers, sub: '순액' },
   ];
+  // The period's own figures get a line each, so what they are made of is never cut off.
+  if (!compact) {
+    return (
+      <div className="mt-3 flex flex-col gap-2.5">
+        {items.map((it) => (
+          <div key={it.label} className="flex items-baseline gap-2">
+            <span
+              className="shrink-0"
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
+            >
+              {it.label}
+            </span>
+            <span
+              className="tnum min-w-0 flex-1 truncate"
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
+            >
+              {it.sub}
+            </span>
+            <span
+              className="tnum shrink-0"
+              style={{
+                color: it.value < 0 ? 'var(--color-danger-ink)' : 'var(--color-text-1)',
+                fontSize: 'var(--text-sm)',
+                fontWeight: 600,
+              }}
+            >
+              {signed(it.value)}
+            </span>
+          </div>
+        ))}
+      </div>
+    );
+  }
   return (
-    <div className={`grid grid-cols-4 gap-2 ${compact ? 'mt-1.5' : 'mt-3'}`}>
+    <div className="mt-1.5 grid grid-cols-4 gap-2">
       {items.map((it) => (
         <div key={it.label} className="min-w-0">
           <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}>
@@ -347,20 +378,12 @@ function Flows({ m, compact }: { m: CashMonth; compact?: boolean }) {
             className="tnum truncate"
             style={{
               color: it.value < 0 ? 'var(--color-danger-ink)' : 'var(--color-text-1)',
-              fontSize: compact ? 'var(--text-xs)' : 'var(--text-sm)',
+              fontSize: 'var(--text-xs)',
               fontWeight: 600,
             }}
           >
             {signed(it.value)}
           </p>
-          {!compact && (
-            <p
-              className="tnum truncate"
-              style={{ color: 'var(--color-text-4)', fontSize: 'var(--text-xxs)' }}
-            >
-              {it.sub}
-            </p>
-          )}
         </div>
       ))}
     </div>

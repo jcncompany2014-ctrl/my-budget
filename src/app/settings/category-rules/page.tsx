@@ -189,8 +189,9 @@ function MatchToggle({
       onClick={onToggle}
       className={`tap shrink-0 rounded-xl px-3 ${tall ? 'h-11' : 'h-8'}`}
       style={{
-        background: exact ? 'var(--color-text-1)' : 'var(--color-gray-100)',
-        color: exact ? 'var(--color-card)' : 'var(--color-text-2)',
+        background: exact ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+        color: exact ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+        boxShadow: exact ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
         fontSize: 'var(--text-xs)',
         fontWeight: 600,
       }}

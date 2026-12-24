@@ -3,12 +3,12 @@
 import { Banknote } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useMode } from '@/components/ModeProvider';
-import Money from '@/components/Money';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import DecimalInput from '@/components/ui/DecimalInput';
 import EmptyState from '@/components/ui/EmptyState';
+import Hero from '@/components/ui/Hero';
 import { IconDisplay, IconPicker } from '@/components/ui/IconPicker';
 import Sheet from '@/components/ui/Sheet';
 import WonInput from '@/components/ui/WonInput';
@@ -79,27 +79,18 @@ export default function LoansPage() {
     <>
       <TopBar title={mode === 'business' ? '사업 대출' : '개인 대출'} back />
 
-      <section className="px-5 pb-3 pt-1">
-        <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}>
-            총 대출 잔액
-          </p>
-          <Money
-            value={-totalDebt}
-            sign="negative"
-            className="mt-1 block tracking-tight"
-            style={{
-              fontSize: 'var(--text-xl)',
-              fontWeight: 700,
-              color: 'var(--color-danger-ink)',
-            }}
-          />
-          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 4 }}>
-            {list.length}건
-            {inOwner > 0 && ` · 대표 차입금 ${fmtShort(inOwner)}원은 대표에게 갚을 돈에 있어요`}
-          </p>
-        </div>
-      </section>
+      {list.length > 0 && (
+        <Hero
+          label="남은 대출"
+          tag={list.length > 1 ? `${list.length}건` : undefined}
+          value={fmt(totalDebt)}
+          sub={
+            inOwner > 0
+              ? `대표 차입금 ${fmtShort(inOwner)}원은 대표에게 갚을 돈에 있어요`
+              : undefined
+          }
+        />
+      )}
 
       <section className="px-5 pb-3 pt-2">
         {list.length === 0 ? (
@@ -222,7 +213,7 @@ export default function LoansPage() {
                       className="h-full rounded-full"
                       style={{
                         width: `${pct}%`,
-                        background: l.color,
+                        background: 'var(--color-primary)',
                         transition: 'width 700ms cubic-bezier(0.16, 1, 0.3, 1)',
                       }}
                     />
@@ -232,11 +223,15 @@ export default function LoansPage() {
                     style={{ fontSize: 'var(--text-xxs)', color: 'var(--color-text-3)' }}
                   >
                     <span>
-                      <span style={{ color: l.color, fontWeight: 700 }}>{fmt(paid)}</span>
+                      <span style={{ color: 'var(--color-text-1)', fontWeight: 600 }}>
+                        {fmt(paid)}
+                      </span>
                       {' / '}
                       {fmt(l.principal)}원
                     </span>
-                    <span style={{ color: l.color, fontWeight: 700 }}>{pct}% 상환</span>
+                    <span style={{ color: 'var(--color-text-1)', fontWeight: 600 }}>
+                      {pct}% 상환
+                    </span>
                   </div>
                 </button>
               );
@@ -585,8 +580,9 @@ function BankTerms({
                 }
                 className="tap rounded-xl py-3"
                 style={{
-                  background: sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                  color: sel ? '#fff' : 'var(--color-text-2)',
+                  background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                  color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                  boxShadow: sel ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                   fontSize: 'var(--text-sm)',
                   fontWeight: 600,
                 }}
@@ -742,9 +738,9 @@ function BankTerms({
                       onClick={() => setDraft({ ...draft, linkedAccountId: a.id })}
                       className="tap shrink-0 rounded-2xl px-4 py-2 text-sm font-medium"
                       style={{
-                        background: sel ? tint(a.color) : 'var(--color-gray-100)',
-                        color: sel ? a.color : 'var(--color-text-2)',
-                        border: `1.5px solid ${sel ? a.color : 'transparent'}`,
+                        background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                        color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                        border: `1.5px solid ${sel ? 'var(--color-primary)' : 'transparent'}`,
                       }}
                     >
                       {a.name}

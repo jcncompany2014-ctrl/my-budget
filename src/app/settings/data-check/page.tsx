@@ -1,11 +1,10 @@
 'use client';
 
-import { CheckCircle2, ShieldCheck, Wrench } from 'lucide-react';
+import { ShieldCheck, Wrench } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
-import EmptyState from '@/components/ui/EmptyState';
 import {
   applyRepair,
   applyRepairs,
@@ -141,16 +140,6 @@ export default function DataCheckPage() {
               )}
             </div>
           </div>
-        </section>
-      )}
-
-      {report && report.issues.length === 0 && (
-        <section className="px-5 pb-10 pt-2">
-          <EmptyState
-            icon={CheckCircle2}
-            title="모든 데이터가 정상이에요"
-            hint="계좌·카테고리 참조와 이체 짝 모두 정상"
-          />
         </section>
       )}
 

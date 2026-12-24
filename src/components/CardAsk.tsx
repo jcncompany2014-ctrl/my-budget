@@ -78,8 +78,8 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
       onClick={() => pick('new', scope)}
       className="tap flex h-10 shrink-0 items-center gap-1 rounded-full pl-2.5 pr-3.5"
       style={{
-        background: 'var(--color-text-1)',
-        color: 'var(--color-card)',
+        background: 'var(--color-gray-100)',
+        color: 'var(--color-text-1)',
         fontSize: 'var(--text-sm)',
         fontWeight: 700,
       }}
@@ -155,8 +155,8 @@ export default function CardAsk({ pending }: { pending: PendingCard }) {
                 <span
                   className="rounded-full px-1.5 py-px"
                   style={{
-                    background: 'var(--color-text-1)',
-                    color: 'var(--color-card)',
+                    background: 'var(--color-gray-200)',
+                    color: 'var(--color-text-1)',
                     fontSize: 'var(--text-xxs)',
                     fontWeight: 700,
                   }}

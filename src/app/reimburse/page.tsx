@@ -746,8 +746,9 @@ function AccountChips({
                 onClick={() => onPick(a.id)}
                 className="tap shrink-0 rounded-xl px-3.5 py-2.5"
                 style={{
-                  background: on ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                  color: on ? '#fff' : 'var(--color-text-2)',
+                  background: on ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                  color: on ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                  boxShadow: on ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                   fontSize: 'var(--text-sm)',
                   fontWeight: 600,
                 }}

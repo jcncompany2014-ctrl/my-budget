@@ -534,8 +534,9 @@ function AccountEditor({
                 onClick={() => changeType(t)}
                 className="tap flex flex-col items-center justify-center gap-1.5 rounded-xl py-3"
                 style={{
-                  background: sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                  color: sel ? '#fff' : 'var(--color-text-2)',
+                  background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                  color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                  boxShadow: sel ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                   fontSize: 'var(--text-xs)',
                   fontWeight: 600,
                 }}
@@ -561,8 +562,9 @@ function AccountEditor({
                   onClick={() => setDraft({ ...draft, scope: s })}
                   className="tap h-11 rounded-xl"
                   style={{
-                    background: sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                    color: sel ? '#fff' : 'var(--color-text-2)',
+                    background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                    color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                    boxShadow: sel ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                     fontSize: 'var(--text-sm)',
                     fontWeight: 600,
                   }}
@@ -654,8 +656,9 @@ function AccountEditor({
                   onClick={() => setLentFromId(a?.id)}
                   className="tap shrink-0 rounded-xl px-3.5 py-2.5"
                   style={{
-                    background: sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                    color: sel ? '#fff' : 'var(--color-text-2)',
+                    background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                    color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                    boxShadow: sel ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                     fontSize: 'var(--text-sm)',
                     fontWeight: 600,
                   }}
@@ -826,8 +829,9 @@ function AccountEditor({
                       }
                       className="tap shrink-0 rounded-xl px-3.5 py-2.5"
                       style={{
-                        background: sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                        color: sel ? '#fff' : 'var(--color-text-2)',
+                        background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                        color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                        boxShadow: sel ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                         fontSize: 'var(--text-sm)',
                         fontWeight: 600,
                       }}
@@ -1005,7 +1009,7 @@ function QuickPick({
               onClick={() => setTab(key)}
               className="tap h-9 rounded-lg"
               style={{
-                background: on ? 'var(--color-card)' : 'transparent',
+                background: on ? 'var(--color-thumb)' : 'transparent',
                 boxShadow: on ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
                 color: on ? 'var(--color-text-1)' : 'var(--color-text-3)',
                 fontSize: 'var(--text-sm)',

@@ -32,6 +32,8 @@
   /* Surfaces */
   --color-bg: #F2F4F6;
   --color-card: #FFFFFF;
+  /* The raised part of a segmented control: lighter than its track in both modes. */
+  --color-thumb: #FFFFFF;
   /* Sheets, menus and dialogs: above a card, so a step lighter in the dark. */
   --color-elev: #FFFFFF;
   --color-divider: #EEF0F3;
@@ -123,6 +125,7 @@ html[data-mode="business"] {
 
     --color-bg: #0F1216;
     --color-card: #1B1F26;
+    --color-thumb: #46505D;
     --color-elev: #232830;
     --color-divider: #2A303A;
     --color-scrim: rgba(0, 0, 0, 0.6);

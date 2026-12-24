@@ -88,8 +88,9 @@ export default function DatePickerSection({
           onClick={p.onClick}
           className="tap flex-1 rounded-xl py-2.5"
           style={{
-            background: p.sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
-            color: p.sel ? '#fff' : 'var(--color-text-2)',
+            background: p.sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+            color: p.sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+            boxShadow: p.sel ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
             fontSize: 'var(--text-xs)',
             fontWeight: 600,
           }}
@@ -100,8 +101,9 @@ export default function DatePickerSection({
       <label
         className="tap relative flex flex-1 cursor-pointer items-center justify-center rounded-xl py-2.5"
         style={{
-          background: isCustom ? 'var(--color-primary)' : 'var(--color-gray-100)',
-          color: isCustom ? '#fff' : 'var(--color-text-2)',
+          background: isCustom ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+          color: isCustom ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+          boxShadow: isCustom ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
           fontSize: 'var(--text-xs)',
           fontWeight: 600,
         }}

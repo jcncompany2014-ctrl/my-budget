@@ -220,8 +220,9 @@ function Editor({
                 onClick={() => setDraft({ ...draft, kind: k })}
                 className="tap flex-1 rounded-xl py-3"
                 style={{
-                  background: sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                  color: sel ? '#fff' : 'var(--color-text-2)',
+                  background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                  color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                  boxShadow: sel ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                   fontSize: 'var(--text-sm)',
                   fontWeight: 600,
                 }}

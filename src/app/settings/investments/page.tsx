@@ -35,7 +35,6 @@ import {
   useHoldingQuotes,
 } from '@/lib/quotes';
 import { addTransactions, removeTransaction } from '@/lib/storage';
-import { tint } from '@/lib/tint';
 import type { Account, Investment } from '@/lib/types';
 
 const COLORS = ['#3182F6', '#00B956', '#F472B6', '#FF8A1F', '#8B5CF6', '#14B8A6'];
@@ -254,16 +253,25 @@ function Holdings({ list, onEdit }: { list: Investment[]; onEdit: (i: Investment
             <p
               style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
             >
-              평가액 (KRW 환산)
+              평가액
             </p>
             <LiveBadge ids={quoteIdsFor(list)} onRefresh={refresh} />
           </div>
-          <Money
-            value={total}
-            sign="never"
-            className="mt-1 block tracking-tight"
-            style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--color-text-1)' }}
-          />
+          <p
+            className="tnum mt-1"
+            style={{
+              fontSize: 34,
+              fontWeight: 700,
+              letterSpacing: '-0.03em',
+              lineHeight: 1.2,
+              color: 'var(--color-text-1)',
+            }}
+          >
+            {fmt(total)}
+            <span className="ml-0.5" style={{ fontSize: 'var(--text-lg)', letterSpacing: 0 }}>
+              원
+            </span>
+          </p>
           {waiting ? (
             <p
               className="mt-1"
@@ -328,8 +336,8 @@ function Holdings({ list, onEdit }: { list: Investment[]; onEdit: (i: Investment
                             <span
                               className="shrink-0 rounded px-1.5 py-0.5"
                               style={{
-                                background: 'var(--color-text-1)',
-                                color: 'var(--color-card)',
+                                background: 'var(--color-gray-100)',
+                                color: 'var(--color-text-2)',
                                 fontSize: 'var(--text-xxs)',
                                 fontWeight: 700,
                               }}
@@ -606,8 +614,9 @@ function Editor({
                 }
                 className="tap flex-1 rounded-xl py-3"
                 style={{
-                  background: sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                  color: sel ? '#fff' : 'var(--color-text-2)',
+                  background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                  color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                  boxShadow: sel ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                   fontSize: 'var(--text-xs)',
                   fontWeight: 600,
                 }}
@@ -630,8 +639,9 @@ function Editor({
                 onClick={() => setDraft({ ...draft, currency: c })}
                 className="tap rounded-lg px-3 py-2"
                 style={{
-                  background: sel ? 'var(--color-primary)' : 'var(--color-gray-100)',
-                  color: sel ? '#fff' : 'var(--color-text-2)',
+                  background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                  color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                  boxShadow: sel ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                   fontSize: 'var(--text-xs)',
                   fontWeight: 600,
                 }}
@@ -810,8 +820,9 @@ function Editor({
               onClick={() => setDraft({ ...draft, linkedAccountId: undefined })}
               className="tap rounded-lg px-3 py-2"
               style={{
-                background: !account ? 'var(--color-text-1)' : 'var(--color-gray-100)',
-                color: !account ? 'var(--color-card)' : 'var(--color-text-2)',
+                background: !account ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                color: !account ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
+                boxShadow: !account ? 'inset 0 0 0 1.5px var(--color-primary)' : 'none',
                 fontSize: 'var(--text-xs)',
                 fontWeight: 600,
               }}
@@ -827,8 +838,8 @@ function Editor({
                   onClick={() => setDraft({ ...draft, linkedAccountId: a.id })}
                   className="tap rounded-lg px-3 py-2"
                   style={{
-                    background: sel ? a.color : tint(a.color),
-                    color: sel ? '#fff' : a.color,
+                    background: sel ? 'var(--color-primary-soft)' : 'var(--color-gray-100)',
+                    color: sel ? 'var(--color-primary-ink)' : 'var(--color-text-2)',
                     fontSize: 'var(--text-xs)',
                     fontWeight: 600,
                   }}

@@ -97,7 +97,7 @@ export default function BudgetPage() {
             }
           />
 
-          <LinesCard lines={month.lines} pace={pace} offset={offset} />
+          {month.lines.length > 0 && <LinesCard lines={month.lines} pace={pace} offset={offset} />}
 
           <FixedCard
             scope={mode}
@@ -170,6 +170,9 @@ function PlanCard({
   switcher: React.ReactNode;
 }) {
   const has = plan.total > 0;
+  // With no line for the money spent day to day, the plan is only the fixed bills:
+  // the month's whole outgoings can't be over or under it.
+  const capped = plan.spend > 0;
   // Card capture was off for weeks at a time: a month with rows on fewer than
   // half its days reads low, and says so instead of looking thrifty.
   const thin = isThinMonth(recorded, elapsed);
@@ -181,7 +184,7 @@ function PlanCard({
             className="tnum"
             style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
           >
-            한 달 계획
+            {has && !capped ? '매달 나가는 고정비' : '한 달 계획'}
             {daysLeft !== null && <span style={{ fontWeight: 500 }}> · {daysLeft}일 남음</span>}
           </p>
           {switcher}
@@ -190,23 +193,32 @@ function PlanCard({
           className="tnum mt-1 tracking-tight"
           style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-2xl)', fontWeight: 700 }}
         >
-          {has ? `${fmt(plan.total)}원` : '—'}
+          {has ? fmt(plan.total) : '—'}
+          {has && (
+            <span
+              style={{ fontSize: 'var(--text-lg)', marginLeft: 2, color: 'var(--color-text-3)' }}
+            >
+              원
+            </span>
+          )}
         </p>
 
-        <div className="mt-3 grid grid-cols-3 gap-2">
-          <PlanPart label="쓰는 돈" value={plan.spend} />
-          <PlanPart label="고정" value={plan.fixed} />
-          <PlanPart label="저축" value={plan.saving} />
-        </div>
+        {capped && (
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            <PlanPart label="쓰는 돈" value={plan.spend} />
+            <PlanPart label="고정" value={plan.fixed} />
+            <PlanPart label="저축" value={plan.saving} />
+          </div>
+        )}
 
         {/* No pace mark here: 저축 and most 고정 leave early in the month by design. */}
-        {has && <Bar value={out} max={plan.total} height={8} />}
+        {capped && <Bar value={out} max={plan.total} height={8} />}
         <div
           className="tnum mt-2 flex justify-between gap-2"
           style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
         >
           <span>나간 돈 {fmt(out)}원</span>
-          {has && (
+          {capped && (
             <span
               style={{
                 color: out > plan.total ? 'var(--color-danger-ink)' : 'var(--color-text-3)',
@@ -323,28 +335,16 @@ function LinesCard({
     <section className="px-5 pb-3">
       <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
         <div className="flex items-baseline justify-between px-4 pb-1 pt-4">
-          <p style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}>
+          <h2 style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}>
             항목별
+          </h2>
+          <p className="tnum" style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}>
+            {fmt(used)} / {fmt(limit)}원
           </p>
-          {lines.length > 0 && (
-            <p
-              className="tnum"
-              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
-            >
-              {fmt(used)} / {fmt(limit)}원
-            </p>
-          )}
         </div>
-        {lines.length === 0 ? (
-          <p
-            className="px-4 pb-4 pt-1"
-            style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
-          >
-            항목별 예산 없음
-          </p>
-        ) : (
-          lines.map((l) => <LineRow key={l.key} line={l} pace={pace} offset={offset} />)
-        )}
+        {lines.map((l) => (
+          <LineRow key={l.key} line={l} pace={pace} offset={offset} />
+        ))}
       </div>
     </section>
   );
@@ -589,8 +589,8 @@ function Status({ row }: { row: FixedRow }) {
       <span
         className="tnum shrink-0 rounded-full px-2 py-0.5"
         style={{
-          background: soon ? 'var(--color-text-1)' : 'var(--color-gray-100)',
-          color: soon ? 'var(--color-card)' : 'var(--color-text-2)',
+          background: 'var(--color-gray-100)',
+          color: soon ? 'var(--color-text-1)' : 'var(--color-text-3)',
           fontSize: 'var(--text-xxs)',
           fontWeight: 700,
         }}
