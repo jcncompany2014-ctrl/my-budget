@@ -21,8 +21,8 @@ class Case {
   wait(sel, t = 30000) { return this.p.waitForSelector(sel, { timeout: t }) }
   conf(o) { return this.p.addInitScript(([k, v]) => localStorage.setItem(k, v), [CONF, JSON.stringify(o)]) }
   /** 가짜 카메라: 준비된 가상 초상을 비춘다. window.__cam 으로 사람을 치우거나 선을 뽑는다 */
-  camera() {
-    if (CAM) return
+  camera(always = false) {
+    if (CAM && !always) return
     return this.p.addInitScript((src) => {
       const cv = document.createElement('canvas'), g = cv.getContext('2d'), im = new Image(), cam = (window.__cam = { on: true, track: null }); cv.width = 640; cv.height = 480; im.src = src
       setInterval(() => { g.fillStyle = '#8b8f94'; g.fillRect(0, 0, 640, 480); if (cam.on && im.complete && im.naturalWidth) { const h = 460, w = (h * im.naturalWidth) / im.naturalHeight; g.drawImage(im, 320 - w / 2, 20, w, h) } }, 60)
@@ -106,7 +106,7 @@ const CASES = {
   /** 재는 도중 사람이 자리를 비우면 처음부터 다시 재고, 카메라가 뽑히면 알려 준다 */
   async away(c) {
     const { p } = c, say = (t, ms) => p.waitForFunction((t) => document.querySelector('.sc-foot')?.innerText.includes(t), t, { timeout: ms })
-    await c.camera(); await c.profile(''); await p.locator('.profile .cta').tap()
+    await c.camera(true); await c.profile(''); await p.locator('.profile .cta').tap()
     await p.waitForFunction(() => +(document.querySelector('.count b')?.textContent ?? 0) > 60, null, { timeout: 200000 }); await p.evaluate(() => { window.__cam.on = false })
     await say('렌즈 가운데에 얼굴을', 60000); c.ok('자리를 비우면 잰 값을 버리고 다시 찾는다', (await p.locator('.count').count()) === 0)
     await p.evaluate(() => { window.__cam.on = true }); await p.waitForFunction(() => { const b = document.querySelector('.count b'); return b && +b.textContent < 60 }, null, { timeout: 120000 }); c.ok('돌아오면 처음부터 잰다', true)
@@ -240,7 +240,7 @@ const srv = await serve(root, 0), base = `http://localhost:${srv.address().port}
 let failed = 0
 for (const n of run) {
   if (!CASES[n]) { console.error(`없는 시험: ${n}  (${Object.keys(CASES).join(' ')})`); process.exit(2) }
-  const cam = CAM && ['camera', 'forget', 'away', 'check'].includes(n)
+  const cam = CAM && ['camera', 'forget', 'check'].includes(n) // away는 사람을 치우고 선을 뽑아야 해서 언제나 가짜 카메라를 쓴다
   const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', ...(cam ? ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${CAM}`] : [])] })
   const ctx = await b.newContext({ viewport: { width: 540, height: 960 }, permissions: cam ? ['camera'] : [], hasTouch: true }), p = await ctx.newPage(), c = new Case(n, p, base), errs = []
   p.on('pageerror', (e) => { if (!/일부러/.test(e.message)) errs.push(e.message) }); p.on('requestfailed', (r) => { if (!r.url().startsWith(base) && !r.url().startsWith('blob:') && !r.url().startsWith('data:')) errs.push('외부 요청 ' + r.url()) })
