@@ -2,16 +2,16 @@
 // 배포본을 실제 브라우저로 처음부터 끝까지 눌러 본다.
 //   npm run build && npm run test:e2e              (모두, 차례로)
 //   npm run test:e2e full deny                     (고른 것만)
-//   CAM=얼굴영상.y4m npm run test:e2e camera forget (가짜 카메라 영상으로)
+//   CAM=얼굴영상.y4m npm run test:e2e camera       (준비된 가상 초상 대신 다른 영상을 가짜 카메라로)
 // Playwright는 의존성에 넣지 않았다: npm i --no-save playwright 로 잠깐 깔아 쓴다.
 import { createRequire } from 'node:module'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { serve } from '../kiosk/serve.mjs'
 
 const need = createRequire(import.meta.url)
 let chromium
 try { ({ chromium } = need('playwright')) } catch { console.error('Playwright가 없습니다:  npm i --no-save playwright && npx playwright install chromium'); process.exit(2) }
-const root = new URL('../dist', import.meta.url).pathname, CAM = process.env.CAM
+const root = process.env.DIST ?? new URL('../dist', import.meta.url).pathname, CAM = process.env.CAM
 if (!existsSync(root + '/index.html')) { console.error('먼저 npm run build 를 실행하세요.'); process.exit(2) }
 
 const CONF = 'mukgwang.config.v1'
@@ -20,6 +20,15 @@ class Case {
   ok(what, v, more = '') { if (!v) this.bad++; console.log(`  ${v ? '✓' : '✗'} [${this.name}] ${what}${more !== '' ? `  ${more}` : ''}`) }
   wait(sel, t = 30000) { return this.p.waitForSelector(sel, { timeout: t }) }
   conf(o) { return this.p.addInitScript(([k, v]) => localStorage.setItem(k, v), [CONF, JSON.stringify(o)]) }
+  /** 가짜 카메라: 준비된 가상 초상을 비춘다. window.__cam 으로 사람을 치우거나 선을 뽑는다 */
+  camera() {
+    if (CAM) return
+    return this.p.addInitScript((src) => {
+      const cv = document.createElement('canvas'), g = cv.getContext('2d'), im = new Image(), cam = (window.__cam = { on: true, track: null }); cv.width = 640; cv.height = 480; im.src = src
+      setInterval(() => { g.fillStyle = '#8b8f94'; g.fillRect(0, 0, 640, 480); if (cam.on && im.complete && im.naturalWidth) { const h = 460, w = (h * im.naturalWidth) / im.naturalHeight; g.drawImage(im, 320 - w / 2, 20, w, h) } }, 60)
+      navigator.mediaDevices.getUserMedia = async () => { const s = cv.captureStream(15); cam.track = s.getVideoTracks()[0]; return s }
+    }, './assets/' + readdirSync(root + '/assets').find((f) => /^m-.*\.webp$/.test(f)))
+  }
   async consent(x = '&demo') { await this.p.goto(`${this.base}?debug&q=0.12${x}`, { waitUntil: 'commit' }); await this.wait('.attract'); await this.p.waitForTimeout(1200); await this.p.touchscreen.tap(270, 850); await this.wait('.consent:not(.out)'); await this.p.waitForTimeout(700) }
   async profile(x) { await this.consent(x); await this.p.locator('.stamp').tap(); await this.wait('.profile:not(.out)') }
   async survey() {
@@ -45,6 +54,7 @@ const CASES = {
   /** 시연 얼굴로 처음부터 끝까지 */
   async full(c, x = '&demo') {
     const { p } = c
+    await c.conf({ shareBase: c.base })
     await c.profile(x); await p.locator('.profile .cta').tap(); await c.wait('.marks', x ? 80000 : 260000) // 그래픽카드가 없는 시험 기기에서는 카메라 판독이 초당 두세 장으로 돈다
     c.ok('형상을 읽었다', /\d/.test(await c.text('.marks')), await c.text('.marks'))
     c.ok('초상이 걸렸다', await p.evaluate(() => !!window.world.photo), await p.evaluate(() => window.world.photo))
@@ -52,10 +62,31 @@ const CASES = {
     const t = await c.toReport(); c.ok('체질이 나왔다', /태음|소양|소음/.test(t) && !/태양인/.test(t), t)
     c.ok('판독서에 초상이 있다', (await p.locator('.fc img').count()) === 1)
     c.ok('옆으로 넘치지 않는다', (await p.evaluate(() => { const e = document.querySelector('.sheet'); return e.scrollWidth - e.clientWidth })) <= 0)
+    // 휴대폰에서 다시 계산해도 같은 결과여야 한다(마지막 답까지 빠짐없이 반영됐는지)
+    const rows = (q) => q.locator('.report li:has(strong), .is-share li:has(strong)').allInnerTexts().then((a) => a.map((t) => t.replace(/\s+/g, '')).join(' '))
+    await p.locator('.report .cta').tap(); const url = await p.locator('svg.qr').getAttribute('data-url'), phone = await p.context().newPage(); await phone.goto(url); await phone.waitForSelector('li strong'); const [k1, k2] = [await rows(p), await rows(phone)]; await phone.close()
+    c.ok('휴대폰에서 펴도 같은 판독이다', k1.length > 10 && k1 === k2, `${k1} | ${k2}`); await p.locator('.modal .solid').tap()
     await p.locator('.report .ghost').tap(); await c.wait('.farewell'); await c.wait('.attract', 25000)
     c.ok('처음으로 돌아왔고 방문자 초상이 남지 않았다', await p.evaluate(() => window.world.photo !== 'visitor' && !window.world.bustData), `${((Date.now() - c.t0) / 1000).toFixed(0)}초`)
   },
-  camera: (c) => CASES.full(c, ''),
+  async camera(c) { await c.camera(); await CASES.full(c, '') },
+  /** 재는 도중 사람이 자리를 비우면 처음부터 다시 재고, 카메라가 뽑히면 알려 준다 */
+  async away(c) {
+    const { p } = c, say = (t, ms) => p.waitForFunction((t) => document.querySelector('.sc-foot')?.innerText.includes(t), t, { timeout: ms })
+    await c.camera(); await c.profile(''); await p.locator('.profile .cta').tap()
+    await p.waitForFunction(() => +(document.querySelector('.count b')?.textContent ?? 0) > 60, null, { timeout: 200000 }); await p.evaluate(() => { window.__cam.on = false })
+    await say('렌즈 가운데에 얼굴을', 60000); c.ok('자리를 비우면 잰 값을 버리고 다시 찾는다', (await p.locator('.count').count()) === 0)
+    await p.evaluate(() => { window.__cam.on = true }); await p.waitForFunction(() => { const b = document.querySelector('.count b'); return b && +b.textContent < 60 }, null, { timeout: 120000 }); c.ok('돌아오면 처음부터 잰다', true)
+    await p.evaluate(() => window.__cam.track.dispatchEvent(new Event('ended'))); await say('카메라 연결이 끊겼습니다', 20000); c.ok('카메라가 뽑히면 알려 준다', (await p.locator('.scan .cta').count()) === 1)
+  },
+  /** 거의 다 잰 순간에 건너뛰어도 얼굴을 담지 않는다 */
+  async skip(c) {
+    const { p } = c
+    await c.profile(); await p.locator('.profile .cta').tap(); await p.waitForFunction(() => document.querySelector('.count b')?.textContent === '478', null, { timeout: 80000 })
+    const t = await p.evaluate(() => window.world.time); await p.waitForFunction((t) => window.world.time > t + 1.3, t); await p.locator('.scan .ghost', { hasText: '건너뛰기' }).tap(); await c.wait('.survey:not(.out)'); await p.waitForTimeout(2500)
+    const s = await p.evaluate(() => ({ photo: window.world.photo, ink: window.world.s.ink, video: window.world.s.video })); c.ok('건너뛰면 초상이 걸리지 않는다', !s.photo && s.ink < 0.02 && s.video < 0.02, JSON.stringify(s))
+    await c.survey(); await c.toReport(); c.ok('얼굴 항목은 싣지 않는다', (await p.locator('.rp-face').count()) === 0)
+  },
   /** 카메라를 못 쓰면 문진과 신상만으로 */
   async deny(c) {
     const { p } = c
@@ -77,7 +108,8 @@ const CASES = {
   /** 자리를 비우면 처음으로 */
   async idle(c) {
     const { p } = c
-    await c.conf({ idle: 4 }); await c.consent(); await c.wait('.idle'); const r = await p.locator('.idle button').first().boundingBox(); await p.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2); await p.waitForTimeout(900)
+    await c.conf({ idle: 4 }); await c.consent(); await c.wait('.idle'); const r = await p.locator('.idle button').first().boundingBox(); await p.mouse.move(r.x + r.width / 2, r.y + r.height / 2); await p.mouse.down(); await p.waitForTimeout(1300)
+    c.ok('누르고 있는 동안 창이 사라지지 않는다', (await p.locator('.idle').count()) === 1); await p.mouse.up(); await p.waitForTimeout(900)
     c.ok('계속하기를 누르면 알림만 닫힌다', !(await p.locator('.idle').count()) && (await p.locator('.consent:not(.out)').count()) === 1); await c.wait('.idle', 20000); await c.wait('.attract', 30000); c.ok('답이 없으면 대기 화면', true)
   },
   /** 그래픽이 끊겼다 돌아와도 이어진다 */
@@ -88,27 +120,27 @@ const CASES = {
     await p.evaluate(() => window.__x.restoreContext()); await p.waitForTimeout(3500); c.ok('되살아난다', (await p.evaluate(() => window.world.ok && !window.world.gl.isContextLost())) && (await p.locator('.stage.flat').count()) === 0)
     await p.locator('.profile .cta').tap(); await c.wait('.marks', 80000); c.ok('이어서 형상을 읽는다', true); c.ok('그래픽 오류가 없다', (await p.evaluate(() => window.world.gl.getError())) === 0)
   },
-  /** 방문자의 얼굴이 메모리에 남지 않는다(CAM 필요) */
+  /** 방문자의 얼굴이 메모리에 남지 않는다 */
   async forget(c) {
     const { p } = c
-    await c.profile(''); await p.locator('.profile .cta').tap(); await c.wait('.marks', 260000)
+    await c.camera(); await c.profile(''); await p.locator('.profile .cta').tap(); await c.wait('.marks', 260000)
     const look = () => p.evaluate(() => {
       const w = window.world, gl = w.gl, f = gl.createFramebuffer(), sum = (tex, W, H) => { if (!tex) return 0; gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0); if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return -1; const o = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, o); let q = 0; for (let i = 0; i < o.length; i += 4) q += o[i] + o[i + 1] + o[i + 2]; return q }
       const r = { photo: w.photo, bust: !!w.bustData, video: !!w.video, ink: sum(w.ink?.t.tex, 576, 672), prev: sum(w.inkPrev?.t.tex, 576, 672), live: sum(w.inkLive?.t.tex, 576, 672) }
-      r.mid = 0; for (const q of w.engine.sets.values()) for (const t of [q.a, q.b]) r.mid += sum(t.tex, t.w, t.h)
+      r.mesh = sum(w.faceT.tex, w.faceT.w, w.faceT.h); r.mid = 0; for (const q of w.engine.sets.values()) for (const t of [q.a, q.b]) r.mid += sum(t.tex, t.w, t.h)
       gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, w.T.video, 0); const o = new Uint8Array(32); gl.readPixels(0, 0, 4, 2, gl.RGBA, gl.UNSIGNED_BYTE, o); r.raw = [o[0], o[4]]; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(f); return r
     })
     const a = await look(); c.ok('채록하면 먹 그림만 남고 원본 사진은 없다', a.photo === 'visitor' && a.ink > 0 && a.live === 0 && a.mid === 0 && a.raw[0] === 200 && a.raw[1] === 0, JSON.stringify(a))
-    await p.evaluate(() => window.world.forget()); const z = await look(); c.ok('마치면 먹 그림까지 지운다', !z.photo && !z.bust && !z.video && z.ink + z.prev + z.live + z.mid === 0, JSON.stringify(z))
+    await p.evaluate(() => window.world.forget()); const z = await look(); c.ok('마치면 먹 그림까지 지운다', !z.photo && !z.bust && !z.video && z.ink + z.prev + z.live + z.mid + z.mesh === 0, JSON.stringify(z))
   },
 }
 
-const names = process.argv.slice(2), run = names.length ? names : Object.keys(CASES).filter((k) => CAM || !['camera', 'forget'].includes(k))
+const names = process.argv.slice(2), run = names.length ? names : Object.keys(CASES)
 const srv = await serve(root, 0), base = `http://localhost:${srv.address().port}/`
 let failed = 0
 for (const n of run) {
   if (!CASES[n]) { console.error(`없는 시험: ${n}  (${Object.keys(CASES).join(' ')})`); process.exit(2) }
-  const cam = CAM && ['camera', 'forget'].includes(n)
+  const cam = CAM && ['camera', 'forget', 'away'].includes(n)
   const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', ...(cam ? ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${CAM}`] : [])] })
   const ctx = await b.newContext({ viewport: { width: 540, height: 960 }, permissions: cam ? ['camera'] : [], hasTouch: true }), p = await ctx.newPage(), c = new Case(n, p, base), errs = []
   p.on('pageerror', (e) => { if (!/일부러/.test(e.message)) errs.push(e.message) }); p.on('requestfailed', (r) => { if (!r.url().startsWith(base) && !r.url().startsWith('blob:') && !r.url().startsWith('data:')) errs.push('외부 요청 ' + r.url()) })

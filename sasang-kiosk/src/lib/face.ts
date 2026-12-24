@@ -43,11 +43,17 @@ export function getSegmenter(): Promise<ImageSegmenter | null> {
   return segmenterPromise
 }
 
-/** 추적기가 고장 났을 때 다음 시도에서 새로 만들게 한다 */
-export function dropLandmarker() {
+/** 고장 났을 때 다음 시도에서 새로 만들게 한다 */
+export function dropSegmenter() {
+  const p = segmenterPromise
+  segmenterPromise = null
+  void p?.then((s) => s?.close()).catch(() => {})
+}
+export function dropModels() {
   const p = landmarkerPromise
   landmarkerPromise = null
   void p?.then((l) => l.close()).catch(() => {})
+  dropSegmenter()
 }
 
 export { FaceLandmarker }

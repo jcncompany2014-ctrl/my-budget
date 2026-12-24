@@ -187,7 +187,7 @@ export class InkEngine {
     params(gl, gl.LINEAR, gl.CLAMP_TO_EDGE)
     this.hasSeg = true
   }
-  private clearSeg() { this.setSeg(new Uint8Array([255]), 1, 1); this.hasSeg = false }
+  clearSeg() { this.setSeg(new Uint8Array([255]), 1, 1); this.hasSeg = false }
 
   private set(w: number, h: number) {
     const k = `${w}`

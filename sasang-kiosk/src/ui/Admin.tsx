@@ -31,7 +31,7 @@ export function Admin({ onClose }: { onClose: () => void }) {
         <Row t="판정 방식" d="근거 기준은 태음·소양·소음 세 갈래로 최대 70까지만 표시합니다. 기존 방식은 네 체질 배점입니다.">
           <Seg v={c.engine} o={[['evidence', '근거 기준'], ['classic', '기존 4체질']]} on={(engine) => set({ engine })} />
         </Row>
-        <Row t="카메라"><select value={c.cameraId} onChange={(e) => set({ cameraId: e.target.value })}><option value="">기본 카메라</option>{cams.map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{d.label || `카메라 ${i + 1}`}</option>)}</select></Row>
+        <Row t="카메라"><select value={c.cameraId} onChange={(e) => set({ cameraId: e.target.value })}><option value="">기본 카메라</option>{c.cameraId && !cams.some((d) => d.deviceId === c.cameraId) && <option value={c.cameraId}>골라 둔 카메라(지금 없음)</option>}{cams.map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{d.label || `카메라 ${i + 1}`}</option>)}</select></Row>
         <Row t="좌우 반전"><Seg v={String(c.mirror)} o={[['true', '거울처럼'], ['false', '끔']]} on={(v) => set({ mirror: v === 'true' })} /></Row>
         <Row t="촬영"><Seg v={String(c.demo)} o={[['false', '실제 카메라'], ['true', '시연 얼굴']]} on={(v) => set({ demo: v === 'true' })} /></Row>
         <Row t="소리 크기"><input type="range" min="0" max="1" step="0.05" value={c.volume} onChange={(e) => set({ volume: Number(e.target.value) })} aria-label="소리 크기" /></Row>

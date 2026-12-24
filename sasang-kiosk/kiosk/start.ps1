@@ -51,10 +51,19 @@ try {
   if (-not $Browser) { Write-Host 'Chrome 또는 Edge를 찾지 못했습니다.'; return }
   $profileDir = Join-Path $env:LocalAppData 'Mukgwang\profile'
   $flags = @('--kiosk', "--user-data-dir=`"$profileDir`"", '--no-first-run', '--no-default-browser-check', '--noerrdialogs', '--disable-session-crashed-bubble', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--disable-pinch', '--overscroll-history-navigation=0', '--disable-features=Translate', '--ignore-gpu-blocklist', "http://localhost:$Port/$Query")
+  # 지난번에 창만 닫혀 남은 브라우저를 정리한다(이 키오스크의 프로필로 연 것만). 남아 있으면 새 창이 그쪽에 붙어 탭만 늘어난다
+  try { Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profileDir) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep 1 } catch { }
+  $nap = 3
   while (-not (Test-Path (Join-Path $state 'stop'))) {
+    $t0 = Get-Date
     $p = Start-Process -FilePath $Browser -ArgumentList $flags -PassThru
     Set-Content (Join-Path $state 'pid') $p.Id
     while (-not $p.HasExited) { if (Test-Path (Join-Path $state 'stop')) { [void]$p.CloseMainWindow(); Start-Sleep 2; if (-not $p.HasExited) { $p.Kill() } }; Start-Sleep -Milliseconds 500 }
-    if (-not (Test-Path (Join-Path $state 'stop'))) { Write-Host '브라우저가 닫혀 3초 뒤 다시 엽니다.'; Start-Sleep 3 }
+    if (-not (Test-Path (Join-Path $state 'stop'))) { 
+      # 열리자마자 닫히기를 되풀이하면 점점 천천히 연다
+      if (((Get-Date) - $t0).TotalSeconds -lt 10) { $nap = [Math]::Min(60, $nap * 2) } else { $nap = 3 }
+      Write-Host "브라우저가 닫혀 ${nap}초 뒤 다시 엽니다."
+      for ($i = 0; $i -lt $nap -and -not (Test-Path (Join-Path $state 'stop')); $i++) { Start-Sleep 1 }
+    }
   }
 } finally { $listener.Stop(); $workers | ForEach-Object { $_.Dispose() }; $pool.Close() }

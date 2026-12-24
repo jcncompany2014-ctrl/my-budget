@@ -174,17 +174,21 @@ export class Sound {
 }
 export const sound = new Sound()
 
-/** 음성 안내(기기에 한국어 음성이 있을 때만) */
+/**
+ * 음성 안내. 기기에 설치된 한국어 음성만 쓴다: 브라우저의 온라인 음성(예: Google 한국의)은 읽을 글을 바깥 서버로 보낸다.
+ */
+const voice = () => { try { return speechSynthesis.getVoices().find((x) => x.localService && x.lang.startsWith('ko')) } catch { return undefined } }
+export const hasVoice = () => !!voice()
 let voiceOn = false
 export const setVoice = (on: boolean) => { voiceOn = on; if (!on) try { speechSynthesis.cancel() } catch { /* 음성 합성이 없는 기기 */ } }
 export function say(text: string) {
-  if (!voiceOn || typeof speechSynthesis === 'undefined') return
+  const v = voiceOn ? voice() : undefined
+  if (!v) return
   try {
     speechSynthesis.cancel()
     const u = new SpeechSynthesisUtterance(text)
     u.lang = 'ko-KR'; u.rate = 0.95
-    const v = speechSynthesis.getVoices().find((x) => x.lang.startsWith('ko'))
-    if (v) u.voice = v
+    u.voice = v
     speechSynthesis.speak(u)
   } catch { /* 음성 합성이 없는 기기 */ }
 }

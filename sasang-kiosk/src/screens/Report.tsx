@@ -90,7 +90,7 @@ function Qr({ text }: { text: string }) {
   const n = q.getModuleCount()
   let d = ''
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`
-  return <svg className="qr" viewBox={`-4 -4 ${n + 8} ${n + 8}`} width="520" height="520" shapeRendering="crispEdges" role="img" aria-label="판독서 QR 코드"><rect x="-4" y="-4" width={n + 8} height={n + 8} fill="#fff" /><path d={d} fill="#14110e" /></svg>
+  return <svg className="qr" data-url={text} viewBox={`-4 -4 ${n + 8} ${n + 8}`} width="520" height="520" shapeRendering="crispEdges" role="img" aria-label="판독서 QR 코드"><rect x="-4" y="-4" width={n + 8} height={n + 8} fill="#fff" /><path d={d} fill="#14110e" /></svg>
 }
 
 const REFS = [
@@ -153,7 +153,7 @@ export function ReportBody({ result: r, metrics: m, profile, answers, portrait, 
         <section className="rp-face">
           <h2>얼굴 형상</h2>
           <div className="fc">
-            <figure>{portrait ? <img src={portrait} alt="방문자의 먹 초상" /> : <span className="noimg" lang="zh-Hant">形</span>}<figcaption>{config.demo ? '시연용으로 만든 가상 인물의 초상입니다' : '렌즈에 비친 모습을 먹으로 옮긴 초상입니다. 마치면 지워집니다'}</figcaption></figure>
+            <figure>{portrait ? <img src={portrait} alt="방문자의 먹 초상" /> : <span className="noimg" lang="zh-Hant">形</span>}<figcaption>{!portrait ? '초상 없이 잰 값만 싣습니다' : config.demo ? '시연용으로 만든 가상 인물의 초상입니다' : '렌즈에 비친 모습을 먹으로 옮긴 초상입니다. 마치면 지워집니다'}</figcaption></figure>
             <dl>
               <Mark t="얼굴 길이비" v={m.faceRatio.toFixed(2)} d="길이 ÷ 광대 폭" k={(m.faceRatio - 1.18) / 0.07} lo="둥글다" hi="갸름하다" />
               <Mark t="턱 폭" v={m.jawRatio.toFixed(2)} d="턱 폭 ÷ 광대 폭" k={(m.jawRatio - 0.78) / 0.04} lo="갸름하다" hi="각지다" />

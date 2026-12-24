@@ -103,12 +103,14 @@ export class World {
   canvas: HTMLCanvasElement
   /** 그래픽이 끊기거나 돌아왔을 때 */
   onGl: (ok: boolean) => void = () => {}
+  /** 그래픽이 끊긴 횟수 */
+  resets = 0
   /** 고정 화질(캡처·점검용) */
   fixed = 0
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
-    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.ok = false; this.onGl(false) })
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.ok = false; this.resets++; this.onGl(false) })
     canvas.addEventListener('webglcontextrestored', () => { this.base = null; this.ds = []; this.us = []; this.bustVao = null; this.bustB = null; this.ink = this.inkPrev = this.inkLive = null; this.init(); this.relive(); this.onGl(this.ok) })
     this.init()
   }
@@ -217,7 +219,7 @@ export class World {
     if (map) this.vmap = map
   }
   /** 카메라 화면에서 사람만 남기는 마스크(0..255) */
-  setSeg(d: Uint8Array, w: number, h: number) { if (this.ok) this.engine.setSeg(d, w, h) }
+  setSeg(d: Uint8Array | null, w: number, h: number) { if (this.ok) { if (d) this.engine.setSeg(d, w, h); else this.engine.clearSeg() } }
   private get mesh() { return { vao: this.faceVao, n: this.nIdx } }
   private upload(src: TexImageSource) {
     const gl = this.gl
@@ -281,6 +283,10 @@ export class World {
     if (!this.gl || this.gl.isContextLost()) return
     this.blankVideo()
     this.engine.wipe([this.ink, this.inkPrev, this.inkLive])
+    // 방문자의 비율로 그린 메시 초상도 지운다
+    const gl = this.gl
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.faceT.fb); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.faceT.tex); gl.generateMipmap(gl.TEXTURE_2D)
     if (this.bustB) { this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.bustB); this.gl.bufferData(this.gl.ARRAY_BUFFER, 4, this.gl.STATIC_DRAW) }
     this.setFace(NEUTRAL_UNIT)
   }

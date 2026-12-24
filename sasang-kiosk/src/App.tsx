@@ -11,10 +11,10 @@ import { Reveal } from './screens/Reveal'
 import { Report } from './screens/Report'
 import { Farewell } from './screens/Farewell'
 import { computeResult, type Profile, type Result } from './lib/scoring'
-import { getLandmarker, getSegmenter } from './lib/face'
+import { dropModels, getLandmarker, getSegmenter } from './lib/face'
 import { loadModels } from './lib/models'
 import { SHOWCASE, config } from './config'
-import { setVoice, sound } from './audio/sound'
+import { hasVoice, setVoice, sound } from './audio/sound'
 
 type Step = 'attract' | 'consent' | 'profile' | 'scan' | 'survey' | 'reading' | 'reveal' | 'report' | 'farewell'
 const WARN = 15
@@ -42,7 +42,8 @@ export default function App() {
   useEffect(() => {
     const stop = mountWorld(canvas.current!)
     setGl(world.ok)
-    world.onGl = setGl
+    // 그래픽이 끊기면 얼굴 인식기의 그래픽도 함께 끊겼을 수 있다. 다음에 새로 만든다
+    world.onGl = (ok) => { setGl(ok); if (!ok) dropModels() }
     sound.volume = config.volume
     setReady(true)
     const boot = document.getElementById('boot')
@@ -69,23 +70,23 @@ export default function App() {
     window.addEventListener('pointerdown', touch)
     window.addEventListener('keydown', touch)
     const t = setInterval(() => {
-      if (!['consent', 'profile', 'scan', 'survey'].includes(step) || admin) return
+      if (!['consent', 'profile', 'scan', 'survey'].includes(step) || admin) { setIdle(null); return }
       const s = (Date.now() - last.current) / 1000, lim = config.idle * (easy ? 2 : 1)
       if (s > lim + WARN) reset()
-      else setIdle(s > lim ? Math.ceil(lim + WARN - s) : null)
+      else if (s > lim) setIdle(Math.ceil(lim + WARN - s)) // 닫는 것은 손을 떼는 클릭만 한다: 누른 채로 창이 사라지면 뒤의 버튼이 눌린다
     }, 500)
     return () => { clearInterval(t); window.removeEventListener('pointerdown', touch); window.removeEventListener('keydown', touch) }
   }, [step, reset, admin, easy])
 
-  // 몇 달씩 켜 두는 기기라, 하루가 지나면 아무도 없는 대기 화면에서 한 번 새로 연다
+  // 몇 달씩 켜 두는 기기라, 하루가 지나거나 그래픽이 끊긴 적이 있으면 아무도 없는 대기 화면에서 한 번 새로 연다
   useEffect(() => {
     if (SHOWCASE || step !== 'attract' || admin) return
-    const t = setInterval(() => { if (performance.now() > DAY && Date.now() - last.current > 60_000) location.reload() }, 30_000)
+    const t = setInterval(() => { const up = performance.now(), quiet = Date.now() - last.current; if ((up > DAY && quiet > 60_000) || (world.resets > 0 && up > 60_000 && quiet > 5_000)) location.reload() }, 30_000)
     return () => clearInterval(t)
   }, [step, admin])
 
   const start = () => { document.documentElement.requestFullscreen?.().catch(() => {}); setStep('consent') }
-  const read = () => {
+  const read = (answers: Record<string, number>) => {
     const r = computeResult(answers, profile, scan?.metrics ?? null, config.engine)
     setResult(r)
     setPortrait(scan?.portrait ?? '')
@@ -111,7 +112,7 @@ export default function App() {
           </Safe>
           {!['attract', 'farewell', 'reveal', 'reading', 'report'].includes(step) && (
             <footer className="foot">
-              <button type="button" aria-pressed={easy} onClick={() => setEasy(!easy)}>{easy ? '편한 화면 켜짐' : '편한 화면 · 음성'}</button>
+              <button type="button" aria-pressed={easy} onClick={() => setEasy(!easy)}>{easy ? '편한 화면 켜짐' : hasVoice() ? '편한 화면 · 음성' : '편한 화면'}</button>
               <span>참고용 건강 정보이며 의학적 진단이 아닙니다</span>
             </footer>
           )}

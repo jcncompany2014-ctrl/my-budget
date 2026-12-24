@@ -3,7 +3,7 @@
  * 영상은 메모리에서 바로 쓰고 버린다. 저장·전송하지 않는다.
  */
 import type { NormalizedLandmark } from '@mediapipe/tasks-vision'
-import { assessQuality, computeMetrics, getLandmarker, getSegmenter, type FaceMetrics, type Quality } from './face'
+import { assessQuality, computeMetrics, dropSegmenter, getLandmarker, getSegmenter, type FaceMetrics, type Quality } from './face'
 import { NEUTRAL, NEUTRAL_UNIT } from '../world/facekit'
 import { MODELS } from './models'
 import type { VideoMap } from '../world/world'
@@ -33,7 +33,7 @@ export interface Tracker {
   /** 이번 프레임의 얼굴. 없으면 null */
   read: (t: number) => Pose | null
   /** 사람 분리 마스크가 새로 나올 때 */
-  onMask?: (d: Uint8Array, w: number, h: number) => void
+  onMask?: (d: Uint8Array | null, w: number, h: number) => void
   stop: () => void
 }
 
@@ -67,9 +67,16 @@ export async function openCamera(): Promise<Tracker> {
   // 모델을 먼저 받는다: 모델이 실패했는데 카메라만 켜진 채 남는 일이 없게
   const lmk = await getLandmarker()
   const segP = getSegmenter()
-  const stream = await navigator.mediaDevices.getUserMedia({
-    video: { ...(config.cameraId ? { deviceId: { exact: config.cameraId } } : { facingMode: 'user' }), width: { ideal: 1280 }, height: { ideal: 960 }, frameRate: { ideal: 30 } }, audio: false,
+  const ask = (id: string) => navigator.mediaDevices.getUserMedia({
+    video: { ...(id ? { deviceId: { exact: id } } : { facingMode: 'user' }), width: { ideal: 1280 }, height: { ideal: 960 }, frameRate: { ideal: 30 } }, audio: false,
   })
+  // 골라 둔 카메라가 사라졌으면(다른 단자에 꽂아 번호가 바뀐 경우) 기본 카메라로 잇는다
+  const stream = await ask(config.cameraId).catch((e: unknown) => {
+    if (config.cameraId && ['OverconstrainedError', 'NotFoundError'].includes((e as { name?: string })?.name ?? '')) return ask('')
+    throw e
+  })
+  let gone = false, over = false
+  stream.getVideoTracks()[0]?.addEventListener('ended', () => { gone = true })
   const v = document.createElement('video')
   v.muted = true
   v.playsInline = true
@@ -87,6 +94,7 @@ export async function openCamera(): Promise<Tracker> {
   let probeAt = 0, first = true
 
   const read = (t: number): Pose | null => {
+    if (gone) throw Object.assign(new Error('camera ended'), { name: 'CameraGone' })
     const vw = v.videoWidth, vh = v.videoHeight
     if (!vw || !vh || v.readyState < 2) return null
     const sc = 880 / Math.min(vw, vh), sg = config.mirror ? -1 : 1
@@ -97,16 +105,20 @@ export async function openCamera(): Promise<Tracker> {
     ts = Math.max(ts + 1, performance.now())
     const lm = lmk.detectForVideo(v, ts).faceLandmarks?.[0]
     if (seg && t > segAt) {
-      const t0 = performance.now(), r = seg.segmentForVideo(v, ts), m = r.confidenceMasks?.[0]
-      if (m) {
-        const a = m.getAsFloat32Array()
-        const first = mask?.length !== a.length
-        if (first) mask = new Uint8Array(a.length)
-        // 앞 장면과 섞어 윤곽이 떨리지 않게
-        for (let i = 0; i < a.length; i++) mask![i] = first ? a[i] * 255 : mask![i] * 0.35 + a[i] * 165.75
-        self.onMask?.(mask!, m.width, m.height)
-      }
-      r.close()
+      const t0 = performance.now()
+      // 분리기는 거들 뿐이다: 고장 나면 이번에는 없이 가고, 다음 방문자 때 새로 만든다
+      try {
+        const r = seg.segmentForVideo(v, ts), m = r.confidenceMasks?.[0]
+        if (m) {
+          const a = m.getAsFloat32Array()
+          const first = mask?.length !== a.length
+          if (first) mask = new Uint8Array(a.length)
+          // 앞 장면과 섞어 윤곽이 떨리지 않게
+          for (let i = 0; i < a.length; i++) mask![i] = first ? a[i] * 255 : mask![i] * 0.35 + a[i] * 165.75
+          self.onMask?.(mask!, m.width, m.height)
+        }
+        r.close()
+      } catch (e) { console.warn('[seg]', e); seg = null; dropSegmenter(); self.onMask?.(null, 0, 0) }
       segGap = clamp(((performance.now() - t0) / 1000) * 6, 0.07, 0.4)
       segAt = t + segGap
     }
@@ -140,7 +152,22 @@ export async function openCamera(): Promise<Tracker> {
     }
     return (lastPose = { unit, x: c.cx, y: c.cy, s: c.hw, roll: c.roll, px: sp, metrics: computeMetrics(lm, vw, vh), quality: assessQuality(lm, vw, vh) })
   }
-  const self: Tracker = { demo: false, video: v, map, read, stop: () => { stream.getTracks().forEach((t) => t.stop()); v.srcObject = null } }
+  const stop = () => {
+    if (over) return
+    over = true
+    const blank = document.createElement('canvas')
+    blank.width = v.videoWidth || 2; blank.height = v.videoHeight || 2
+    stream.getTracks().forEach((t) => t.stop())
+    v.srcObject = null
+    // 인식기 안의 그래픽 메모리에 남은 마지막 장면까지 빈 장면으로 덮는다
+    blank.getContext('2d')!.fillRect(0, 0, blank.width, blank.height)
+    pc.fillRect(0, 0, 16, 16)
+    mask?.fill(0)
+    ts = Math.max(ts + 1, performance.now())
+    try { lmk.detectForVideo(blank, ts) } catch { /* 이미 닫힌 인식기 */ }
+    try { seg?.segmentForVideo(blank, ts).close() } catch { /* 이미 닫힌 분리기 */ }
+  }
+  const self: Tracker = { demo: false, video: v, map, read, stop }
   return self
 }
 

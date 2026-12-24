@@ -6,7 +6,7 @@ import { config } from '../config'
 import { ease } from '../world/math'
 
 export function Survey({ answers, setAnswers, hasFace, onDone, onBack }: {
-  answers: Record<string, number>; setAnswers: (a: Record<string, number>) => void; hasFace: boolean; onDone: () => void; onBack: () => void
+  answers: Record<string, number>; setAnswers: (a: Record<string, number>) => void; hasFace: boolean; onDone: (a: Record<string, number>) => void; onBack: () => void
 }) {
   const list = questionsFor(config.engine)
   // 되돌아왔을 때는 답하지 않은 첫 문항부터
@@ -38,7 +38,7 @@ export function Survey({ answers, setAnswers, hasFace, onDone, onBack }: {
     const next = { ...answers, [q.id]: i }
     setAnswers(next)
     if (idx < list.length - 1) world.at(0.62, () => { lock.current = false; setPick(null); setIdx(idx + 1); sound.paper(0.5) })
-    else leave(1.35, onDone, () => {
+    else leave(1.35, () => onDone(next), () => { // 방금 고른 답까지 넘긴다(바깥의 answers는 아직 이전 값이다)
       sound.bell(293.7, 0.8, 0.2)
       world.at(0.3, () => world.lampsOff(0.7))
     })

@@ -4,7 +4,7 @@ import { say, sound } from '../audio/sound'
 import { SHOWCASE, config } from '../config'
 import { LENS, cameraMessage, openCamera, openDemo, type Pose, type Tracker } from '../lib/tracker'
 import { MODELS } from '../lib/models'
-import { dropLandmarker, medianMetrics, type FaceMetrics } from '../lib/face'
+import { dropModels, medianMetrics, type FaceMetrics } from '../lib/face'
 import { clamp, ease, lerp, smooth } from '../world/math'
 
 export interface ScanResult {
@@ -38,12 +38,19 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
     const w = world, cv = over.current
     let tr: Tracker | null = null, dead = false
     let ph: Phase = 'open'
-    let okFor = 0, softFor = 0, t0 = 0, prev = w.time, scanned = 0, lostFor = 0, hudAt = 0, nSum = 0
+    let okFor = 0, softFor = 0, offFor = 0, t0 = 0, prev = w.time, scanned = 0, lostFor = 0, hudAt = 0, nSum = 0
     const samples: FaceMetrics[] = [], sum = new Float64Array(468 * 3)
     let pose: Pose | null = null
     const cancels: (() => void)[] = []
     const cue = (d: number, f: () => void) => cancels.push(w.at(d, f))
     const go = (p: Phase) => { ph = p; t0 = w.time; setPhase(p) }
+    // 재는 도중 자리를 비우면 다른 사람이 설 수도 있다. 잰 값을 모두 버리고 처음부터 다시 잰다
+    const restart = () => {
+      samples.length = 0; sum.fill(0); nSum = 0; scanned = 0; okFor = 0; lostFor = 0; pose = null
+      w.to({ scan: 0, past: 0, amber: 0, lat: 0, tick: 0, zoom: 1 }, 0.4)
+      go('search')
+      say('렌즈 가운데에 얼굴을 맞춰 주세요.')
+    }
     setPhase('open'); setResult(null); setHud(HUD)
     w.forget()
     lensStage()
@@ -73,12 +80,14 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
       if (busy.current) return
       if (!tr || ph === 'open' || ph === 'error' || ph === 'done') { if (ph === 'done') overlay(over.current, pose, ph, 1, t - t0); return }
       let p: Pose | null
-      try { p = tr.read(t) ?? (ph === 'measure' ? pose : null) } catch (e) {
-        console.error('[tracker]', e)
+      try { const seen = tr.read(t); lostFor = seen ? 0 : lostFor + dt; p = seen ?? (ph === 'measure' ? pose : null) } catch (e) {
+        const gone = (e as { name?: string }).name === 'CameraGone'
+        console.warn('[tracker]', e)
         tr.stop(); tr = null
-        dropLandmarker(); w.setVideo(null)
+        if (!gone) dropModels()
+        w.setVideo(null)
         w.to({ apOpen: 0, scan: 0, past: 0, amber: 0, lat: 0, video: 0, ink: 0 }, 0.5)
-        setErr('형상 판독기가 잠시 멈췄습니다'); go('error')
+        setErr(gone ? '카메라 연결이 끊겼습니다' : '형상 판독기가 잠시 멈췄습니다'); go('error')
         return
       }
       if (p) {
@@ -86,9 +95,10 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
         w.setFace(p.unit)
         w.s.fx = p.x; w.s.fy = p.y; w.s.fs = p.s
         if (tr.demo) w.s.yaw = w.photo ? p.yaw ?? 0 : 0
-        lostFor = 0
-      } else lostFor += dt
+      }
+      if ((ph === 'scan' || ph === 'measure') && lostFor > 1.2) { restart(); return }
       const q = p?.quality
+      offFor = ph === 'align' && q && q.off >= 1 ? offFor + dt : 0
       softFor = q?.soft ? softFor + dt : q?.ok ? softFor : 0
       const good = !!q && (q.ok || (q.soft && softFor > 5))
       if (ph === 'search' && p) go('align')
@@ -119,6 +129,9 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
           w.to({ scan: 0 }, 0.5); w.to({ scanY: LENS.y + 460 }, 0.6)
           sound.bell(587, 0.5)
           cue(2.6, () => {
+            // 건너뛰기나 이전을 누른 뒤에는 담지 않는다. 얼굴이 보이지 않아도 담지 않는다
+            if (busy.current || ph !== 'measure') return
+            if (lostFor > 0.2) { restart(); return }
             const metrics = medianMetrics(samples), unit = new Float32Array(468 * 3)
             for (let i = 0; i < unit.length; i++) unit[i] = sum[i] / Math.max(1, nSum)
             frontal(unit)
@@ -144,7 +157,7 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
       if (t > hudAt) {
         hudAt = t + 0.09
         setHud({
-          msg: ph === 'search' ? '렌즈 가운데에 얼굴을 비춰 주세요' : ph === 'align' ? q?.message ?? '얼굴을 찾고 있습니다' : ph === 'scan' ? (good ? '빛이 얼굴을 지나갑니다' : q?.message ?? '얼굴이 보이지 않습니다') : ph === 'lock' ? '그대로 계세요' : '형상을 재고 있습니다',
+          msg: ph === 'search' ? '렌즈 가운데에 얼굴을 비춰 주세요' : ph === 'align' ? (offFor > 5 ? '한 분만 렌즈 앞에 서 주세요' : q?.message ?? '얼굴을 찾고 있습니다') : ph === 'scan' ? (good ? '빛이 얼굴을 지나갑니다' : q?.message ?? '얼굴이 보이지 않습니다') : ph === 'lock' ? '그대로 계세요' : '형상을 재고 있습니다',
           size: q?.size ?? 0, off: q?.off ?? 1.6, turn: q ? Math.max(Math.abs(q.yaw) / 0.14, q.tilt / 8) : 1.6, found: !!p,
           points: Math.round(478 * (ph === 'scan' ? scanned : ph === 'measure' ? 1 : 0)), pct: scanned,
         })
