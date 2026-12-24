@@ -27,7 +27,7 @@ export function Consent({ onNext, onBack }: { onNext: () => void; onBack: () => 
     if (busy.current) return
     const r = stageRect(el), x = r.x + r.w / 2, y = r.y + 110
     setStamped(true)
-    leave(2.35, onNext, () => {
+    leave(2, onNext, () => {
       const w = world
       w.at(0.2, () => {
         sound.seal()

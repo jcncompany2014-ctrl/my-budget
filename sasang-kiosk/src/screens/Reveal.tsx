@@ -44,12 +44,15 @@ export function Reveal({ result, onNext }: { result: Result; onNext: () => void 
   const go = () => {
     if (busy.current) return
     sound.paper()
-    leave(1.5, onNext, () => {
+    leave(2, onNext, () => {
       const w = world
       w.lampsOff(0.3)
-      // 고개를 숙이면 바닥의 금빛 선이 족자의 축이 된다
-      w.to({ camy: 420, pearl: 0 }, 1.1, ease.inOut); w.to({ beam: 0, bokeh: 0.4 }, 1); w.to({ pool: 0 }, 0.5, ease.sine, 0.9)
-      w.at(1.35, () => w.set({ camy: 0 }))
+      // 초상이 다시 가루로 흘러내려 바닥의 금빛 선에 고이고, 고개를 숙이면 그 선이 떠올라 족자의 축이 된다
+      w.to({ gather: 0 }, 1.25, ease.inOut)
+      w.to({ beam: 0, bokeh: 0, rim: 0 }, 1, ease.sine, 0.2)
+      w.to({ camy: 1600 - 176 }, 1.25, ease.inOut, 0.7)
+      w.set({ px: 540, py: 1600, pw: 492, ph: 8, pr: 2, glow: 0, silk: 0, roll: 0, flat: 0.8 })
+      w.to({ roll: 1 }, 0.4, ease.sine, 1.5); w.to({ pearl: 0, pool: 0 }, 0.4, ease.sine, 1.55)
     })
   }
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Ghost, Head, Lamp, Rise, useLeave, useScene, world } from '../ui/stage'
 import { say, sound } from '../audio/sound'
 import { ease } from '../world/math'
+import { LENS } from '../lib/tracker'
 import type { Profile } from '../lib/scoring'
 import { FigureDefs, Man, Woman } from '../ui/Figures'
 
@@ -18,22 +19,29 @@ export function ProfileScreen({ profile, setProfile, onNext, onBack }: { profile
     w.set({ glow: 0, px: 232, py: 890, pw: 160, ph: 560, pr: 2, branch: 0, wood: 0, lattice: 0, flat: 0.25, beam: 0, floor: 0, ring: 0, ap: 0, glass: 0, tick: 0, ink: 0, video: 0, amber: 0, lat: 0, scan: 0, past: 0, zoom: 1 })
     w.forget()
     w.clearInk(0.01)
-    // 먹이 걷히며 왼쪽에 긴 한지 자(尺)가 선다
-    w.to({ swallow: 0 }, 1.5, ease.inOut, 0.1)
-    w.to({ glow: 0.92, wood: 1 }, 1.6, ease.sine, 0.35)
-    w.to({ beam: 0.75, beamX: 232, beamW: 0.15, beamDrop: 0.26, floor: 0.9, floorY: 1492, bokeh: 0.8 }, 1.6, ease.sine, 0.4)
+    // 먹이 오른쪽으로 물러나며, 그 아래 이미 불 밝힌 긴 한지 자(尺)가 드러난다
+    if (w.s.swallow > 0.5) w.set({ swallow: 0.86, swx: 800, swy: 1250 })
+    w.to({ swallow: 0 }, 1.4, ease.inOut)
+    w.to({ glow: 0.92, wood: 1 }, 0.4, ease.sine)
+    w.to({ beam: 0.75, beamX: 232, beamW: 0.15, beamDrop: 0.26, floor: 0.9, floorY: 1492, bokeh: 0.8 }, 1.2, ease.sine)
     say('성별과 나이, 키, 몸무게를 맞춰 주세요.')
   })
 
   const next = () => {
     sound.bell(330, 0.6)
-    leave(1.35, onNext, () => {
+    leave(1.75, onNext, () => {
       const w = world
-      // 자가 둥근 렌즈로 말려 든다
+      // 한지 자가 빛을 품은 채 둥글게 말리고, 놋쇠 고리가 끼워지고, 조리개가 그 빛을 물며 닫힌다
       w.lampsOff(0.4)
-      w.to({ glow: 0, wood: 0 }, 0.7)
-      w.to({ px: 540, py: 790, pw: 400, ph: 400, pr: 400 }, 0.05, ease.lin, 0.8)
-      w.to({ beamX: 540, beam: 0.8, beamDrop: 0.2, beamW: 0.2, floor: 0.5, floorY: 1500 }, 1.4, ease.inOut)
+      w.set({ ringR: LENS.r, apOpen: 1 })
+      w.to({ wood: 0 }, 0.45)
+      w.to({ px: LENS.x, py: LENS.y, pw: LENS.r, ph: LENS.r, pr: LENS.r }, 1, ease.inOut, 0.15)
+      w.to({ beamX: LENS.x, beam: 0.85, beamDrop: 0.21, beamW: 0.2, floor: 0.75, floorY: 1500 }, 1.2, ease.inOut, 0.1)
+      w.to({ ring: 1, glass: 1 }, 0.5, ease.sine, 0.85)
+      w.to({ ap: 1 }, 0.05, ease.lin, 1.05)
+      w.to({ apOpen: 0 }, 0.6, ease.inOut, 1.1)
+      w.to({ glow: 0 }, 0.5, ease.sine, 1.2)
+      w.at(1.1, () => sound.iris(false))
     })
   }
 

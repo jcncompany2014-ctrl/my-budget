@@ -27,13 +27,13 @@ export function Report({ result, metrics, profile, answers, portrait, onClose }:
   useScene((cue) => {
     const w = world
     // 바닥의 금빛 선에서 족자가 아래로 풀린다
-    w.set({ px: 540, py: 176, pw: 492, ph: 8, pr: 2, glow: 0, silk: 0, roll: 0, ink: 0, pearl: 0, wood: 0, branch: 0, floor: 0, camy: 0, zoom: 1, beamX: 540, flat: 0.8 })
+    w.set({ px: 540, py: 176, pw: 492, ph: 8, pr: 2, glow: 0, silk: 0, pool: 0, ink: 0, pearl: 0, wood: 0, branch: 0, floor: 0, camy: 0, zoom: 1, beamX: 540, flat: 0.8 })
     w.to({ roll: 1, glow: 0.4 }, 0.4)
-    w.to({ py: 938, ph: 770 }, 1.7, ease.inOut, 0.25)
+    w.to({ py: 938, ph: 770 }, 1.7, ease.inOut, 0.1)
     w.to({ glow: 0.985 }, 1.5, ease.sine, 0.4)
     w.to({ beam: 0.6, beamDrop: 0.06, beamW: 0.3, bokeh: 0.5 }, 1.2, ease.sine, 0.4)
-    cue(0.25, () => { sound.paper(1.4) })
-    cue(0.7, () => setOpen(true))
+    cue(0.1, () => { sound.paper(1.4) })
+    cue(0.55, () => setOpen(true))
     // 글은 축이 지나간 만큼만 드러난다
     const clip = () => { const e = box.current; if (!e) return; const cut = Math.max(0, 176 + 1500 - (w.s.py + w.s.ph - 6)); e.style.clipPath = cut > 0 ? `inset(0 0 ${cut}px 0)` : ''; if (cut <= 0) w.ticks.delete(clip) }
     w.ticks.add(clip)
