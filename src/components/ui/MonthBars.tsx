@@ -1,6 +1,6 @@
-import { fmt, fmtShort } from '@/lib/format';
+import { fmt, fmtShort, minus } from '@/lib/format';
 
-const signed = (v: number, text: string) => `${v < 0 ? '−' : ''}${text}`;
+const signed = (v: number, text: string) => `${minus(v)}${text}`;
 
 /**
  * One amount per month as columns: the last one in full colour, its peak labelled.

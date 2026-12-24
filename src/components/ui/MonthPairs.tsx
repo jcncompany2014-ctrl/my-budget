@@ -1,11 +1,11 @@
 'use client';
 
 import { useState } from 'react';
-import { fmt, fmtShort } from '@/lib/format';
+import { fmt, fmtShort, minus } from '@/lib/format';
 
 export type MonthPair = { label: string; inflow: number; outflow: number };
 
-const won = (v: number) => `${v < 0 ? '−' : ''}${fmtShort(Math.abs(v))}`;
+const won = (v: number) => `${minus(v)}${fmtShort(Math.abs(v))}`;
 
 /**
  * Money in and money out side by side, month by month. The line on top names the

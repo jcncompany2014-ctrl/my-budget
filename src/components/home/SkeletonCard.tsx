@@ -9,7 +9,7 @@ import { useAllAccounts } from '@/lib/accounts';
 import { useLedgerBudgets } from '@/lib/budgets';
 import { useAllCreditLines } from '@/lib/credit-lines';
 import { todayKey } from '@/lib/dates';
-import { fmtShort } from '@/lib/format';
+import { fmtShort, minus } from '@/lib/format';
 import { useInvestments } from '@/lib/investments';
 import { useLoans } from '@/lib/loans';
 import {
@@ -139,7 +139,7 @@ export default function SkeletonCard() {
                 fontWeight: 600,
               }}
             >
-              {nw.net < 0 ? '−' : ''}
+              {minus(nw.net)}
               {fmtShort(Math.abs(nw.net))}
               {Math.abs(nw.net) < 10_000 ? '원' : ''}
             </span>

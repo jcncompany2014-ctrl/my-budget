@@ -239,6 +239,18 @@ describe('whose statement it is', () => {
     expect(by({})).toBeUndefined();
     expect(statementAccount({ kind: 'card', issuer: '삼성카드' }, ALL)?.id).toBe('cd');
   });
+
+  it('a file that names no bank is known by the rows it repeats', () => {
+    const line = (d: number, amount: number, n: number): StatementLine =>
+      ({ n, date: when(d), timed: true, amount, name: 'x', note: '' }) as StatementLine;
+    const lines = [line(3, -5_000, 0), line(4, -7_700, 1), line(5, -9_900, 2)];
+    const mine = [tx(3, -5_000, 'a', { acc: 'sh' }), tx(4, -7_700, 'b', { acc: 'sh' })];
+    const by = (history: Transaction[]) =>
+      statementAccount({ kind: 'bank', lines }, ALL, history)?.id;
+    expect(by(mine)).toBe('sh');
+    expect(by(mine.slice(1))).toBeUndefined();
+    expect(by([...mine, tx(3, -5_000, 'c'), tx(4, -7_700, 'd')])).toBeUndefined();
+  });
 });
 
 describe('the balance', () => {

@@ -6,9 +6,11 @@ import { GET as RUN } from '@/app/api/push/send/route';
 import { cleanPlan, isAppPath } from '@/lib/alert-day';
 import { boxIdForKey } from '@/lib/server/inbox-store';
 import { pushStore } from '@/lib/server/push-store';
-import { encryptFor, isPushTarget, vapidHeader } from '@/lib/server/web-push';
+import { encryptFor, isPushTarget, vapidHeader, vapidKeys } from '@/lib/server/web-push';
 
 const raw = (s: string) => Buffer.from(s, 'base64url');
+/** Node drops a key's leading zero bytes, one key in 256. */
+const whole = (key: Buffer) => Buffer.concat([Buffer.alloc(32 - key.length), key]);
 
 /** A browser's side of a subscription. */
 function browser(endpoint = 'https://web.push.apple.com/abc') {
@@ -81,7 +83,7 @@ describe('web push encryption', () => {
     const point = ec.getPublicKey();
     const keys = {
       publicKey: point.toString('base64url'),
-      privateKey: ec.getPrivateKey().toString('base64url').padStart(43, 'A'),
+      privateKey: whole(ec.getPrivateKey()).toString('base64url'),
       subject: 'https://example.com',
     };
     const now = Date.UTC(2026, 11, 25);
@@ -293,6 +295,14 @@ describe('/api/push and the morning run', () => {
     expect((await stored())?.devices.map((d) => d.device)).toEqual(['tablet1']);
     await del('tablet1');
     expect(await stored()).toBeNull();
+  });
+
+  it("a key that is not the public key's pair counts as not set up", async () => {
+    const other = createECDH('prime256v1');
+    other.generateKeys();
+    expect(vapidKeys()).not.toBeNull();
+    vi.stubEnv('VAPID_PRIVATE_KEY', whole(other.getPrivateKey()).toString('base64url'));
+    expect(vapidKeys()).toBeNull();
   });
 
   it('refuses strangers, bad bodies and an unconfigured server', async () => {

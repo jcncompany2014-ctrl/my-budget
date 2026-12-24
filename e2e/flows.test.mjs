@@ -241,3 +241,46 @@ describe('아침 알림', () => {
     await clean(p);
   });
 });
+
+describe('은행 내역 파일', () => {
+  const FILE = [
+    '거래일시,적요,출금액,입금액,거래후잔액',
+    '2026-06-10 12:00:00,지하철,30000,0,1012000',
+    '2026-06-14 12:00:00,김밥집,12000,0,1000000',
+    '2026-06-14 18:30:00,새 서점,15000,0,985000',
+    '2026-06-15 09:00:00,이자,0,120,985120',
+  ].join('\n');
+  const give = (p) =>
+    p.run((text) => {
+      const files = new DataTransfer();
+      files.items.add(new File([text], '내역.csv', { type: 'text/csv' }));
+      const input = document.querySelector('input[type=file]');
+      input.files = files.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }, FILE);
+
+  it('없던 거래만 적고 은행 잔액에 맞추고, 되돌리면 그대로다', async () => {
+    const p = await open('/settings/import');
+    const was = await p.rows();
+    await give(p);
+    await p.waitFor('2건 적기');
+    await p.tap('2건 적기');
+    const added = (await p.rows()).filter((t) => !was.some((w) => w.id === t.id));
+    assert.deepEqual(added.map((t) => t.amount).sort(), [-15_000, 120]);
+    assert.equal(await p.balance('bank'), 985_120);
+    await p.tap('되돌리기');
+    assert.equal((await p.rows()).length, was.length);
+    assert.equal(await p.balance('bank'), 1_000_000);
+    await clean(p);
+  });
+
+  it('같은 파일을 두 번 넣어도 두 번 적히지 않는다', async () => {
+    const p = await open('/settings/import');
+    for (const label of ['2건 적기', '새로 적을 거래가 없어요']) {
+      await give(p);
+      await p.waitFor(label);
+      if (label === '2건 적기') await p.tap(label);
+    }
+    await clean(p);
+  });
+});

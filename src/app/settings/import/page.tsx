@@ -23,7 +23,7 @@ import { isOwnExport, parseTransactionsCSV } from '@/lib/csv-import';
 import { rowDate, slashDay } from '@/lib/dates';
 import { readSheetFile, type SheetProblem } from '@/lib/files/sheet-file';
 import { decodeText } from '@/lib/files/text-table';
-import { fmt } from '@/lib/format';
+import { fmt, minus } from '@/lib/format';
 import { useLoans } from '@/lib/loans';
 import { readProfile } from '@/lib/profile';
 import { readStatement, type Statement } from '@/lib/statement';
@@ -50,7 +50,7 @@ const ACCEPT =
 /** Rows shown at a time: a year of a busy account is thousands. */
 const PAGE = 40;
 
-const signed = (n: number) => `${n < 0 ? '−' : ''}${fmt(n)}`;
+const signed = (n: number) => `${minus(n)}${fmt(n)}`;
 
 export default function ImportPage() {
   const toast = useToast();
@@ -119,7 +119,7 @@ export default function ImportPage() {
       }
       clear();
       setSt(found);
-      setAccId(statementAccount(found, accounts)?.id);
+      setAccId(statementAccount(found, accounts, tx)?.id);
       setQueue(rest);
     } catch {
       toast.show(PROBLEM.unreadable, 'error');

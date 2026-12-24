@@ -62,18 +62,26 @@ export function checkDataIntegrity(): IntegrityReport {
     business: mainOf('business'),
   };
 
+  const pairCounts = new Map<string, number>();
+  for (const t of txs) {
+    if (t.transferPairId) {
+      pairCounts.set(t.transferPairId, (pairCounts.get(t.transferPairId) ?? 0) + 1);
+    }
+  }
   const issues: IntegrityIssue[] = [];
 
   // 1) Rows of an account that was deleted. Deleting an account keeps its rows
   // on purpose, so this is a note, not an error. Moving one is offered as
-  // history only (see applyRepairs) — never for a transfer leg, which would
-  // end up moving money from an account to itself.
+  // history only (see applyRepairs) — never for one leg of a transfer, which
+  // would end up moving money from an account to itself. A leg whose other half
+  // is gone is a transfer no more (see 3).
   for (const t of txs) {
     if (!t.acc || accIds.has(t.acc)) continue;
     // A 대납 row was paid with personal money, whichever ledger it is filed in.
-    const to = t.transferPairId
-      ? undefined
-      : fallbackAcc[t.reimburse ? 'personal' : (t.scope ?? 'personal')];
+    const to =
+      pairCounts.get(t.transferPairId ?? '') === 2
+        ? undefined
+        : fallbackAcc[t.reimburse ? 'personal' : (t.scope ?? 'personal')];
     issues.push({
       id: `acc-${t.id}`,
       severity: 'warning',
@@ -105,12 +113,6 @@ export function checkDataIntegrity(): IntegrityReport {
   }
 
   // 3) Transfer pair is intact.
-  const pairCounts = new Map<string, number>();
-  for (const t of txs) {
-    if (t.transferPairId) {
-      pairCounts.set(t.transferPairId, (pairCounts.get(t.transferPairId) ?? 0) + 1);
-    }
-  }
   for (const t of txs) {
     if (t.transferPairId && pairCounts.get(t.transferPairId) !== 2) {
       issues.push({

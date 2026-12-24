@@ -21,7 +21,7 @@ import {
   useCategoryRules,
   withRule,
 } from '@/lib/category-rules';
-import { fmt } from '@/lib/format';
+import { fmt, minus } from '@/lib/format';
 import { isHistoryOnly } from '@/lib/integrity';
 import {
   canReimburse,
@@ -380,7 +380,7 @@ function TxDetailPage() {
             lineHeight: 1.1,
           }}
         >
-          {isIncome ? '+' : '−'}
+          {isIncome ? '+' : minus(item.amount)}
           {fmt(item.amount)}
           <span style={{ fontSize: 'var(--text-xl)', marginLeft: 2, color: 'var(--color-text-3)' }}>
             원

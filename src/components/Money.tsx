@@ -1,6 +1,6 @@
 'use client';
 
-import { fmt } from '@/lib/format';
+import { fmt, minus } from '@/lib/format';
 
 type Sign = 'auto' | 'never' | 'always' | 'positive' | 'negative';
 
@@ -26,7 +26,7 @@ export default function Money({ value, sign = 'auto', unit = '원', className = 
   if (sign === 'always') prefix = value >= 0 ? '+' : '−';
   else if (sign === 'positive') prefix = '+';
   else if (sign === 'negative') prefix = '−';
-  else if (sign === 'auto') prefix = value < 0 ? '−' : '';
+  else if (sign === 'auto') prefix = minus(value);
 
   return (
     <span className={`tnum ${className}`} style={{ whiteSpace: 'nowrap', ...style }}>

@@ -27,7 +27,7 @@ import { isThinMonth, useLedgerBudgets } from '@/lib/budgets';
 import { CATEGORIES } from '@/lib/categories';
 import { monthKeyOf, monthlyClosing, parseMonthKey, rowsOfMonth } from '@/lib/closing';
 import { downloadCSV, transactionsToCSV } from '@/lib/csv';
-import { fmt, fmtShort } from '@/lib/format';
+import { fmt, fmtShort, minus } from '@/lib/format';
 import { monthKeyOffset } from '@/lib/ledger-index';
 import {
   buildMoneySnapshot,
@@ -192,7 +192,7 @@ function ClosingPage() {
               {
                 label: mode === 'business' ? '매출' : '들어온 돈',
                 // 매출 less sales given back can fall below zero.
-                value: `${data.income < 0 ? '−' : ''}${fmt(data.income)}원`,
+                value: `${minus(data.income)}${fmt(data.income)}원`,
               },
               {
                 label: mode === 'business' ? '비용' : '지출',

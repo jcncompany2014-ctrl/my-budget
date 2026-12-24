@@ -33,7 +33,7 @@ import { DEPRECIATION_YEARS, pnlByMonth } from '@/lib/biz-pnl';
 import { nextBill } from '@/lib/card-billing';
 import { computeMonthlyInterest, useCreditLines } from '@/lib/credit-lines';
 import { daysUntilKey, localDayKey, monthWord } from '@/lib/dates';
-import { fmt, fmtShort, pctOf } from '@/lib/format';
+import { fmt, fmtShort, minus, pctOf } from '@/lib/format';
 import { useInvestments } from '@/lib/investments';
 import { loanOutlook, useLoans } from '@/lib/loans';
 import {
@@ -80,9 +80,9 @@ const md = (d: Date) => `${d.getMonth() + 1}/${d.getDate()}`;
 const approx = (won: number) => (Math.abs(won) >= 10_000 ? `약 ${fmtShort(won)}` : `${fmt(won)}원`);
 /** 'N만' with thousands separators, for value/target pairs ('690/1,000만'). */
 const man = (won: number) => Math.round(won / 10_000).toLocaleString('ko-KR');
-const signed = (won: number) => `${won < 0 ? '−' : ''}${fmt(won)}`;
+const signed = (won: number) => `${minus(won)}${fmt(won)}`;
 /** fmtShort with its sign kept below 1만 too: '−3,000' · '−2.3만'. */
-const short = (won: number) => `${won < 0 ? '−' : ''}${fmtShort(Math.abs(won))}`;
+const short = (won: number) => `${minus(won)}${fmtShort(Math.abs(won))}`;
 const per = (every: number) =>
   every === 1 ? '월' : every === 3 ? '분기' : every === 12 ? '연' : `${every}개월`;
 
@@ -770,7 +770,7 @@ function TargetBar({ value, target, flow }: { value: number; target: number; flo
         <span style={{ color: 'var(--color-text-1)', fontWeight: 700 }}>
           {man(value)}/{man(target)}만
         </span>{' '}
-        · {pct}% · 이번 달 {flow >= 0 ? '+' : '−'}
+        · {pct}% · 이번 달 {flow >= 0 ? '+' : minus(flow)}
         {fmt(flow)}원
       </p>
     </div>

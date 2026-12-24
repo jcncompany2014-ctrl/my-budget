@@ -7,7 +7,7 @@ import { parseMonthKey } from '@/lib/closing';
 import { localDayKey } from '@/lib/dates';
 import { emergencyFund } from '@/lib/emergency';
 import { moneyBySelf, type SelfId } from '@/lib/five-selves';
-import { fmtShort } from '@/lib/format';
+import { fmtShort, minus } from '@/lib/format';
 import { ledgerIndex, monthAgg, monthKeyOffset } from '@/lib/ledger-index';
 import type { NetWorthHistory } from '@/lib/net-worth-history';
 import { isFriendReceivable, ownerOwed } from '@/lib/owner-ledger';
@@ -354,7 +354,7 @@ export type SummaryRow = { key: string; label: string; value: string; sub?: stri
 /** The summary as label/value pairs — the same lines on the check and the 결산. */
 export function summaryRows(s: MoneySnapshot): SummaryRow[] {
   const won = (n: number) => `${fmtShort(n)}원`;
-  const signed = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${fmtShort(Math.abs(n))}원`;
+  const signed = (n: number) => `${n > 0 ? '+' : minus(n)}${fmtShort(Math.abs(n))}원`;
   const rows: SummaryRow[] = [
     { key: 'inflow', label: '들어온 돈', value: won(s.inflow), sub: '보수 포함' },
     {

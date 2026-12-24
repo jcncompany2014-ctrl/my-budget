@@ -22,7 +22,7 @@ import { isThinMonth } from '@/lib/budgets';
 import { CATEGORIES } from '@/lib/categories';
 import { dayKeyOffset, localDayKey, todayKey } from '@/lib/dates';
 import { flowOf, spendByCategory, spendByMerchant } from '@/lib/flow';
-import { fmt, fmtShort } from '@/lib/format';
+import { fmt, fmtShort, minus } from '@/lib/format';
 import {
   anomaliesFromIndex,
   BILL_CATS,
@@ -275,7 +275,7 @@ export default function StatsPage() {
               rows={makeup.map(([name, v]) => ({
                 key: name,
                 label: name,
-                value: `${v < 0 ? '−' : ''}${fmt(v)}원`,
+                value: `${minus(v)}${fmt(v)}원`,
                 note: `${Math.round((Math.max(0, v) / makeupTotal) * 100)}%`,
                 share: v / makeupTotal,
               }))}

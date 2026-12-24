@@ -9,7 +9,7 @@ import Segmented from '@/components/ui/Segmented';
 import Sheet from '@/components/ui/Sheet';
 import WonInput from '@/components/ui/WonInput';
 import { useAllAccounts } from '@/lib/accounts';
-import { fmt, fmtShort } from '@/lib/format';
+import { fmt, fmtShort, minus } from '@/lib/format';
 import { goalDueText, isGoalAccount, monthsGoalNote, useGoalProgress, useGoals } from '@/lib/goals';
 import { KEYS } from '@/lib/storage-keys';
 import { readStorageValue } from '@/lib/store-factory';
@@ -20,7 +20,7 @@ import type { Account, SavingsGoal, Scope } from '@/lib/types';
 const COLORS = ['#00B956', '#3182F6', '#8B5CF6', '#FF8A1F', '#14B8A6', '#F472B6'];
 
 /** An overdrawn account can take a goal below zero — fmt alone drops the sign. */
-const signed = (n: number) => `${n < 0 ? '−' : ''}${fmt(n)}`;
+const signed = (n: number) => `${minus(n)}${fmt(n)}`;
 
 export default function GoalsSettingsPage() {
   const toast = useToast();
@@ -176,7 +176,7 @@ function GoalRows({
                 className="tnum truncate"
                 style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
               >
-                {p.current < 0 ? '−' : ''}
+                {minus(p.current)}
                 {fmtShort(Math.abs(p.current))} / {p.target === null ? '—' : fmtShort(p.target)} ·{' '}
                 {due.text}
               </p>

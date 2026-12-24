@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import { newPhone, WEB } from './app.mjs';
+import { odd } from './odd.mjs';
 import { seed } from './seed.mjs';
 
 /** Every screen, from the app's own folders. A screen that needs one row gets it. */
@@ -16,12 +17,14 @@ const ROUTES = fs
     /^\/tx(\/edit)?$/.test(r) ? `${r}?id=t1` : r === '/merchant' ? '/merchant?name=김밥집' : r,
   );
 
-describe('모든 화면', { concurrency: 3 }, () => {
+describe('모든 화면', { concurrency: 4 }, () => {
   // Opened as a page load once; the other times moved to inside the app, as in use.
   const kinds = [
     ['개인, 새로 열기', 'personal', seed(), true],
     ['사업, 앱 안에서 이동', 'business', seed(), false],
     ['빈 앱, 앱 안에서 이동', 'personal', {}, false],
+    // One the unit tests also run through every automatic posting (odd-ledger.test.ts).
+    ['이상한 장부, 앱 안에서 이동', 'business', odd(4), false],
   ];
   for (const [name, mode, data, load] of kinds) {
     it(`${name}: 오류 없이 열리고 화면 밖으로 넘치지 않는다`, async () => {
@@ -41,7 +44,8 @@ describe('모든 화면', { concurrency: 3 }, () => {
           wide: document.documentElement.scrollWidth,
         }));
         const at = `${route} (${await p.path()})`;
-        if (/NaN|undefined|Infinity|\[object/.test(text)) bad.push(`${at}: ${text.slice(0, 200)}`);
+        if (/NaN|undefined|Infinity|\[object|[−-]0원/.test(text))
+          bad.push(`${at}: ${text.slice(0, 200)}`);
         if (wide > 360) bad.push(`${at}: ${wide}px wide`);
         if (text.trim().length < 2) bad.push(`${at}: empty`);
         for (const e of p.errors.splice(0)) bad.push(`${at}: ${e}`);

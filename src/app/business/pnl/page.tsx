@@ -24,7 +24,7 @@ import {
 } from '@/lib/biz-pnl';
 import { CATEGORIES } from '@/lib/categories';
 import { todayKey } from '@/lib/dates';
-import { fmt, fmtShort } from '@/lib/format';
+import { fmt, fmtShort, minus } from '@/lib/format';
 import { sinceFirst } from '@/lib/insights';
 import { useAllTransactions } from '@/lib/storage';
 
@@ -86,7 +86,7 @@ export default function PnLPage() {
 
       <Hero
         label={`${label} 영업이익`}
-        value={`${data.operating < 0 ? '−' : ''}${fmt(data.operating)}`}
+        value={`${minus(data.operating)}${fmt(data.operating)}`}
         tone={data.operating < 0 ? 'danger' : 'ink'}
         sub={data.capex > 0 ? `설비 투자 ${fmtShort(data.capex)}은 따로예요` : undefined}
         stats={[
@@ -120,7 +120,7 @@ export default function PnLPage() {
               .map((g) => ({
                 key: g,
                 label: SALES_GROUP_LABEL[g],
-                value: `${data.sales[g] < 0 ? '−' : ''}${fmt(data.sales[g])}원`,
+                value: `${minus(data.sales[g])}${fmt(data.sales[g])}원`,
                 note: `${Math.round((data.sales[g] / data.revenue) * 100)}%`,
                 share: data.sales[g] / data.revenue,
               }))}

@@ -36,7 +36,7 @@ import { defaultCycleStart } from '@/lib/card-billing';
 import { namesIssuer } from '@/lib/card-notification';
 import { useCreditLines } from '@/lib/credit-lines';
 import { parseLocalDay, todayKey } from '@/lib/dates';
-import { fmt } from '@/lib/format';
+import { fmt, minus } from '@/lib/format';
 import { cardLabel } from '@/lib/inbox-import';
 import { INSTITUTIONS, type Institution } from '@/lib/institutions';
 import { useInvestments } from '@/lib/investments';
@@ -299,7 +299,7 @@ export default function AccountsSettingsPage() {
                         : 'var(--color-text-1)',
                   }}
                 >
-                  {a.balance < 0 ? '−' : ''}
+                  {minus(a.balance)}
                   {fmt(a.balance)}원
                 </p>
               </button>

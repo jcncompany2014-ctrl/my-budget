@@ -1,5 +1,5 @@
 import { isSpendable } from '@/lib/account-kinds';
-import { fmt } from '@/lib/format';
+import { fmt, minus } from '@/lib/format';
 import type { Account, RecurringItem, Transaction } from '@/lib/types';
 
 /**
@@ -85,7 +85,7 @@ export function correctionAmount(account: Pick<Account, 'balance'>, actual: numb
   return diff;
 }
 
-const signed = (won: number) => `${won < 0 ? '−' : ''}${fmt(won)}`;
+const signed = (won: number) => `${minus(won)}${fmt(won)}`;
 
 /**
  * The 잔액 보정 row that brings `account` to `actual` (a stored balance):

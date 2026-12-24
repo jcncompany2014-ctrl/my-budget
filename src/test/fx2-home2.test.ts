@@ -131,7 +131,7 @@ describe('사업 결산 — a refunded sale lowers 매출, as the P&L has it', (
     expect(c.income).toBe(-50_000);
     expect(c.expense).toBe(0);
     expect(source('src/app/reports/closing/page.tsx')).toMatch(
-      /data\.income < 0 \? '−' : ''\}\$\{fmt\(data\.income\)\}원/,
+      /minus\(data\.income\)\}\$\{fmt\(data\.income\)\}원/,
     );
   });
 

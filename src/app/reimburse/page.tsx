@@ -13,7 +13,7 @@ import Sheet from '@/components/ui/Sheet';
 import WonInput from '@/components/ui/WonInput';
 import { useAllAccounts } from '@/lib/accounts';
 import { slashDay } from '@/lib/dates';
-import { fmt, fmtShort } from '@/lib/format';
+import { fmt, fmtShort, minus } from '@/lib/format';
 import { useLoans } from '@/lib/loans';
 import {
   isOwnerLoanReceivable,
@@ -164,7 +164,7 @@ export default function ReimbursePage() {
         value={fmt(owed.total)}
         stats={[
           { label: '대여금', value: `${fmt(owed.loans)}원` },
-          { label: '대납', value: `${owed.reimburse < 0 ? '−' : ''}${fmt(owed.reimburse)}원` },
+          { label: '대납', value: `${minus(owed.reimburse)}${fmt(owed.reimburse)}원` },
         ]}
       />
 
@@ -479,7 +479,7 @@ function DueRow({
             fontWeight: 500,
           }}
         >
-          {t.amount > 0 ? '−' : ''}
+          {minus(-t.amount)}
           {fmt(t.amount)}원
         </span>
       </button>
@@ -734,7 +734,7 @@ function AccountChips({
                   className="tnum ml-1.5"
                   style={{ fontSize: 'var(--text-xs)', fontWeight: 500 }}
                 >
-                  {a.balance < 0 ? '−' : ''}
+                  {minus(a.balance)}
                   {fmtShort(Math.abs(a.balance))}
                 </span>
               </button>

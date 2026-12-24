@@ -4,6 +4,8 @@ export const fmt = (n: number) => formatter.format(Math.round(Math.abs(n)));
 /** Progress toward a target in whole percent, rounded down: 100% only once it is reached. */
 export const pctOf = (value: number, target: number) =>
   target > 0 ? Math.max(0, Math.floor((value / target) * 100 + 1e-9)) : 0;
+/** The minus in front of `fmt(n)`: none when what is shown is 0. */
+export const minus = (n: number) => (Math.round(n) < 0 ? '−' : '');
 export const fmtKRW = (n: number) => fmt(n) + '원';
 export const fmtSigned = (n: number) => (n < 0 ? '-' : '+') + fmt(n) + '원';
 

@@ -21,7 +21,7 @@ import { computePnl, pnlByMonth } from '@/lib/biz-pnl';
 import { useBusinessProfile, vatPrepaidFor } from '@/lib/business-profile';
 import { localDayKey, todayKey } from '@/lib/dates';
 import { useEmployees } from '@/lib/employees';
-import { fmt, fmtShort } from '@/lib/format';
+import { fmt, fmtShort, minus } from '@/lib/format';
 import { nextLoanDue, termsMissing, useLoans } from '@/lib/loans';
 import { isOwnerLoanDebt } from '@/lib/owner-ledger';
 import { usePrinciples } from '@/lib/principles';
@@ -121,7 +121,7 @@ export function BufferSummary({
           lineHeight: 1.2,
         }}
       >
-        {none ? '—' : `${start < 0 ? '−' : ''}${fmt(start)}`}
+        {none ? '—' : `${minus(start)}${fmt(start)}`}
         {!none && (
           <span className="ml-0.5" style={{ fontSize: 'var(--text-xl)', letterSpacing: 0 }}>
             원
@@ -382,7 +382,7 @@ function Mini({ label, value }: { label: string; value: number }) {
         className="tnum mt-0.5 block truncate"
         style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-lg)', fontWeight: 700 }}
       >
-        {value < 0 ? '−' : ''}
+        {minus(value)}
         {fmtShort(Math.abs(value))}
       </span>
     </span>

@@ -395,7 +395,7 @@ export default function ListPage() {
                 >
                   {dayTitle(day)}
                 </span>
-                {total > 0 && (
+                {Math.round(total) > 0 && (
                   <span
                     className="tnum"
                     style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}

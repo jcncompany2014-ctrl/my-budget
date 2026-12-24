@@ -15,7 +15,7 @@ import Field from '@/components/ui/Field';
 import Sheet from '@/components/ui/Sheet';
 import WonInput from '@/components/ui/WonInput';
 import { updateAccount, useAccounts } from '@/lib/accounts';
-import { fmt, fmtShort } from '@/lib/format';
+import { fmt, fmtShort, minus } from '@/lib/format';
 import {
   holdingAccounts,
   type Trade,
@@ -865,7 +865,7 @@ function Editor({
                 : trade.kind === 'buy'
                   ? '매수 '
                   : '매도 '}
-              {fmt(trade.amount)}원 · 예수금 {(account?.balance ?? 0) < 0 ? '−' : ''}
+              {fmt(trade.amount)}원 · 예수금 {minus(account?.balance ?? 0)}
               {fmt(account?.balance ?? 0)}원
             </p>
           </div>

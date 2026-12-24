@@ -4,7 +4,7 @@ import type { BusinessProfile } from '@/lib/business-profile';
 import { billAmount, hasBilling, nextBill, payDateOf, payDayOf } from '@/lib/card-billing';
 import { CATEGORIES } from '@/lib/categories';
 import { localDayKey } from '@/lib/dates';
-import { expandByCategory, fmtShort } from '@/lib/format';
+import { expandByCategory, fmtShort, minus } from '@/lib/format';
 import { isHistoryOnly } from '@/lib/integrity';
 import { isPaymentMonth, loanPayment, termsMissing } from '@/lib/loans';
 import { isOwnerLoanDebt, isOwnerLoanReceivable } from '@/lib/owner-ledger';
@@ -749,7 +749,7 @@ export function dipLine(f: BusinessForecast, buffer: number): { text: string; da
   }
   const days = f.points.length - 1;
   return {
-    text: `앞으로 ${days}일 가장 적을 때 ${f.min.balance < 0 ? '−' : ''}${fmtShort(Math.abs(f.min.balance))} (${mmdd(f.min.date)})`,
+    text: `앞으로 ${days}일 가장 적을 때 ${minus(f.min.balance)}${fmtShort(Math.abs(f.min.balance))} (${mmdd(f.min.date)})`,
     danger: false,
   };
 }

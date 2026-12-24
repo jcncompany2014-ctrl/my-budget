@@ -166,12 +166,23 @@ export async function sendPush(
   }
 }
 
+/** A private key that is not this public key's signs tokens every push service turns down. */
+function isPair(publicKey: string, privateKey: string): boolean {
+  try {
+    const ec = createECDH('prime256v1');
+    ec.setPrivateKey(raw(privateKey));
+    return ec.getPublicKey().equals(raw(publicKey));
+  } catch {
+    return false;
+  }
+}
+
 /** This deployment's key pair, or null while notifications are not set up. */
 export function vapidKeys(): VapidKeys | null {
   const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
   const privateKey = process.env.VAPID_PRIVATE_KEY;
   if (!publicKey || !privateKey) return null;
-  if (raw(publicKey).length !== 65 || raw(privateKey).length !== 32) return null;
+  if (raw(privateKey).length !== 32 || !isPair(publicKey, privateKey)) return null;
   const host = process.env.VERCEL_PROJECT_PRODUCTION_URL;
   return { publicKey, privateKey, subject: `https://${host || 'localhost'}` };
 }

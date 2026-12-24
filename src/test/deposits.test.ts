@@ -125,6 +125,16 @@ describe('recording it', () => {
     ]);
   });
 
+  it('a card company paying the shop is a sale, also when its card is one of mine', () => {
+    const mine = acc({ id: 'cd', name: '신한 사업자카드', bank: '신한카드', type: 'card' });
+    const text = '[Web발신]\n[기업]12/25 14:23 123***456 입금 250,000원 신한카드 잔액 9,000,000원';
+    const plan = planImport(
+      [item(text, at(14, 24))],
+      ctx({ accounts: [kb, shinhan, biz, { ...mine, scope: 'business' }] }),
+    );
+    expect(plan.add).toMatchObject([{ acc: 'biz', amount: 250_000, cat: 'biz_sales_card' }]);
+  });
+
   it('money lent to me is no income', () => {
     const plan = planImport([item(KB_IN('대출금', '5,000,000'), at(14, 24))], ctx());
     expect(plan.add[0]).toMatchObject({ amount: 5_000_000, cat: 'transfer' });

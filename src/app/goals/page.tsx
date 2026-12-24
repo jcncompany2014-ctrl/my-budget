@@ -7,7 +7,7 @@ import TopBar from '@/components/TopBar';
 import { IconDisplay } from '@/components/ui/IconPicker';
 import { useAllAccounts } from '@/lib/accounts';
 import { floorMonths } from '@/lib/emergency';
-import { fmt, fmtShort } from '@/lib/format';
+import { fmt, fmtShort, minus } from '@/lib/format';
 import { type GoalProgress, goalDueText, useGoalProgress, useGoals } from '@/lib/goals';
 import type { SavingsGoal, Scope } from '@/lib/types';
 
@@ -163,7 +163,7 @@ function GoalCard({
       >
         <span className="truncate" style={{ color: 'var(--color-text-3)' }}>
           <span style={{ color: 'var(--color-text-1)', fontWeight: 600 }}>
-            {p.current < 0 ? '−' : ''}
+            {minus(p.current)}
             {fmt(p.current)}
           </span>
           {' / '}

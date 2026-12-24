@@ -137,12 +137,42 @@ function unitsOf(history: readonly Transaction[], from: number, to: number): Uni
   return [...units.values()];
 }
 
+function byAmountOf(units: readonly Unit[]): Map<number, Unit[]> {
+  const map = new Map<number, Unit[]>();
+  for (const u of units) {
+    const list = map.get(u.amount);
+    if (list) list.push(u);
+    else map.set(u.amount, [u]);
+  }
+  return map;
+}
+
 const alikeName = (a: string, b: string) => sameMerchant(a, b) || sameBrand(a, b);
 
-/** The account a statement is about: by its number, else the only one at that company. */
-export function statementAccount(
-  st: Pick<Statement, 'kind' | 'issuer' | 'number'>,
+/** The one of `accounts` whose rows the statement repeats: two at least, and twice any other's. */
+function accountByRows(
+  lines: readonly StatementLine[],
   accounts: readonly Account[],
+  history: readonly Transaction[],
+): Account | undefined {
+  const keyOf = (date: string, amount: number) =>
+    `${dayNumber(Date.parse(date))}:${Math.round(amount)}`;
+  const lineKeys = new Set(lines.map((l) => keyOf(l.date, l.amount)));
+  const hits = new Map(accounts.map((a) => [a.id, new Set<string>()]));
+  for (const t of history) {
+    const key = keyOf(t.date, t.amount);
+    if (lineKeys.has(key)) hits.get(t.acc)?.add(key);
+  }
+  const [best, second] = [...hits].sort((a, b) => b[1].size - a[1].size);
+  if (!best || best[1].size < 2 || best[1].size < 2 * (second?.[1].size ?? 0)) return undefined;
+  return accounts.find((a) => a.id === best[0]);
+}
+
+/** The account a statement is about: by its number, the only one at that company, or its rows. */
+export function statementAccount(
+  st: Pick<Statement, 'kind' | 'issuer' | 'number'> & { lines?: readonly StatementLine[] },
+  accounts: readonly Account[],
+  history: readonly Transaction[] = [],
 ): Account | undefined {
   const pool = accounts.filter((a) => a.type === (st.kind === 'card' ? 'card' : 'bank'));
   const words = st.issuer ? issuerKeywords(st.issuer) : [];
@@ -157,7 +187,8 @@ export function statementAccount(
     if (hits.length === 1) return hits[0];
   }
   if (there.length === 1) return there[0];
-  return !st.issuer && pool.length === 1 ? pool[0] : undefined;
+  if (!st.issuer && pool.length === 1) return pool[0];
+  return accountByRows(st.lines ?? [], there.length > 0 ? there : pool, history);
 }
 
 export function planStatement(
@@ -174,6 +205,7 @@ export function planStatement(
   const last = at[at.length - 1];
   const units = unitsOf(ctx.history, first - (VOID_DAYS + 1) * DAY, last + (NEAR_DAYS + 1) * DAY);
   const here = units.filter((u) => u.acc === account.id);
+  const elsewhere = byAmountOf(units.filter((u) => u.acc !== account.id));
   const items: Array<PlanItem | undefined> = lines.map(() => undefined);
   const open = () => lines.filter((_, i) => !items[i]);
 
@@ -191,12 +223,7 @@ export function planStatement(
   };
 
   // ── The same sum on this account ──────────────────────────────────────────
-  const byAmount = new Map<number, Unit[]>();
-  for (const u of here) {
-    const list = byAmount.get(u.amount);
-    if (list) list.push(u);
-    else byAmount.set(u.amount, [u]);
-  }
+  const byAmount = byAmountOf(here);
   type Test = (i: number, u: Unit) => boolean;
   const near = (i: number, u: Unit) => Math.abs(days[i] - u.day);
   const alike = (i: number, u: Unit) => alikeName(lines[i].name, u.name);
@@ -296,10 +323,10 @@ export function planStatement(
 
   // ── Written down, on another account ──────────────────────────────────────
   for (const l of open()) {
-    const u = units
+    const u = (elsewhere.get(l.amount) ?? [])
       .filter((x) => {
         const row = x.rows[0];
-        if (x.taken || x.acc === account.id || x.amount !== l.amount || x.posted) return false;
+        if (x.taken || x.posted) return false;
         if (x.rows.length > 1 || row.transferPairId || isTransferCategory(row.cat)) return false;
         const its = ctx.accounts.find((a) => a.id === x.acc);
         if (its?.scope !== scope || its.type === 'receivable' || its.type === 'investment') {
@@ -319,6 +346,11 @@ export function planStatement(
 
   // ── New ───────────────────────────────────────────────────────────────────
   let accounts = ctx.accounts;
+  // Most shops never were: their lines need no look through the whole ledger.
+  const nameKey = (name: string) => name.trim().toLowerCase();
+  const everReimbursed = new Set(
+    ctx.history.filter((t) => t.reimburse !== undefined).map((t) => nameKey(t.merchant)),
+  );
   const stamp = now.getTime().toString(36);
   for (const l of open()) items[l.n] = newItem(l);
 
@@ -367,11 +399,11 @@ export function planStatement(
       const mine = myAccountsNamed(l.name, account, accounts).filter((a) => a.type !== 'card');
       const own = mine.length > 0 || isMyName(l.name, ctx.me);
       // Its other side, recorded alone by the other bank's notice or statement.
-      const twin = units
+      const twin = (elsewhere.get(-l.amount) ?? [])
         .filter((u) => {
           const t = u.rows[0];
-          if (u.taken || u.acc === account.id || u.amount !== -l.amount) return false;
-          if (u.rows.length > 1 || u.posted || t.transferPairId || t.reimburse) return false;
+          if (u.taken || u.rows.length > 1 || u.posted || t.transferPairId || t.reimburse)
+            return false;
           if (near(l.n, u) > 1 || apart(l.n, u)) return false;
           const its = accounts.find((a) => a.id === u.acc);
           if (!its || its.type === 'receivable') return false;
@@ -415,7 +447,11 @@ export function planStatement(
         cat = /원금|상환/.test(words) ? principalCategory(scope) : interestCategory(scope);
       }
       const t = row(cat);
-      if (canReimburse(t, accounts) && usuallyReimbursed(t.merchant, ctx.history)) {
+      if (
+        everReimbursed.has(nameKey(t.merchant)) &&
+        canReimburse(t, accounts) &&
+        usuallyReimbursed(t.merchant, ctx.history)
+      ) {
         Object.assign(t, toBusinessPatch(t, ctx.history, ctx.rules));
       }
       return fresh([t]);
@@ -435,9 +471,10 @@ export function planStatement(
       const cat = charge?.rows[0].cat;
       if (cat && scope === 'personal' && isPersonalSpending(cat)) return fresh([row(cat)]);
       if (scope === 'personal') {
-        const known = refundedCategory({ merchant: name, amount: l.amount, date: l.date }, [
-          ...ctx.history,
-        ]);
+        const known = refundedCategory(
+          { merchant: name, amount: l.amount, date: l.date },
+          ctx.history,
+        );
         if (known) return fresh([row(known)]);
       }
       return fresh([row(incomeCategory(l.name, `${l.note} 환급`, scope, ctx))]);

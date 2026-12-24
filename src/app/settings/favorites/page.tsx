@@ -9,7 +9,7 @@ import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import EmptyState from '@/components/ui/EmptyState';
 import { useFavorites } from '@/lib/favorites';
-import { fmt } from '@/lib/format';
+import { fmt, minus } from '@/lib/format';
 
 export default function FavoritesPage() {
   const toast = useToast();
@@ -61,7 +61,7 @@ export default function FavoritesPage() {
                       fontSize: 'var(--text-xs)',
                     }}
                   >
-                    {f.type === 'income' ? '+' : '−'}
+                    {f.type === 'income' ? '+' : minus(-f.amount)}
                     {fmt(f.amount)}원
                   </p>
                 </div>

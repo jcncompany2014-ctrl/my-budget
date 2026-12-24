@@ -15,7 +15,7 @@ import { useAllAccounts } from '@/lib/accounts';
 import { type CashMonth, cashflowByMonth, cashNet, mmdd, type OwnerDebt } from '@/lib/biz-forecast';
 import { monthKeys } from '@/lib/biz-pnl';
 import { todayKey } from '@/lib/dates';
-import { fmtShort } from '@/lib/format';
+import { fmtShort, minus } from '@/lib/format';
 import { useAllRecurring } from '@/lib/recurring';
 import { useAllTransactions } from '@/lib/storage';
 import ForecastChart from './ForecastChart';
@@ -246,7 +246,7 @@ export default function CashflowPage() {
   );
 }
 
-const short = (v: number) => `${v < 0 ? '−' : ''}${fmtShort(Math.abs(v))}`;
+const short = (v: number) => `${minus(v)}${fmtShort(Math.abs(v))}`;
 
 /** 대표에게 갚을 돈 — a debt beside the cash, and what is left once it is paid. */
 function OwedLine({ owed, cash }: { owed: OwnerDebt; cash: number }) {

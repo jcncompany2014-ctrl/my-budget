@@ -6,7 +6,7 @@ import { useMode } from '@/components/ModeProvider';
 import { useAccounts } from '@/lib/accounts';
 import { pnlByMonth } from '@/lib/biz-pnl';
 import { useCreditLines } from '@/lib/credit-lines';
-import { fmtShort } from '@/lib/format';
+import { fmtShort, minus } from '@/lib/format';
 import { useInvestments } from '@/lib/investments';
 import { useLoans } from '@/lib/loans';
 import { computeNetWorth, equipmentValue } from '@/lib/net-worth';
@@ -103,7 +103,7 @@ export default function NetWorthCard() {
           fontWeight: 700,
         }}
       >
-        {nw.net < 0 ? '−' : ''}
+        {minus(nw.net)}
         {fmtShort(Math.abs(nw.net))}원
       </span>
     </Link>
