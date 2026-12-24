@@ -1,6 +1,10 @@
-import { autoCategorize } from '@/lib/auto-categorize';
+import { isSpendable } from '@/lib/account-kinds';
+import { fallbackCategory, guessCategory } from '@/lib/auto-categorize';
 import { CATEGORIES, isIncomeCategory, isTransferCategory } from '@/lib/categories';
-import type { Account, Scope, Transaction } from '@/lib/types';
+import type { CategoryRule } from '@/lib/category-rules';
+import { isHistoryOnly } from '@/lib/integrity';
+import { principalOf } from '@/lib/loan-principal';
+import type { Account, RecurringItem, Scope, Transaction } from '@/lib/types';
 
 /**
  * 사업 대납 — business expenses paid with personal money.
@@ -18,18 +22,31 @@ export const isDue = (t: Transaction) => t.reimburse === 'due' && t.amount < 0;
 export const dueTotal = (txs: Transaction[]) =>
   txs.reduce((s, t) => (isDue(t) ? s - t.amount : s), 0);
 
-/** Can this row be flagged as paid on behalf of the business? */
+/**
+ * Can this row be flagged as paid on behalf of the business? Never a loan
+ * repayment the app took off its loan (principalOf): filed as a business cost,
+ * it would no longer be the 원금 that paid the loan down.
+ */
 export function canReimburse(t: Transaction, accounts: Account[]): boolean {
   if (t.amount >= 0 || t.transferPairId || isTransferCategory(t.cat)) return false;
   if ((t.scope ?? 'personal') !== 'personal') return false;
+  if (principalOf(t) !== 0) return false;
   return accounts.find((a) => a.id === t.acc)?.scope === 'personal';
 }
 
-function categoryFor(merchant: string, scope: Scope, history: Transaction[]): string {
-  const cat = autoCategorize(merchant, scope, history);
-  const ok =
-    !!cat && CATEGORIES[cat]?.scope === scope && !isTransferCategory(cat) && !isIncomeCategory(cat);
-  return ok ? cat : scope === 'business' ? 'biz_etc' : 'living';
+/** A cost moving to `scope`'s ledger: my rules, then how the shop was filed there, else 기타. */
+function categoryFor(
+  merchant: string,
+  scope: Scope,
+  history: readonly Transaction[],
+  rules: readonly CategoryRule[],
+): string {
+  const fits = (cat: string) =>
+    CATEGORIES[cat]?.scope === scope && !isTransferCategory(cat) && !isIncomeCategory(cat);
+  return (
+    guessCategory(merchant, scope, history, rules, 'expense', fits) ??
+    fallbackCategory(scope, 'expense')
+  );
 }
 
 /**
@@ -66,23 +83,49 @@ export const isCosted = (t: Transaction) => t.cat !== DEBT_ONLY_CAT;
 export function costPatch(
   t: Transaction,
   costed: boolean,
-  history: Transaction[],
+  history: readonly Transaction[],
+  rules: readonly CategoryRule[] = [],
 ): Partial<Transaction> {
-  return { cat: costed ? categoryFor(t.merchant, 'business', history) : DEBT_ONLY_CAT };
+  return { cat: costed ? categoryFor(t.merchant, 'business', history, rules) : DEBT_ONLY_CAT };
 }
 
 /** The fields to change so a personal expense becomes a business one I am owed for. */
-export function toBusinessPatch(t: Transaction, history: Transaction[]): Partial<Transaction> {
-  return { scope: 'business', cat: categoryFor(t.merchant, 'business', history), reimburse: 'due' };
+export function toBusinessPatch(
+  t: Transaction,
+  history: readonly Transaction[],
+  rules: readonly CategoryRule[] = [],
+): Partial<Transaction> {
+  return {
+    scope: 'business',
+    cat: categoryFor(t.merchant, 'business', history, rules),
+    reimburse: 'due',
+  };
 }
 
 /** …and back: it was my own spending after all. */
-export function toPersonalPatch(t: Transaction, history: Transaction[]): Partial<Transaction> {
+export function toPersonalPatch(
+  t: Transaction,
+  history: readonly Transaction[],
+  rules: readonly CategoryRule[] = [],
+): Partial<Transaction> {
   return {
     scope: 'personal',
-    cat: categoryFor(t.merchant, 'personal', history),
+    cat: categoryFor(t.merchant, 'personal', history, rules),
     reimburse: undefined,
   };
+}
+
+/**
+ * The accounts a 정산 pays out of (business) or into (personal): bank and cash
+ * that can be spent today — never locked savings (청년도약 · 청약 · 공제), a
+ * receivable or a card.
+ */
+export function payoutAccounts(
+  accounts: readonly Account[],
+  recurring: readonly RecurringItem[],
+  scope: Scope,
+): Account[] {
+  return accounts.filter((a) => a.scope === scope && isSpendable(a, recurring));
 }
 
 /**
@@ -97,12 +140,13 @@ export function buildSettlement(args: {
   date: string;
   /** Unique suffix for the ids (callers pass a timestamp). */
   seq: string;
+  memo?: string;
 }): Transaction[] {
   const { rows, from, to, date, seq } = args;
   const amount = dueTotal(rows);
   if (amount <= 0) return [];
   const pairId = `settle-${seq}`;
-  const memo = `대납 ${rows.filter(isDue).length}건 정산`;
+  const memo = args.memo ?? `대납 ${rows.filter(isDue).length}건 정산`;
   const leg = (out: boolean): Transaction => ({
     id: `${pairId}-${out ? 'a' : 'b'}`,
     date,
@@ -120,4 +164,90 @@ export function buildSettlement(args: {
     ...(out ? { settles: rows.filter(isDue).map((t) => t.id) } : {}),
   });
   return [leg(true), leg(false)];
+}
+
+// ─── 일부 돌려받기 ───
+
+/** Oldest first — the order a part payment settles rows in (ties by id, so it is stable). */
+export function oldestFirst(rows: readonly Transaction[]): Transaction[] {
+  return [...rows].sort((a, b) =>
+    a.date === b.date ? (a.id < b.id ? -1 : 1) : a.date < b.date ? -1 : 1,
+  );
+}
+
+/** storage.splitTransaction can cut this row in two (not a transfer leg, no category splits). */
+export const canSplit = (t: Transaction) => !t.transferPairId && !(t.splits && t.splits.length > 0);
+
+export type PartialSettlement = {
+  /** Rows paid back whole, oldest first. */
+  whole: Transaction[];
+  /** The row paid back in part, and the part. */
+  split: { row: Transaction; part: number } | null;
+  /** What the plan settles — the amount, unless no row can take the rest. */
+  settled: number;
+};
+
+/**
+ * The business paid back `amount` of what it owes: the oldest rows are settled
+ * whole, and the row where the money runs out is cut so only the paid part is
+ * marked done (a row that can't be cut is passed over for the next one).
+ */
+export function planPartialSettlement(
+  rows: readonly Transaction[],
+  amount: number,
+): PartialSettlement {
+  const whole: Transaction[] = [];
+  let split: PartialSettlement['split'] = null;
+  let left = Math.round(amount);
+  for (const t of oldestFirst(rows.filter(isDue))) {
+    if (left <= 0) break;
+    const owed = -t.amount;
+    if (owed <= left) {
+      whole.push(t);
+      left -= owed;
+    } else if (canSplit(t)) {
+      split = { row: t, part: left };
+      left = 0;
+      break;
+    }
+  }
+  return { whole, split, settled: Math.round(amount) - Math.max(0, left) };
+}
+
+/**
+ * Fields of the paid-back piece cut from `row`: a row whose amount was already
+ * in the balances when it was recorded (an opening row) stays that way, so
+ * deleting the piece later never moves a balance.
+ *
+ * A 할부 purchase keeps its plan on both pieces, each billed in the same parts
+ * of its own amount — see splitFamily for keeping the plan one. Each piece is
+ * rounded on its own, so while parts remain, the 할부 left (and what has been
+ * billed so far) of a purchase cut into n pieces can differ from the whole
+ * purchase's by up to ⌊n/2⌋ won, one month's bill by up to twice that; once
+ * every part is billed it is exact.
+ */
+export function splitPiecePatch(row: Transaction): Partial<Transaction> {
+  return isHistoryOnly(row) ? { opening: true } : {};
+}
+
+/** storage.splitTransaction's piece ids: `{id}-s{base36}`, cut again `…-s{…}-s{…}`. */
+const SPLIT_SUFFIX = /(?:-s[0-9a-z]+)+$/;
+
+/**
+ * The rows one purchase was cut into by 일부 돌려받기 — `row` alone when it was
+ * never cut. They are one purchase on the card, so a 할부 change on one is a
+ * change on all of them. Pieces share the purchase's account, date and shop.
+ */
+export function splitFamily(row: Transaction, all: readonly Transaction[]): Transaction[] {
+  if (row.transferPairId) return [row];
+  const root = row.id.replace(SPLIT_SUFFIX, '');
+  const piece = (t: Transaction) =>
+    (t.id === root || t.id.startsWith(`${root}-s`)) &&
+    t.id.replace(SPLIT_SUFFIX, '') === root &&
+    !t.transferPairId &&
+    t.acc === row.acc &&
+    t.date === row.date &&
+    t.merchant === row.merchant;
+  const family = all.filter((t) => t.id === row.id || piece(t));
+  return family.length > 0 ? family : [row];
 }

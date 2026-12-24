@@ -1,8 +1,12 @@
 'use client';
 
 import { localDayKey } from '@/lib/dates';
+import { resetInboxSeen } from '@/lib/inbox-seen';
+import { isHistoryOnly } from '@/lib/integrity';
+import { DATA_FIXES, fitsShape, PERSISTED, type PersistedKey } from '@/lib/persisted-keys';
 import { saveFile } from '@/lib/save-file';
 import { KEYS } from '@/lib/storage-keys';
+import { writeStorageText, writeStorageValue } from '@/lib/store-factory';
 import type {
   Account,
   Budget,
@@ -57,6 +61,15 @@ export type BackupFile = {
   netWorthHistory?: unknown;
   /** Auto-record history — holds the cards still waiting to be matched to an account. */
   inboxLog?: unknown[];
+  holds?: unknown[];
+  moneyChecks?: unknown[];
+  principles?: unknown;
+  cardIgnore?: unknown[];
+  inboxPaused?: unknown;
+  dataFixes?: unknown[];
+  /** When the 정기결제 / 대출 generators last ran (plain ISO text). */
+  autoRecurringLast?: string | null;
+  autoLoanLast?: string | null;
 };
 
 function read<T>(key: string, fallback: T): T {
@@ -70,44 +83,28 @@ function read<T>(key: string, fallback: T): T {
   }
 }
 
-function writeIf(key: string, val: unknown) {
-  if (typeof window === 'undefined') return;
-  if (val === null || val === undefined) return;
-  window.localStorage.setItem(key, JSON.stringify(val));
+/** What an absent key exports as — the required fields of BackupFile get an empty value. */
+function emptyFor(p: PersistedKey): unknown {
+  if (p.shape === 'array') return [];
+  if (p.field === 'budgets') return {};
+  if (p.field === 'profile') return { name: '' };
+  return null;
 }
 
+/** A key kept as plain text (`text` in lib/persisted-keys.ts): the text, or null. */
+function readText(p: PersistedKey): string | null {
+  if (typeof window === 'undefined' || !p.text) return null;
+  const raw = window.localStorage.getItem(p.key);
+  return raw !== null && p.text(raw) ? raw : null;
+}
+
+/** Everything the app keeps, as one backup file (see lib/persisted-keys.ts for the list). */
 export function exportAll(): BackupFile {
-  return {
-    version: 6,
-    exportedAt: new Date().toISOString(),
-    profile: read<{ name: string }>(KEYS.profile, { name: '' }),
-    businessProfile: read<unknown>(KEYS.businessProfile, null),
-    transactions: read<Transaction[]>(KEYS.transactions, []),
-    accounts: read<Account[]>(KEYS.accounts, []),
-    budgets: read<Record<string, Budget>>(KEYS.budgets, {}),
-    goals: read<SavingsGoal[]>(KEYS.goals, []),
-    recurring: read<RecurringItem[]>(KEYS.recurring, []),
-    loans: read<Loan[]>(KEYS.loans, []),
-    creditLines: read<LineOfCredit[]>(KEYS.creditLines, []),
-    vendors: read<Vendor[]>(KEYS.vendors, []),
-    employees: read<Employee[]>(KEYS.employees, []),
-    locations: read<BusinessLocation[]>(KEYS.locations, []),
-    investments: read<Investment[]>(KEYS.investments, []),
-    favorites: read<Favorite[]>(KEYS.favorites, []),
-    challenges: read<Challenge[]>(KEYS.challenges, []),
-    customCategories: read<CustomCategory[]>(KEYS.customCategories, []),
-    categoryRules: read<unknown[]>('asset/category-rules/v1', []),
-    activeLocation: read<string | null>(KEYS.activeLocation, null),
-    yearlyGoals: read<unknown>(KEYS.yearlyGoals, null),
-    events: read<unknown[]>(KEYS.events, []),
-    mode: read<unknown>(KEYS.mode, null),
-    language: read<unknown>(KEYS.language, null),
-    currency: read<unknown>(KEYS.currency, null),
-    taxpayerType: read<unknown>(KEYS.taxpayerType, null),
-    inboxKey: read<string | null>(KEYS.inboxKey, null),
-    netWorthHistory: read<unknown>(KEYS.netWorthHistory, null),
-    inboxLog: read<unknown[]>(KEYS.inboxLog, []),
-  };
+  const out: Record<string, unknown> = { version: 6, exportedAt: new Date().toISOString() };
+  for (const p of PERSISTED) {
+    out[p.field] = p.text ? readText(p) : read<unknown>(p.key, emptyFor(p));
+  }
+  return out as BackupFile;
 }
 
 /** Resolves false when the share sheet was dismissed without saving. */
@@ -116,132 +113,200 @@ export function downloadBackup(): Promise<boolean> {
   return saveFile(`가계부-백업-${localDayKey(new Date())}.json`, blob);
 }
 
-type ImportResult = {
+export type ImportResult = {
   transactions: number;
-  accounts: number;
-  budgets: number;
-  goals: number;
-  recurring: number;
-  loans: number;
-  creditLines: number;
-  vendors: number;
-  employees: number;
-  locations: number;
-  investments: number;
-  favorites: number;
-  challenges: number;
-  customCategories: number;
+  /** Rows of the file left out: the screens could not show them (see isRow). */
+  unreadable: number;
+} & Record<string, number>;
+
+/**
+ * Notices are acknowledged (deleted from the server) once a backup holds their
+ * rows, so what was recorded from card notices after a file was made may exist
+ * nowhere but on this device. A restore keeps it: every notice this device
+ * recorded that the file's auto-record log never saw — its row, and its log
+ * entry (a 승인취소, a notice that could not be read). Where neither log knows
+ * a notice (a file without a log, an entry long trimmed), its row is kept when
+ * it arrived within two days before the file was made, or later.
+ */
+const LATE_WINDOW_MS = 2 * 86_400_000;
+
+type LogEntry = { id?: unknown; at?: unknown; status?: unknown; txId?: unknown; undone?: unknown };
+
+const entriesOf = (v: unknown): LogEntry[] =>
+  Array.isArray(v) ? v.filter((e): e is LogEntry => !!e && typeof e === 'object') : [];
+
+type FromDevice = {
+  /** Notice rows the file never had: kept, their balance with them. */
+  rows: Transaction[];
+  /** Log entries the file never had — null when the file has no log to add them to. */
+  log: LogEntry[] | null;
+  /** Rows in the file that a 승인취소 on this device has taken out since. */
+  cancelled: Set<string>;
 };
 
-const ARRAY_ENTITIES: Array<{
-  bodyKey: keyof BackupFile;
-  storageKey: string;
-  resultKey: keyof ImportResult;
-}> = [
-  { bodyKey: 'accounts', storageKey: KEYS.accounts, resultKey: 'accounts' },
-  { bodyKey: 'goals', storageKey: KEYS.goals, resultKey: 'goals' },
-  { bodyKey: 'recurring', storageKey: KEYS.recurring, resultKey: 'recurring' },
-  { bodyKey: 'loans', storageKey: KEYS.loans, resultKey: 'loans' },
-  { bodyKey: 'creditLines', storageKey: KEYS.creditLines, resultKey: 'creditLines' },
-  { bodyKey: 'vendors', storageKey: KEYS.vendors, resultKey: 'vendors' },
-  { bodyKey: 'employees', storageKey: KEYS.employees, resultKey: 'employees' },
-  { bodyKey: 'locations', storageKey: KEYS.locations, resultKey: 'locations' },
-  { bodyKey: 'investments', storageKey: KEYS.investments, resultKey: 'investments' },
-  { bodyKey: 'favorites', storageKey: KEYS.favorites, resultKey: 'favorites' },
-  { bodyKey: 'challenges', storageKey: KEYS.challenges, resultKey: 'challenges' },
-  { bodyKey: 'customCategories', storageKey: KEYS.customCategories, resultKey: 'customCategories' },
-];
+/** `fileTx`: the file's rows, or null when it has none — this device's ledger then stays. */
+function fromDevice(body: Record<string, unknown>, fileTx: Transaction[] | null): FromDevice {
+  const deviceLog = entriesOf(read<unknown>(KEYS.inboxLog, []));
+  const fileLog = Array.isArray(body.inboxLog) ? entriesOf(body.inboxLog) : null;
+  const known = new Set(fileLog?.map((e) => e.id));
+  const log = fileLog ? deviceLog.filter((e) => !known.has(e.id)) : null;
+  if (!fileTx) return { rows: [], log, cancelled: new Set() };
 
-/** Replace the stored data with a parsed backup. Throws when it is not one. */
+  const inFile = new Set(fileTx.map((t) => t.id));
+  const arrived = new Map(deviceLog.map((e) => [e.id, e.at]));
+  const since =
+    typeof body.exportedAt === 'string' ? Date.parse(body.exportedAt) - LATE_WINDOW_MS : NaN;
+  const late = (noticeId: string, t: Transaction) => {
+    // The file saw the notice: what it has (or not) stands.
+    if (known.has(noticeId)) return false;
+    if (fileLog && arrived.has(noticeId)) return true;
+    const at = arrived.get(noticeId);
+    return Date.parse(typeof at === 'string' ? at : t.date) >= since;
+  };
+  const rows = read<Transaction[]>(KEYS.transactions, []).filter(
+    (t) =>
+      t.source === 'notification' &&
+      typeof t.id === 'string' &&
+      t.id.startsWith('ntf-') &&
+      !inFile.has(t.id) &&
+      late(t.id.slice(4), t),
+  );
+
+  const cancelled = new Set<string>();
+  for (const e of log ?? []) {
+    if (e.status === 'cancelled' && !e.undone && typeof e.txId === 'string' && inFile.has(e.txId)) {
+      cancelled.add(e.txId);
+    }
+  }
+  return { rows, log, cancelled };
+}
+
+/**
+ * The file's balances with what happened since on this device: kept rows moved
+ * their account (unless history only); a cancelled charge's money came back —
+ * a history-only row's too, as the import does it.
+ */
+function withDeltas(accounts: Account[], kept: Transaction[], gone: Transaction[]): Account[] {
+  const delta = new Map<string, number>();
+  const add = (acc: string, v: number) => delta.set(acc, (delta.get(acc) ?? 0) + v);
+  for (const t of kept) if (!isHistoryOnly(t)) add(t.acc, t.amount);
+  for (const t of gone) add(t.acc, -t.amount);
+  if (delta.size === 0) return accounts;
+  return accounts.map((a) =>
+    a && delta.has(a.id)
+      ? { ...a, balance: Math.round((a.balance + (delta.get(a.id) ?? 0)) * 100) / 100 }
+      : a,
+  );
+}
+
+/* ─── What a restore may write ───────────────────────────────────────── */
+
+/** A row the screens can index: an id, an amount and a date. */
+function isRow(v: unknown): boolean {
+  if (!v || typeof v !== 'object') return false;
+  const t = v as Record<string, unknown>;
+  return (
+    typeof t.id === 'string' &&
+    t.id !== '' &&
+    typeof t.amount === 'number' &&
+    Number.isFinite(t.amount) &&
+    typeof t.date === 'string' &&
+    Number.isFinite(Date.parse(t.date))
+  );
+}
+
+/** The rows a backup lists, or null when it lists none (the ledger then stays as it is). */
+function rowsOf(parsed: unknown): unknown[] | null {
+  if (Array.isArray(parsed)) return parsed;
+  if (!parsed || typeof parsed !== 'object') return null;
+  const rows = (parsed as { transactions?: unknown }).transactions;
+  return Array.isArray(rows) ? rows : null;
+}
+
+/** How many rows of a backup a restore leaves out because the screens could not show them. */
+export function unreadableRows(parsed: unknown): number {
+  let n = 0;
+  for (const t of rowsOf(parsed) ?? []) if (!isRow(t)) n++;
+  return n;
+}
+
+/**
+ * A ledger name the app knows. Another spelling ('Business') is read as the
+ * one it means, anything else as 개인 — where the row shows and can be fixed,
+ * instead of in no ledger at all.
+ */
+function withScope<T>(x: T): T {
+  if (!x || typeof x !== 'object') return x;
+  const scope = (x as { scope?: unknown }).scope;
+  if (scope === undefined || scope === 'personal' || scope === 'business') return x;
+  const s = typeof scope === 'string' ? scope.trim().toLowerCase() : '';
+  return { ...x, scope: s === 'business' ? 'business' : 'personal' };
+}
+
+/**
+ * Replace the stored data with a parsed backup. Only what the file contains is
+ * written — a key it lacks keeps its value.
+ *
+ * A row the screens could not show (an old remote edit's date this browser
+ * does not read, an amount stored as null) is left out and counted in
+ * `unreadable`: one bad row must not keep the rest of a backup from coming
+ * back. Throws — before anything is written — when the file is not a backup:
+ * not an object, or rows of which not one can be read.
+ */
 export function applyBackup(parsed: unknown): ImportResult {
-  let transactions: Transaction[] | null = null;
-  let body: Record<string, unknown> = {};
+  let body: Record<string, unknown>;
   if (Array.isArray(parsed)) {
-    transactions = parsed as Transaction[];
+    body = { transactions: parsed };
   } else if (parsed && typeof parsed === 'object') {
     body = parsed as Record<string, unknown>;
-    transactions = Array.isArray(body.transactions) ? (body.transactions as Transaction[]) : null;
   } else {
     throw new Error('잘못된 백업 파일이에요');
   }
 
-  // Only overwrite transactions when the backup actually contains them.
-  // Earlier versions wrote an empty array on missing-or-malformed input,
-  // which silently wiped every transaction the user had.
-  if (transactions !== null) {
-    writeIf(KEYS.transactions, transactions);
+  const listed = rowsOf(body);
+  const readable = listed?.filter(isRow) ?? null;
+  if (listed && listed.length > 0 && readable?.length === 0) {
+    throw new Error('잘못된 백업 파일이에요');
   }
+  const fileTx = readable ? (readable.map(withScope) as Transaction[]) : null;
+  const dev = fromDevice(body, fileTx);
+  const gone = fileTx?.filter((t) => dev.cancelled.has(t.id)) ?? [];
 
   const result: ImportResult = {
-    transactions: transactions?.length ?? 0,
-    accounts: 0,
-    budgets: 0,
-    goals: 0,
-    recurring: 0,
-    loans: 0,
-    creditLines: 0,
-    vendors: 0,
-    employees: 0,
-    locations: 0,
-    investments: 0,
-    favorites: 0,
-    challenges: 0,
-    customCategories: 0,
+    transactions: 0,
+    unreadable: (listed?.length ?? 0) - (fileTx?.length ?? 0),
   };
-
-  for (const e of ARRAY_ENTITIES) {
-    const v = body[e.bodyKey as string];
-    if (Array.isArray(v)) {
-      writeIf(e.storageKey, v);
-      (result[e.resultKey] as number) = v.length;
+  for (const p of PERSISTED) {
+    let value = body[p.field];
+    if (p.text) {
+      // Plain text, the way the app reads it back — never JSON-quoted.
+      if (typeof value === 'string' && p.text(value)) writeStorageText(p.key, value);
+      continue;
     }
+    if (!fitsShape(p.shape, value)) continue;
+    if (p.key === KEYS.transactions && fileTx) {
+      value = [...dev.rows, ...fileTx.filter((t) => !dev.cancelled.has(t.id))];
+    } else if (Array.isArray(value)) {
+      // Every list whose items name a ledger — accounts, 정기결제, 대출, 마이너스
+      // 통장, 보류함 …: an item filed under another spelling would hand it on to
+      // each row its generator posts.
+      value = value.map(withScope);
+      if (p.key === KEYS.accounts) {
+        value = withDeltas(value as Account[], dev.rows, gone);
+      } else if (p.key === KEYS.inboxLog && dev.log) {
+        value = [...dev.log, ...(value as unknown[])];
+      }
+    }
+    writeStorageValue(p.key, value);
+    if (Array.isArray(value)) result[p.field] = value.length;
+    else if (p.field === 'budgets') result.budgets = Object.keys(value as object).length;
   }
-
-  if (body.budgets && typeof body.budgets === 'object') {
-    writeIf(KEYS.budgets, body.budgets);
-    result.budgets = Object.keys(body.budgets as Record<string, unknown>).length;
+  // A file that doesn't say which one-off fixes its data has been through gets
+  // them all again (each is guarded and does nothing where it doesn't apply).
+  if (!fitsShape('array', body.dataFixes) && typeof window !== 'undefined') {
+    window.localStorage.removeItem(DATA_FIXES);
   }
-
-  if (body.profile && typeof body.profile === 'object') {
-    writeIf(KEYS.profile, body.profile);
-  }
-  if (body.businessProfile && typeof body.businessProfile === 'object') {
-    writeIf(KEYS.businessProfile, body.businessProfile);
-  }
-  if (Array.isArray(body.categoryRules)) {
-    writeIf('asset/category-rules/v1', body.categoryRules);
-  }
-  // v6 settings restore
-  if (body.activeLocation !== undefined && body.activeLocation !== null) {
-    writeIf(KEYS.activeLocation, body.activeLocation);
-  }
-  if (body.yearlyGoals !== undefined && body.yearlyGoals !== null) {
-    writeIf(KEYS.yearlyGoals, body.yearlyGoals);
-  }
-  if (Array.isArray(body.events)) {
-    writeIf(KEYS.events, body.events);
-  }
-  if (body.mode !== undefined && body.mode !== null) {
-    writeIf(KEYS.mode, body.mode);
-  }
-  if (body.language !== undefined && body.language !== null) {
-    writeIf(KEYS.language, body.language);
-  }
-  if (body.currency !== undefined && body.currency !== null) {
-    writeIf(KEYS.currency, body.currency);
-  }
-  if (body.taxpayerType !== undefined && body.taxpayerType !== null) {
-    writeIf(KEYS.taxpayerType, body.taxpayerType);
-  }
-  if (typeof body.inboxKey === 'string') {
-    writeIf(KEYS.inboxKey, body.inboxKey);
-  }
-  if (body.netWorthHistory && typeof body.netWorthHistory === 'object') {
-    writeIf(KEYS.netWorthHistory, body.netWorthHistory);
-  }
-  if (Array.isArray(body.inboxLog)) {
-    writeIf(KEYS.inboxLog, body.inboxLog);
-  }
+  resetInboxSeen();
   return result;
 }
 
@@ -269,20 +334,24 @@ export function importBackup(file: File): Promise<ImportResult> {
 
 export function clearAll() {
   if (typeof window === 'undefined') return;
-  const allKeys = Object.values(KEYS) as string[];
-  for (const k of allKeys) {
+  const keys = new Set<string>([
+    ...(Object.values(KEYS) as string[]),
+    ...PERSISTED.map((p) => p.key),
+  ]);
+  for (const k of keys) window.localStorage.removeItem(k);
+  // Device-local state outside the registry
+  for (const k of [
+    'asset/auto-backup/v1',
+    'asset/auto-backup-meta/v1',
+    'asset/auto-payroll-last/v1',
+    'asset/auto-recurring-last/v1',
+    'asset/auto-loan-last/v1',
+    'asset/auto-credit-line-last/v1',
+    'asset/smart-dismissed/v1',
+    SERVER_BACKUP_KEY,
+    'asset/install-hint-dismissed',
+    'asset/audit-log/v1', // legacy
+  ]) {
     window.localStorage.removeItem(k);
   }
-  // Auxiliary keys not in KEYS registry
-  window.localStorage.removeItem('asset/category-rules/v1');
-  window.localStorage.removeItem('asset/auto-backup/v1');
-  window.localStorage.removeItem('asset/auto-backup-meta/v1');
-  window.localStorage.removeItem('asset/auto-payroll-last/v1');
-  window.localStorage.removeItem('asset/auto-recurring-last/v1');
-  window.localStorage.removeItem('asset/auto-loan-last/v1');
-  window.localStorage.removeItem('asset/auto-credit-line-last/v1');
-  window.localStorage.removeItem('asset/smart-dismissed/v1');
-  window.localStorage.removeItem(SERVER_BACKUP_KEY);
-  window.localStorage.removeItem('asset/install-hint-dismissed');
-  window.localStorage.removeItem('asset/audit-log/v1'); // legacy
 }

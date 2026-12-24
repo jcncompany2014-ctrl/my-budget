@@ -13,20 +13,29 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import DecimalInput from '@/components/ui/DecimalInput';
 import EmptyState from '@/components/ui/EmptyState';
 import Sheet from '@/components/ui/Sheet';
-import { useAccounts } from '@/lib/accounts';
-import { useInvestments } from '@/lib/investments';
+import { updateAccount, useAccounts } from '@/lib/accounts';
+import { fmt } from '@/lib/format';
+import {
+  holdingAccounts,
+  type Trade,
+  tradeOf,
+  tradeRow,
+  useInvestments,
+  valueTradeOf,
+} from '@/lib/investments';
+import { countsDeposit, valueInvestment } from '@/lib/net-worth';
 import {
   type Currency,
   defaultCurrencyForKind,
-  FX_IDS,
   fxRateToKRW,
-  type Quote,
+  latestQuoteTs,
   type QuoteId,
+  quoteIdsFor,
   tickerToQuoteId,
-  toKRW,
-  useQuotes,
+  useHoldingQuotes,
 } from '@/lib/quotes';
-import type { Investment } from '@/lib/types';
+import { addTransactions, removeTransaction } from '@/lib/storage';
+import type { Account, Investment } from '@/lib/types';
 
 const COLORS = ['#3182F6', '#00B956', '#F472B6', '#FF8A1F', '#8B5CF6', '#14B8A6'];
 const KIND_LABEL: Record<Investment['kind'], string> = {
@@ -35,7 +44,9 @@ const KIND_LABEL: Record<Investment['kind'], string> = {
   crypto: '암호화폐',
   other: '기타',
 };
-const CURRENCIES: Currency[] = ['KRW', 'USD', 'JPY', 'USDT', 'EUR', 'CNY', 'HKD'];
+/** Offered for a new holding; any other currency only once a holding already uses it. */
+const BASE_CURRENCIES: Currency[] = ['KRW', 'USD', 'JPY'];
+const ALL_CURRENCIES: Currency[] = ['KRW', 'USD', 'JPY', 'USDT', 'EUR', 'CNY', 'HKD'];
 const CURRENCY_LABEL: Record<Currency, string> = {
   KRW: '원 (KRW)',
   USD: '달러 (USD)',
@@ -45,7 +56,9 @@ const CURRENCY_LABEL: Record<Currency, string> = {
   CNY: '위안 (CNY)',
   HKD: '홍콩달러 (HKD)',
 };
-const LEVERAGES = [1, 2, 3, 5, 10, 20, 50, 100];
+
+/** Fund and other holdings have no live quote: their value is typed. */
+const isManualKind = (kind: Investment['kind']) => kind === 'fund' || kind === 'other';
 
 function formatNative(price: number, currency: string): string {
   const c = currency.toUpperCase();
@@ -91,16 +104,10 @@ export default function InvestmentsPage() {
   const [deleting, setDeleting] = useState(false);
 
   const list = useMemo(() => items.filter((i) => i.scope === mode), [items, mode]);
-  const liveIds = useMemo<QuoteId[]>(() => {
-    const ids = new Set<QuoteId>();
-    for (const i of list) {
-      if (i.autoQuote && i.quoteId) ids.add(i.quoteId as QuoteId);
-    }
-    if (editing?.autoQuote && editing.quoteId) ids.add(editing.quoteId as QuoteId);
-    for (const fx of FX_IDS) ids.add(fx);
-    return Array.from(ids);
-  }, [list, editing]);
-  const { quotes, refresh, loading } = useQuotes(liveIds);
+  const usedCurrencies = useMemo(
+    () => new Set(items.map((i) => i.currency).filter((c): c is Currency => !!c)),
+    [items],
+  );
 
   if (!ready) {
     return (
@@ -110,50 +117,6 @@ export default function InvestmentsPage() {
       </>
     );
   }
-
-  const enriched = list.map((i) => {
-    const live = i.autoQuote && i.quoteId ? quotes[i.quoteId as QuoteId] : undefined;
-    const productCcy = (i.currency ?? 'KRW') as Currency;
-    const livePriceProductCcy = live?.price;
-    const livePriceKRW = live ? toKRW(live.price, live.currency) : undefined;
-
-    const shares = i.shares ?? 0;
-    const valueProductCcy = livePriceProductCcy != null ? livePriceProductCcy * shares : null;
-    const valueKRW = livePriceKRW != null ? livePriceKRW * shares : i.currentValue;
-
-    const costProductCcy = shares * (i.avgPrice ?? 0);
-    const costKRW = toKRW(costProductCcy, productCcy);
-
-    const lev = i.leverage ?? 1;
-    const pnlProductCcy = valueProductCcy != null ? valueProductCcy - costProductCcy : 0;
-    const pnlKRW = valueKRW - costKRW;
-    const pnlPctSpot = costProductCcy > 0 ? (pnlProductCcy / costProductCcy) * 100 : 0;
-    const pnlPctLeveraged = pnlPctSpot * lev;
-
-    return {
-      i,
-      live,
-      productCcy,
-      livePriceProductCcy,
-      livePriceKRW,
-      valueProductCcy,
-      valueKRW,
-      costProductCcy,
-      costKRW,
-      pnlProductCcy,
-      pnlKRW,
-      pnlPctSpot,
-      pnlPctLeveraged,
-      lev,
-    };
-  });
-
-  const totalKRW = enriched.reduce((s, e) => s + e.valueKRW, 0);
-  const totalCostKRW = enriched.reduce((s, e) => s + e.costKRW, 0);
-  const profitKRW = totalKRW - totalCostKRW;
-  const profitPctKRW = totalCostKRW > 0 ? (profitKRW / totalCostKRW) * 100 : 0;
-
-  const lastTs = enriched.reduce((m, e) => (e.live?.ts ? Math.max(m, e.live.ts) : m), 0);
 
   const startNew = () => {
     setEditing({
@@ -185,6 +148,118 @@ export default function InvestmentsPage() {
         }
       />
 
+      <Holdings
+        list={list}
+        onEdit={(i) => {
+          setEditing(i);
+          setCreating(false);
+        }}
+      />
+
+      <section className="px-5 pb-10 pt-2">
+        <button
+          type="button"
+          onClick={startNew}
+          className="tap w-full rounded-2xl border-2 border-dashed py-4"
+          style={{
+            borderColor: 'var(--color-gray-300)',
+            color: 'var(--color-text-2)',
+            fontSize: 'var(--text-sm)',
+            fontWeight: 700,
+          }}
+        >
+          + 투자 추가
+        </button>
+      </section>
+
+      {editing && (
+        <Editor
+          i={editing}
+          isNew={creating}
+          usedCurrencies={usedCurrencies}
+          // Net worth counts a holding inside an investment account only.
+          accounts={holdingAccounts(accounts, mode)}
+          onSave={(i, trade) => {
+            if (creating) add(i);
+            else update(i.id, i);
+            const account = accounts.find((a) => a.id === i.linkedAccountId);
+            if (account && trade) {
+              // The buy is paid from 예수금, a sell's proceeds wait there.
+              const row = tradeRow(account, i, trade);
+              addTransactions([row]);
+              // Undo takes only the money back; the holding stays as edited.
+              toast.show(
+                `${trade.kind === 'buy' ? '예수금에서 뺐어요' : '예수금에 넣었어요'} (${fmt(trade.amount)}원)`,
+                {
+                  variant: 'success',
+                  action: { label: '되돌리기', onClick: () => removeTransaction(row.id) },
+                },
+              );
+            } else {
+              if (account && !countsDeposit(account) && account.balance === 0) {
+                // Nothing kept from before the holdings: whatever comes in from now on is 예수금.
+                updateAccount(account.id, { depositConfirmed: true });
+              }
+              toast.show(creating ? '투자 추가 완료' : '수정 완료', 'success');
+            }
+            setEditing(null);
+            setCreating(false);
+          }}
+          onDelete={creating ? undefined : () => setDeleting(true)}
+          onCancel={() => {
+            setEditing(null);
+            setCreating(false);
+          }}
+        />
+      )}
+
+      <ConfirmDialog
+        open={deleting && editing !== null}
+        title={`'${editing?.name ?? ''}' 투자를 삭제할까요?`}
+        confirmLabel="삭제"
+        danger
+        onCancel={() => setDeleting(false)}
+        onConfirm={() => {
+          if (editing) {
+            const removed = editing;
+            remove(removed.id);
+            toast.show('삭제 완료', {
+              variant: 'info',
+              action: { label: '되돌리기', onClick: () => add(removed) },
+            });
+          }
+          setDeleting(false);
+          setEditing(null);
+        }}
+      />
+    </>
+  );
+}
+
+/**
+ * The holdings and their total, valued live. The only part of the screen that
+ * follows the quotes — a price tick redraws this, not the page.
+ */
+function Holdings({ list, onEdit }: { list: Investment[]; onEdit: (i: Investment) => void }) {
+  const { quotes, refresh } = useHoldingQuotes(list);
+  const rows = list.map((i) => ({ i, ...valueInvestment(i, quotes) }));
+  const total = rows.reduce((s, r) => s + r.valueKRW, 0);
+  const waiting = rows.some((r) => r.fxWaiting);
+  // The gain is over holdings with a cost; one whose cost can't be converted yet blanks it.
+  let gainValue = 0;
+  let gainCost: number | null = 0;
+  for (const r of rows) {
+    if (r.costKRW === null) gainCost = null;
+    else if (r.costKRW > 0 && gainCost !== null) {
+      gainValue += r.valueKRW;
+      gainCost += r.costKRW;
+    }
+  }
+  const gain = gainCost !== null && gainCost > 0 && !waiting ? gainValue - gainCost : null;
+  const gainPct = gain !== null && gainCost ? (gain / gainCost) * 100 : 0;
+
+  return (
+    <>
       <section className="px-5 pb-3 pt-1">
         <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
           <div className="flex items-baseline justify-between">
@@ -193,28 +268,36 @@ export default function InvestmentsPage() {
             >
               평가액 (KRW 환산)
             </p>
-            <LiveBadge ts={lastTs} loading={loading} onRefresh={refresh} />
+            <LiveBadge ids={quoteIdsFor(list)} onRefresh={refresh} />
           </div>
           <Money
-            value={totalKRW}
+            value={total}
             sign="never"
             className="mt-1 block tracking-tight"
             style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--color-text-1)' }}
           />
-          {totalCostKRW > 0 && (
+          {waiting ? (
             <p
-              className="tnum mt-1"
-              style={{
-                fontSize: 'var(--text-xs)',
-                color: profitKRW >= 0 ? 'var(--color-primary)' : 'var(--color-danger)',
-                fontWeight: 700,
-              }}
+              className="mt-1"
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 700 }}
             >
-              {profitKRW >= 0 ? '+' : '−'}
-              {Math.abs(Math.round(profitKRW)).toLocaleString('ko-KR')}원 (
-              {profitKRW >= 0 ? '+' : '−'}
-              {Math.abs(profitPctKRW).toFixed(2)}%)
+              환율 대기 · 일부는 마지막 평가액
             </p>
+          ) : (
+            gain !== null && (
+              <p
+                className="tnum mt-1"
+                style={{
+                  fontSize: 'var(--text-xs)',
+                  color: gain >= 0 ? 'var(--color-primary)' : 'var(--color-danger)',
+                  fontWeight: 700,
+                }}
+              >
+                {gain >= 0 ? '+' : '−'}
+                {fmt(gain)}원 ({gain >= 0 ? '+' : '−'}
+                {Math.abs(gainPct).toFixed(2)}%)
+              </p>
+            )
           )}
         </div>
       </section>
@@ -224,27 +307,17 @@ export default function InvestmentsPage() {
           <EmptyState icon={LineChart} iconColor="#00B956" title="투자 자산이 없어요" />
         ) : (
           <div className="space-y-2">
-            {enriched.map((e) => {
-              const {
-                i,
-                live,
-                productCcy,
-                livePriceProductCcy,
-                valueKRW,
-                pnlKRW,
-                pnlPctLeveraged,
-                pnlPctSpot,
-                lev,
-              } = e;
-              const showPct = lev > 1 ? pnlPctLeveraged : pnlPctSpot;
+            {rows.map(({ i, live, rate, valueKRW, costKRW, fxWaiting }) => {
+              const productCcy = (i.currency ?? 'KRW') as Currency;
+              const shares = i.shares ?? 0;
+              const pnl = costKRW !== null && costKRW > 0 && !fxWaiting ? valueKRW - costKRW : null;
+              const pct = pnl !== null && costKRW ? (pnl / costKRW) * 100 : 0;
+              const lev = i.leverage ?? 1;
               return (
                 <button
                   key={i.id}
                   type="button"
-                  onClick={() => {
-                    setEditing(i);
-                    setCreating(false);
-                  }}
+                  onClick={() => onEdit(i)}
                   className="tap w-full rounded-2xl px-4 py-4 text-left"
                   style={{ background: 'var(--color-card)' }}
                 >
@@ -271,7 +344,6 @@ export default function InvestmentsPage() {
                                 color: 'var(--color-card)',
                                 fontSize: 9,
                                 fontWeight: 800,
-                                letterSpacing: '0.02em',
                               }}
                             >
                               {lev}x
@@ -312,31 +384,37 @@ export default function InvestmentsPage() {
                         value={valueKRW}
                         sign="never"
                         style={{
-                          color: 'var(--color-text-1)',
+                          color: fxWaiting ? 'var(--color-text-3)' : 'var(--color-text-1)',
                           fontSize: 'var(--text-base)',
                           fontWeight: 700,
                         }}
                       />
-                      {productCcy !== 'KRW' &&
-                        livePriceProductCcy != null &&
-                        (i.shares ?? 0) > 0 && (
+                      {fxWaiting ? (
+                        <p style={{ color: 'var(--color-text-3)', fontSize: 10, fontWeight: 700 }}>
+                          환율 대기
+                        </p>
+                      ) : (
+                        live &&
+                        live.currency !== 'KRW' &&
+                        rate !== null &&
+                        shares > 0 && (
                           <p className="tnum" style={{ color: 'var(--color-text-3)', fontSize: 9 }}>
-                            {formatNative(livePriceProductCcy * (i.shares ?? 0), productCcy)}
+                            {formatNative(live.price * shares, live.currency)}
                           </p>
-                        )}
-                      {Math.abs(pnlKRW) > 0.5 && (
+                        )
+                      )}
+                      {pnl !== null && Math.abs(pnl) > 0.5 && (
                         <p
                           className="tnum mt-0.5"
                           style={{
                             fontSize: 'var(--text-xxs)',
-                            color: pnlKRW >= 0 ? 'var(--color-primary)' : 'var(--color-danger)',
+                            color: pnl >= 0 ? 'var(--color-primary)' : 'var(--color-danger)',
                             fontWeight: 700,
                           }}
                         >
-                          {pnlKRW >= 0 ? '+' : '−'}
-                          {Math.abs(Math.round(pnlKRW)).toLocaleString('ko-KR')} (
-                          {pnlKRW >= 0 ? '+' : '−'}
-                          {Math.abs(showPct).toFixed(1)}%{lev > 1 ? `·${lev}x` : ''})
+                          {pnl >= 0 ? '+' : '−'}
+                          {fmt(pnl)} ({pnl >= 0 ? '+' : '−'}
+                          {Math.abs(pct).toFixed(1)}%)
                         </p>
                       )}
                     </div>
@@ -347,79 +425,18 @@ export default function InvestmentsPage() {
           </div>
         )}
       </section>
-
-      <section className="px-5 pb-10 pt-2">
-        <button
-          type="button"
-          onClick={startNew}
-          className="tap w-full rounded-2xl border-2 border-dashed py-4"
-          style={{
-            borderColor: 'var(--color-gray-300)',
-            color: 'var(--color-text-2)',
-            fontSize: 'var(--text-sm)',
-            fontWeight: 700,
-          }}
-        >
-          + 투자 추가
-        </button>
-      </section>
-
-      {editing && (
-        <Editor
-          i={editing}
-          isNew={creating}
-          accounts={accounts.filter(
-            (a) => a.scope === mode && (a.type === 'investment' || a.type === 'bank'),
-          )}
-          previewQuote={
-            editing.autoQuote && editing.quoteId ? quotes[editing.quoteId as QuoteId] : undefined
-          }
-          onSave={(i) => {
-            if (creating) add(i);
-            else update(i.id, i);
-            toast.show(creating ? '투자 추가 완료' : '수정 완료', 'success');
-            setEditing(null);
-            setCreating(false);
-          }}
-          onDelete={creating ? undefined : () => setDeleting(true)}
-          onCancel={() => {
-            setEditing(null);
-            setCreating(false);
-          }}
-        />
-      )}
-
-      <ConfirmDialog
-        open={deleting && editing !== null}
-        title={`'${editing?.name ?? ''}' 투자를 삭제할까요?`}
-        confirmLabel="삭제"
-        danger
-        onCancel={() => setDeleting(false)}
-        onConfirm={() => {
-          if (editing) remove(editing.id);
-          toast.show('삭제 완료', 'info');
-          setDeleting(false);
-          setEditing(null);
-        }}
-      />
     </>
   );
 }
 
-function LiveBadge({
-  ts,
-  loading,
-  onRefresh,
-}: {
-  ts: number;
-  loading: boolean;
-  onRefresh: () => void;
-}) {
+/** How fresh the quotes are — re-read from the cache on its own 30-second tick. */
+function LiveBadge({ ids, onRefresh }: { ids: QuoteId[]; onRefresh: () => void }) {
   const [, force] = useState(0);
   useEffect(() => {
     const t = setInterval(() => force((n) => n + 1), 30_000);
     return () => clearInterval(t);
   }, []);
+  const ts = latestQuoteTs(ids);
   const label = !ts
     ? '시세 대기 중'
     : (() => {
@@ -444,7 +461,6 @@ function LiveBadge({
       aria-label="새로고침"
     >
       <span
-        className={loading ? 'animate-pulse' : ''}
         style={{
           display: 'inline-block',
           width: 6,
@@ -462,129 +478,91 @@ function Editor({
   i,
   isNew,
   accounts,
-  previewQuote,
+  usedCurrencies,
   onSave,
   onDelete,
   onCancel,
 }: {
   i: Investment;
   isNew: boolean;
-  accounts: ReturnType<typeof useAccounts>['accounts'];
-  previewQuote?: Quote;
-  onSave: (i: Investment) => void;
+  /** The investment accounts a holding can be kept in. */
+  accounts: Account[];
+  /** Currencies some holding already uses — offered beyond KRW/USD/JPY. */
+  usedCurrencies: ReadonlySet<Currency>;
+  /** `trade`: what the account's 예수금 pays for the edit, or gets from it. */
+  onSave: (i: Investment, trade: Trade | null) => void;
   onDelete?: () => void;
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState(i);
+  // Unset: the suggestion below stands.
+  const [tradeOn, setTradeOn] = useState<boolean | null>(null);
   const productCcy = (draft.currency ?? defaultCurrencyForKind(draft.kind)) as Currency;
+  const manual = isManualKind(draft.kind);
+  const auto = !manual && !!draft.autoQuote;
+  // The quote the preview shows follows the ticker as it is typed.
+  const quoteId =
+    auto && draft.ticker ? tickerToQuoteId(draft.ticker, draft.kind, productCcy) : null;
+  const probe: Investment = {
+    ...draft,
+    currency: productCcy,
+    autoQuote: auto,
+    quoteId: quoteId ?? undefined,
+  };
+  const { quotes, missed } = useHoldingQuotes([probe]);
+  const v = valueInvestment(probe, quotes);
+  const live = v.live;
+  const shares = draft.shares ?? 0;
+  const miss = !!quoteId && !live && missed.includes(quoteId);
 
-  // When kind changes and currency is unset/no-longer-sensible, reset to a sensible default.
-  useEffect(() => {
-    if (!draft.currency) {
-      setDraft((d) => ({ ...d, currency: defaultCurrencyForKind(d.kind) }));
-    }
-    // Crypto leverage only applies to crypto; reset when kind != crypto
-    if (draft.kind !== 'crypto' && draft.leverage && draft.leverage > 1) {
-      setDraft((d) => ({ ...d, leverage: 1 }));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft.kind]);
-
-  // Keep quoteId in sync with ticker + kind + currency when autoQuote is on
-  useEffect(() => {
-    if (!draft.autoQuote) return;
-    if (!draft.ticker) {
-      if (draft.quoteId) setDraft((d) => ({ ...d, quoteId: undefined }));
-      return;
-    }
-    const next = tickerToQuoteId(draft.ticker, draft.kind, productCcy);
-    if (next !== (draft.quoteId ?? null)) {
-      setDraft((d) => ({ ...d, quoteId: next ?? undefined }));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft.ticker, draft.kind, draft.autoQuote, productCcy]);
-
-  const livePriceKRW = previewQuote ? toKRW(previewQuote.price, previewQuote.currency) : undefined;
+  const currencies = ALL_CURRENCIES.filter(
+    (c) => BASE_CURRENCIES.includes(c) || usedCurrencies.has(c) || c === productCcy,
+  );
   const fxRate = fxRateToKRW(productCcy);
 
-  const shares = draft.shares ?? 0;
-  const liveValueProduct =
-    draft.autoQuote && previewQuote != null && shares > 0 ? previewQuote.price * shares : null;
-  const liveValueKRW =
-    draft.autoQuote && livePriceKRW != null && shares > 0 ? livePriceKRW * shares : null;
+  const valid = draft.name.trim().length > 0 && (auto ? !!quoteId : draft.currentValue >= 0);
 
-  const lev = draft.leverage ?? 1;
-  const isCrypto = draft.kind === 'crypto';
-
-  // For crypto, the user enters MARGIN (capital they actually put in) in product
-  // currency. Gross notional = margin × leverage. shares stays schema-of-record:
-  //   shares = (margin × leverage) / avgPrice
-  // avgPrice and leverage edits preserve the typed margin and re-derive shares —
-  // the user's "I deposited 500 USDT" stays fixed; exposure flexes around it.
-  const [marginInput, setMarginInput] = useState(() => {
-    const s = i.shares ?? 0;
-    const a = i.avgPrice ?? 0;
-    const l = i.leverage ?? 1;
-    return s > 0 && a > 0 ? String((s * a) / l) : '';
-  });
-
-  useEffect(() => {
-    if (isCrypto) {
-      const s = draft.shares ?? 0;
-      const a = draft.avgPrice ?? 0;
-      const l = draft.leverage ?? 1;
-      setMarginInput(s > 0 && a > 0 ? String((s * a) / l) : '');
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft.kind]);
-
-  const handleAvgPriceChange = (raw: string) => {
-    const newAvg = Number(raw) || 0;
-    if (isCrypto) {
-      const margin = parseFloat(marginInput) || 0;
-      setDraft({
-        ...draft,
-        avgPrice: newAvg,
-        shares: newAvg > 0 ? (margin * lev) / newAvg : draft.shares,
-      });
-    } else {
-      setDraft({ ...draft, avgPrice: newAvg });
-    }
-  };
-
-  const handleMarginChange = (raw: string) => {
-    setMarginInput(raw);
-    const margin = parseFloat(raw) || 0;
-    const avg = draft.avgPrice ?? 0;
-    if (avg > 0) {
-      setDraft({ ...draft, shares: (margin * lev) / avg });
-    } else if (raw === '' || margin === 0) {
-      setDraft({ ...draft, shares: 0 });
-    }
-  };
-
-  const handleLeverageChange = (L: number) => {
-    const margin = parseFloat(marginInput) || 0;
-    const avg = draft.avgPrice ?? 0;
-    setDraft({
-      ...draft,
-      leverage: L,
-      shares: avg > 0 ? (margin * L) / avg : draft.shares,
-    });
-  };
-
-  const valid =
-    draft.name.trim().length > 0 && (draft.autoQuote ? !!draft.quoteId : draft.currentValue >= 0);
+  // A link to anything but an offered account (a bank, a deleted one) is no link.
+  const account = accounts.find((a) => a.id === draft.linkedAccountId);
+  // More or fewer shares in an account whose 예수금 counts: a buy is paid from
+  // it, a sell's proceeds wait in it.
+  const kept = !!account && countsDeposit(account) && (isNew || i.linkedAccountId === account.id);
+  const shareTrade = kept
+    ? tradeOf(isNew ? null : i, draft, {
+        costRate: fxRateToKRW(productCcy),
+        priceKRW: live && v.rate !== null ? live.price * v.rate : null,
+      })
+    : null;
+  // 펀드 · 기타 have no price: a new 평가액 may be money put in or taken out.
+  const valueTrade =
+    kept && manual && !shareTrade
+      ? valueTradeOf(isNew ? 0 : i.currentValue, draft.currentValue)
+      : null;
+  const trade = shareTrade ?? valueTrade;
+  // On by itself only for more of a holding the 예수금 can pay for. A new
+  // holding is mostly one already owned, a sale's money may not be in yet, a
+  // new 평가액 may be the market — those wait to be switched on.
+  const takeTrade =
+    trade !== null &&
+    (tradeOn ??
+      (!isNew && !valueTrade && trade.kind === 'buy' && (account?.balance ?? 0) >= trade.amount));
 
   const handleSave = () => {
-    const persisted: Investment = {
-      ...draft,
-      currency: productCcy,
-      leverage: draft.kind === 'crypto' ? lev : undefined,
-      currentValue:
-        draft.autoQuote && liveValueKRW != null ? Math.round(liveValueKRW) : draft.currentValue,
-    };
-    onSave(persisted);
+    onSave(
+      {
+        ...draft,
+        linkedAccountId: account?.id,
+        currency: productCcy,
+        autoQuote: auto,
+        quoteId: auto ? (quoteId ?? undefined) : draft.quoteId,
+        // Only a figure converted at a real rate is kept; without one the last value stays.
+        currentValue:
+          auto && live && v.rate !== null && shares > 0
+            ? Math.round(v.valueKRW)
+            : draft.currentValue,
+      },
+      takeTrade ? trade : null,
+    );
   };
 
   return (
@@ -600,7 +578,7 @@ function Editor({
         <input
           value={draft.name}
           onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-          placeholder="예) 삼성전자, 비트코인, Apple"
+          placeholder="예) 삼성전자, Apple, 토요타"
           className="h-12 w-full rounded-xl px-4 outline-none"
           style={{
             background: 'var(--color-gray-100)',
@@ -624,7 +602,8 @@ function Editor({
                     ...draft,
                     kind: k,
                     currency: defaultCurrencyForKind(k),
-                    leverage: k === 'crypto' ? (draft.leverage ?? 1) : undefined,
+                    // Fund and other are valued by hand; stock and crypto follow a quote.
+                    autoQuote: isManualKind(k) ? false : manual ? true : draft.autoQuote,
                   })
                 }
                 className="tap flex-1 rounded-xl py-3"
@@ -644,7 +623,7 @@ function Editor({
 
       <Field label="주 통화">
         <div className="flex flex-wrap gap-1.5">
-          {CURRENCIES.map((c) => {
+          {currencies.map((c) => {
             const sel = productCcy === c;
             return (
               <button
@@ -666,10 +645,13 @@ function Editor({
         </div>
         <p className="mt-1.5" style={{ color: 'var(--color-text-3)', fontSize: 11 }}>
           {CURRENCY_LABEL[productCcy]}
-          {productCcy !== 'KRW' && fxRate && (
+          {productCcy !== 'KRW' && (
             <span className="tnum">
               {' '}
-              · 1 {productCcy} ≈ {Math.round(fxRate).toLocaleString('ko-KR')}원
+              ·{' '}
+              {fxRate
+                ? `1 ${productCcy} ≈ ${Math.round(fxRate).toLocaleString('ko-KR')}원`
+                : '환율 대기'}
             </span>
           )}
         </p>
@@ -700,7 +682,7 @@ function Editor({
         />
       </Field>
 
-      {(draft.kind === 'stock' || draft.kind === 'crypto') && (
+      {!manual && (
         <Field label="실시간 시세">
           <button
             type="button"
@@ -716,24 +698,20 @@ function Editor({
                   fontWeight: 700,
                 }}
               >
-                {draft.autoQuote ? '자동 시세 사용 중' : '수동 평가액 입력'}
+                {auto ? '자동 시세 사용 중' : '수동 평가액 입력'}
               </p>
               <p
                 style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 2 }}
               >
-                {draft.autoQuote
-                  ? draft.quoteId
-                    ? `소스: ${draft.quoteId}`
-                    : '티커를 입력하세요'
-                  : '시세 수동 관리'}
+                {auto ? (quoteId ? `소스: ${quoteId}` : '티커 없음') : '시세 수동 관리'}
               </p>
             </div>
-            <Switch on={!!draft.autoQuote} />
+            <Switch on={auto} />
           </button>
-          {draft.autoQuote && previewQuote && (
+          {auto && quoteId && (
             <div
               className="mt-2 rounded-xl px-4 py-3"
-              style={{ background: 'var(--color-primary-soft)' }}
+              style={{ background: live ? 'var(--color-primary-soft)' : 'var(--color-gray-100)' }}
             >
               <p
                 style={{
@@ -744,33 +722,47 @@ function Editor({
               >
                 현재가
               </p>
-              <p
-                className="tnum mt-0.5"
-                style={{
-                  color: 'var(--color-text-1)',
-                  fontSize: 'var(--text-base)',
-                  fontWeight: 800,
-                }}
-              >
-                {formatNative(previewQuote.price, previewQuote.currency)}
-                <span
-                  className="ml-2"
+              {live ? (
+                <>
+                  <p
+                    className="tnum mt-0.5"
+                    style={{
+                      color: 'var(--color-text-1)',
+                      fontSize: 'var(--text-base)',
+                      fontWeight: 800,
+                    }}
+                  >
+                    {formatNative(live.price, live.currency)}
+                    <span
+                      className="ml-2"
+                      style={{
+                        color: live.change >= 0 ? 'var(--color-primary)' : 'var(--color-danger)',
+                        fontSize: 'var(--text-xs)',
+                      }}
+                    >
+                      {live.change >= 0 ? '+' : ''}
+                      {live.change}%
+                    </span>
+                  </p>
+                  {live.currency !== 'KRW' && (
+                    <p
+                      className="tnum mt-0.5"
+                      style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
+                    >
+                      {v.rate !== null ? `≈ ${fmt(live.price * v.rate)}원` : '환율 대기'}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p
+                  className="mt-0.5"
                   style={{
-                    color:
-                      previewQuote.change >= 0 ? 'var(--color-primary)' : 'var(--color-danger)',
-                    fontSize: 'var(--text-xs)',
+                    color: 'var(--color-text-2)',
+                    fontSize: 'var(--text-sm)',
+                    fontWeight: 700,
                   }}
                 >
-                  {previewQuote.change >= 0 ? '+' : ''}
-                  {previewQuote.change}%
-                </span>
-              </p>
-              {previewQuote.currency !== 'KRW' && livePriceKRW != null && (
-                <p
-                  className="tnum mt-0.5"
-                  style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
-                >
-                  ≈ {Math.round(livePriceKRW).toLocaleString('ko-KR')}원
+                  {miss ? '시세 없음' : '불러오는 중'}
                 </p>
               )}
             </div>
@@ -778,41 +770,11 @@ function Editor({
         </Field>
       )}
 
-      {draft.kind === 'crypto' && (
-        <Field label="레버리지">
-          <div className="flex flex-wrap gap-1.5">
-            {LEVERAGES.map((L) => {
-              const sel = lev === L;
-              return (
-                <button
-                  key={L}
-                  type="button"
-                  onClick={() => handleLeverageChange(L)}
-                  className="tap rounded-lg px-3 py-2"
-                  style={{
-                    background: sel
-                      ? L === 1
-                        ? 'var(--color-text-1)'
-                        : 'var(--color-danger)'
-                      : 'var(--color-gray-100)',
-                    color: sel ? '#fff' : 'var(--color-text-2)',
-                    fontSize: 12,
-                    fontWeight: 800,
-                  }}
-                >
-                  {L}x
-                </button>
-              );
-            })}
-          </div>
-        </Field>
-      )}
-
       <div className="grid grid-cols-2 gap-2">
         <Field label={`평균 매수가 (${productCcy})`}>
           <DecimalInput
             value={draft.avgPrice ?? 0}
-            onChange={(n) => handleAvgPriceChange(String(n))}
+            onChange={(n) => setDraft({ ...draft, avgPrice: n })}
             className="tnum h-12 w-full rounded-xl px-4 outline-none"
             style={{
               background: 'var(--color-gray-100)',
@@ -822,48 +784,23 @@ function Editor({
             }}
           />
         </Field>
-        {isCrypto ? (
-          <Field label={`투입 자본 (${productCcy})`}>
-            <input
-              type="text"
-              inputMode="decimal"
-              pattern="[0-9.]*"
-              value={marginInput}
-              onChange={(e) => handleMarginChange(e.target.value.replace(/[^0-9.]/g, ''))}
-              placeholder="0"
-              className="tnum h-12 w-full rounded-xl px-4 outline-none"
-              style={{
-                background: 'var(--color-gray-100)',
-                color: 'var(--color-text-1)',
-                fontSize: 'var(--text-base)',
-                fontWeight: 500,
-              }}
-            />
-            {(draft.shares ?? 0) > 0 && (draft.avgPrice ?? 0) > 0 && (
-              <p className="tnum mt-1" style={{ color: 'var(--color-text-3)', fontSize: 11 }}>
-                ≈{' '}
-                {((draft.shares ?? 0) * (draft.avgPrice ?? 0)).toLocaleString('ko-KR', {
-                  maximumFractionDigits: 2,
-                })}{' '}
-                {productCcy} 포지션 · {(draft.shares ?? 0).toFixed(4)} coin
-              </p>
-            )}
-          </Field>
-        ) : (
-          <Field label="수량 (주)">
-            <DecimalInput
-              value={draft.shares ?? 0}
-              onChange={(n) => setDraft({ ...draft, shares: n })}
-              className="tnum h-12 w-full rounded-xl px-4 outline-none"
-              style={{
-                background: 'var(--color-gray-100)',
-                color: 'var(--color-text-1)',
-                fontSize: 'var(--text-base)',
-                fontWeight: 500,
-              }}
-            />
-          </Field>
-        )}
+        <Field
+          label={
+            draft.kind === 'crypto' ? '수량 (개)' : draft.kind === 'stock' ? '수량 (주)' : '수량'
+          }
+        >
+          <DecimalInput
+            value={draft.shares ?? 0}
+            onChange={(n) => setDraft({ ...draft, shares: n })}
+            className="tnum h-12 w-full rounded-xl px-4 outline-none"
+            style={{
+              background: 'var(--color-gray-100)',
+              color: 'var(--color-text-1)',
+              fontSize: 'var(--text-base)',
+              fontWeight: 500,
+            }}
+          />
+        </Field>
       </div>
 
       {accounts.length > 0 && (
@@ -874,10 +811,8 @@ function Editor({
               onClick={() => setDraft({ ...draft, linkedAccountId: undefined })}
               className="tap rounded-lg px-3 py-2"
               style={{
-                background: !draft.linkedAccountId
-                  ? 'var(--color-text-1)'
-                  : 'var(--color-gray-100)',
-                color: !draft.linkedAccountId ? '#fff' : 'var(--color-text-2)',
+                background: !account ? 'var(--color-text-1)' : 'var(--color-gray-100)',
+                color: !account ? '#fff' : 'var(--color-text-2)',
                 fontSize: 12,
                 fontWeight: 700,
               }}
@@ -907,13 +842,49 @@ function Editor({
         </Field>
       )}
 
-      {!draft.autoQuote && (
+      {trade && (
+        <button
+          type="button"
+          onClick={() => setTradeOn(!takeTrade)}
+          className="tap mb-3 flex w-full items-center justify-between rounded-xl px-4 py-3"
+          style={{ background: 'var(--color-gray-100)' }}
+        >
+          <div className="text-left">
+            <p
+              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            >
+              {trade.kind === 'buy' ? '예수금에서 빼기' : '예수금에 넣기'}
+            </p>
+            <p
+              className="tnum"
+              style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 2 }}
+            >
+              {valueTrade
+                ? `평가액 ${trade.kind === 'buy' ? '+' : '−'}`
+                : trade.kind === 'buy'
+                  ? '매수 '
+                  : '매도 '}
+              {fmt(trade.amount)}원 · 예수금 {(account?.balance ?? 0) < 0 ? '−' : ''}
+              {fmt(account?.balance ?? 0)}원
+            </p>
+          </div>
+          <Switch on={takeTrade} />
+        </button>
+      )}
+
+      {!auto && (
         <Field label="현재 평가액 (KRW) *">
           <input
-            type="number"
+            type="text"
             inputMode="numeric"
-            value={draft.currentValue || ''}
-            onChange={(e) => setDraft({ ...draft, currentValue: Number(e.target.value) || 0 })}
+            pattern="[0-9]*"
+            value={draft.currentValue ? fmt(draft.currentValue) : ''}
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                currentValue: Number(e.target.value.replace(/[^0-9]/g, '')) || 0,
+              })
+            }
             placeholder="0"
             className="tnum h-12 w-full rounded-xl px-4 outline-none"
             style={{
@@ -926,35 +897,13 @@ function Editor({
         </Field>
       )}
 
-      {draft.autoQuote &&
-        liveValueKRW != null &&
-        (() => {
-          const hasPosition = (draft.shares ?? 0) > 0 && (draft.avgPrice ?? 0) > 0;
-          const costProduct = hasPosition ? (draft.shares ?? 0) * (draft.avgPrice ?? 0) : 0;
-          const costKRW = hasPosition ? toKRW(costProduct, productCcy) : 0;
-          const marginKRW = lev > 1 ? costKRW / lev : costKRW;
-          const p = hasPosition ? liveValueKRW - costKRW : 0;
-          const equityKRW = hasPosition ? marginKRW + p : liveValueKRW;
-          const pp =
-            hasPosition && costProduct > 0
-              ? (((liveValueProduct ?? 0) - costProduct) / costProduct) * 100
-              : 0;
-          const ppLev = pp * lev;
-          const isLeveraged = lev > 1 && hasPosition;
-          return (
-            <div
-              className="mb-3 rounded-xl px-4 py-3"
-              style={{ background: 'var(--color-gray-100)' }}
-            >
-              <p
-                style={{
-                  color: 'var(--color-text-3)',
-                  fontSize: 'var(--text-xxs)',
-                  fontWeight: 700,
-                }}
-              >
-                {isLeveraged ? '현재 자본' : '자동 평가액'}
-              </p>
+      {auto && live && shares > 0 && (
+        <div className="mb-3 rounded-xl px-4 py-3" style={{ background: 'var(--color-gray-100)' }}>
+          <p style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', fontWeight: 700 }}>
+            자동 평가액
+          </p>
+          {v.rate !== null ? (
+            <>
               <p
                 className="tnum mt-0.5"
                 style={{
@@ -963,41 +912,41 @@ function Editor({
                   fontWeight: 800,
                 }}
               >
-                {Math.round(equityKRW).toLocaleString('ko-KR')}원
+                {fmt(v.valueKRW)}원
               </p>
-              {productCcy !== 'KRW' && liveValueProduct != null && (
+              {live.currency !== 'KRW' && (
                 <p
                   className="tnum mt-0.5"
                   style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
                 >
-                  = {formatNative(liveValueProduct, productCcy)}
+                  = {formatNative(live.price * shares, live.currency)}
                 </p>
               )}
-              {isLeveraged && (
-                <p
-                  className="tnum mt-0.5"
-                  style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)' }}
-                >
-                  포지션 {Math.round(liveValueKRW).toLocaleString('ko-KR')}원
-                </p>
-              )}
-              {hasPosition && (
+              {v.costKRW !== null && v.costKRW > 0 && (
                 <p
                   className="tnum mt-1"
                   style={{
-                    color: p >= 0 ? 'var(--color-primary)' : 'var(--color-danger)',
+                    color: v.valueKRW >= v.costKRW ? 'var(--color-primary)' : 'var(--color-danger)',
                     fontSize: 'var(--text-xs)',
                     fontWeight: 700,
                   }}
                 >
-                  {p >= 0 ? '+' : '−'}
-                  {Math.abs(Math.round(p)).toLocaleString('ko-KR')}원 ({p >= 0 ? '+' : '−'}
-                  {Math.abs(lev > 1 ? ppLev : pp).toFixed(2)}%{lev > 1 ? ` · ${lev}x` : ''})
+                  {v.valueKRW >= v.costKRW ? '+' : '−'}
+                  {fmt(v.valueKRW - v.costKRW)}원 ({v.valueKRW >= v.costKRW ? '+' : '−'}
+                  {Math.abs(((v.valueKRW - v.costKRW) / v.costKRW) * 100).toFixed(2)}%)
                 </p>
               )}
-            </div>
-          );
-        })()}
+            </>
+          ) : (
+            <p
+              className="mt-0.5"
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 700 }}
+            >
+              환율 대기
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="flex gap-2">
         {onDelete && (

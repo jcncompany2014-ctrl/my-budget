@@ -1,6 +1,6 @@
 'use client';
 
-import { BellRing, ChevronRight } from 'lucide-react';
+import { BellRing, ChevronRight, Minus, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
@@ -9,23 +9,49 @@ import MerchantAvatar from '@/components/icons/MerchantAvatar';
 import { AccountSheet, CategorySheet } from '@/components/PickerSheets';
 import { SkeletonHome } from '@/components/Skeleton';
 import { useToast } from '@/components/Toast';
+import Sheet from '@/components/ui/Sheet';
 import { useAccounts } from '@/lib/accounts';
+import { noticeTwinTitle } from '@/lib/auto-categorize';
+import { installmentProgress } from '@/lib/card-billing';
 import {
   CATEGORIES,
   expenseCategoriesByScope,
   incomeCategoriesByScope,
   isTransferCategory,
 } from '@/lib/categories';
-import { useCategoryRules } from '@/lib/category-rules';
+import {
+  CATEGORY_RULES_KEY,
+  type CategoryRule,
+  sameName,
+  useCategoryRules,
+  withRule,
+} from '@/lib/category-rules';
 import { fmt } from '@/lib/format';
+import { isHistoryOnly } from '@/lib/integrity';
 import {
   canReimburse,
   costPatch,
   isCosted,
+  splitFamily,
   toBusinessPatch,
   toPersonalPatch,
 } from '@/lib/reimburse';
-import { patchTransactions, useAllTransactions } from '@/lib/storage';
+import { patchTransactions, updateTransactions, useAllTransactions } from '@/lib/storage';
+import { readStorageValue } from '@/lib/store-factory';
+import {
+  accountChoices,
+  copyAsNew,
+  copyTwin,
+  installmentToSave,
+  isOwnerMoveRow,
+  paidSoFar,
+  samePlan,
+} from '@/lib/tx-effects';
+import type { Transaction } from '@/lib/types';
+import { reopenSettled } from '@/lib/use-reimburse';
+
+type Installment = Transaction['installment'];
+const MONTH_CHOICES = [1, 2, 3, 6, 10, 12];
 
 const fmtDate = (iso: string) => {
   const d = new Date(iso);
@@ -58,24 +84,22 @@ function TxDetailPage() {
   const { tx, ready, remove, update, restore, add } = useAllTransactions();
   const { allAccounts } = useAccounts();
   const { items: rules, set: setRules } = useCategoryRules();
-  const [picking, setPicking] = useState<null | 'cat' | 'acc'>(null);
+  const [picking, setPicking] = useState<null | 'cat' | 'acc' | 'inst'>(null);
 
-  const onCopy = () => {
+  const onCopy = (force = false) => {
     if (!item) return;
-    const copy = {
-      ...item,
-      id: 'tn' + Date.now().toString(36),
-      date: new Date().toISOString(),
-      transferPairId: undefined,
-      transferTo: undefined,
-      transferCrossMode: undefined,
-      source: undefined,
-      // A copy is a new purchase: not yet settled, collected, or auto-posted.
-      reimburse: item.reimburse ? ('due' as const) : undefined,
-      outstanding: undefined,
-      recurring: undefined,
-      settles: undefined,
-    };
+    // A new purchase made now: it moves its balance, and a 할부 starts at part 1.
+    const copy = copyAsNew(item);
+    // The card notice may have recorded this payment already, as on the add screen.
+    const twin = force ? undefined : copyTwin(tx, item, copy);
+    if (twin) {
+      toast.show(noticeTwinTitle(twin), {
+        variant: 'info',
+        durationMs: 5000,
+        action: { label: '그래도 복사', onClick: () => onCopy(true) },
+      });
+      return;
+    }
     add(copy);
     toast.show('거래 복사됨 (오늘 날짜로)', 'success');
     router.replace(`/tx?id=${copy.id}`);
@@ -115,7 +139,14 @@ function TxDetailPage() {
 
   const onDelete = () => {
     const removed = remove(item.id);
-    toast.show(removed.length > 1 ? '이체 거래(양쪽) 삭제됨' : '삭제되었습니다', {
+    // A 대여금 돌려받기 or 대여 goes from both ledgers at once.
+    const owner = removed.find(isOwnerMoveRow);
+    const what = owner
+      ? `${owner.amount > 0 ? '대여' : '대여금 돌려받기'} 삭제됨 (개인·사업 함께)`
+      : removed.length > 1
+        ? '이체 거래(양쪽) 삭제됨'
+        : '삭제되었습니다';
+    toast.show(what, {
       variant: 'info',
       durationMs: 5000,
       action: {
@@ -142,9 +173,7 @@ function TxDetailPage() {
   const catChoices = isIncome ? incomeCategoriesByScope(scope) : expenseCategoriesByScope(scope);
   // 잔액 보정 and 대출 원금 are posted by the app and stay what they are.
   const fixedCat = transfer || !catChoices.some((c) => c.id === item.cat);
-  const accChoices = allAccounts.filter(
-    (a) => a.scope === (account?.scope ?? scope) && a.type !== 'receivable',
-  );
+  const accChoices = accountChoices(item, allAccounts);
 
   const changeCategory = (catId: string) => {
     setPicking(null);
@@ -153,16 +182,17 @@ function TxDetailPage() {
     update(item.id, { cat: catId });
     const name = item.merchant.trim();
     const catName = CATEGORIES[catId]?.name ?? '카테고리';
-    // The other rows from this place still filed the old way.
+    // The other rows from this place still filed the old way — the same name as
+    // the exact rule below reads it, in this ledger, on this side.
     const same = name
       ? tx.filter(
           (t) =>
             t.id !== item.id &&
             !t.transferPairId &&
             (t.scope ?? 'personal') === scope &&
-            t.merchant.trim() === name &&
             t.cat === from &&
-            t.amount > 0 === isIncome,
+            t.amount > 0 === isIncome &&
+            sameName(t.merchant, name),
         )
       : [];
     toast.show(`${catName}(으)로 바꿨어요`, {
@@ -176,11 +206,18 @@ function TxDetailPage() {
                 same.map((t) => t.id),
                 { cat: catId },
               );
-              // First in the list: rules are tried in order and this one is exact.
-              setRules([
-                { id: `rule-${Date.now().toString(36)}`, match: name, cat: catId },
-                ...rules.filter((r) => r.match.toLowerCase() !== name.toLowerCase()),
-              ]);
+              // First in the list and exact, for this ledger and side only: it replaces
+              // an older rule for the same name there, and nothing else.
+              const now = readStorageValue<unknown>(CATEGORY_RULES_KEY, rules);
+              setRules(
+                withRule(Array.isArray(now) ? (now as CategoryRule[]) : rules, {
+                  id: `rule-${Date.now().toString(36)}`,
+                  match: name,
+                  cat: catId,
+                  scope,
+                  exact: true,
+                }),
+              );
               toast.show(
                 same.length > 0
                   ? `${same.length + 1}건 변경 · 앞으로도 ${catName}`
@@ -200,18 +237,49 @@ function TxDetailPage() {
     toast.show('계좌를 바꿨어요', 'success');
   };
 
+  // 할부: a card purchase billed in parts. The row's amount and balance stay as
+  // they are — only what each card bill takes changes. A debt-only 대납 row
+  // (filed under a transfer category) is still a purchase on the card.
+  const onCard = account?.type === 'card' && item.amount < 0 && !item.transferPairId;
+  const inst = item.installment && item.installment.months > 1 ? item.installment : undefined;
+  const progress = onCard && account && inst ? installmentProgress(account, item) : null;
+  const instLabel = !inst
+    ? '일시불'
+    : progress
+      ? `${inst.months}개월 · ${progress.left > 0 ? `${progress.left}회 남음` : '다 냄'}`
+      : `${inst.months}개월`;
+  const changeInstallment = (next: Installment) => {
+    setPicking(null);
+    const prev = item.installment;
+    // The 회차 the sheet showed are the parts paid by now (paidSoFar), counted
+    // to the card's next payment (firstDue) — never a count saved months ago.
+    const saved = account ? installmentToSave(account, next, new Date(), prev) : next;
+    if (samePlan(prev, saved)) return;
+    // A purchase cut in two by 일부 돌려받기 is still one plan on the card.
+    const family = splitFamily(item, tx);
+    const plan = (to: (t: Transaction) => Installment) =>
+      updateTransactions(
+        family.map((t): [string, Partial<Transaction>] => [t.id, { installment: to(t) }]),
+      );
+    plan(() => saved);
+    toast.show(next ? `${next.months}개월 할부로 바꿨어요` : '일시불로 바꿨어요', {
+      variant: 'success',
+      action: { label: '되돌리기', onClick: () => plan((t) => t.installment) },
+    });
+  };
+
   // 사업 대납: a business cost paid with my own card. The row moves to the
   // business ledger and waits on the 정산 list until the business pays it back.
   const due = item.reimburse === 'due';
   const canFlag = due || canReimburse(item, allAccounts);
   const toggleReimburse = () => {
-    update(item.id, due ? toPersonalPatch(item, tx) : toBusinessPatch(item, tx));
+    update(item.id, due ? toPersonalPatch(item, tx, rules) : toBusinessPatch(item, tx, rules));
     toast.show(due ? '개인 지출로 되돌렸어요' : '사업 비용으로 옮겼어요', 'success');
   };
   // Debt only: owed by the business, but not one of its costs.
   const costed = isCosted(item);
   const toggleCosted = () => {
-    update(item.id, costPatch(item, !costed, tx));
+    update(item.id, costPatch(item, !costed, tx, rules));
     toast.show(costed ? '채무로만 잡았어요' : '사업 비용으로 잡았어요', 'success');
   };
 
@@ -235,10 +303,10 @@ function TxDetailPage() {
           </svg>
         </button>
         <div className="flex items-center gap-1">
-          {!item.transferPairId && (
+          {!item.transferPairId && !isOwnerMoveRow(item) && (
             <button
               type="button"
-              onClick={onCopy}
+              onClick={() => onCopy()}
               className="tap h-10 rounded-full px-3 text-sm font-semibold"
               style={{ color: 'var(--color-text-2)' }}
             >
@@ -388,6 +456,25 @@ function TxDetailPage() {
             </span>
           </button>
         )}
+        {onCard && (
+          <button
+            type="button"
+            onClick={() => setPicking('inst')}
+            className="tap flex w-full items-center justify-between px-5 py-4 text-left"
+            style={{ borderBottom: '1px solid var(--color-divider)' }}
+          >
+            <span className="text-sm font-medium" style={{ color: 'var(--color-text-3)' }}>
+              할부
+            </span>
+            <span
+              className="tnum flex items-center gap-0.5 text-sm font-semibold"
+              style={{ color: 'var(--color-text-1)' }}
+            >
+              {instLabel}
+              <ChevronRight size={15} strokeWidth={2.6} color="var(--color-text-3)" />
+            </span>
+          </button>
+        )}
         {canFlag && (
           <button
             type="button"
@@ -454,11 +541,23 @@ function TxDetailPage() {
           <button
             type="button"
             onClick={() => {
-              update(item.id, { reimburse: 'due' });
-              toast.show('정산 대기로 되돌렸어요', {
-                variant: 'info',
-                action: { label: '취소', onClick: () => update(item.id, { reimburse: 'done' }) },
-              });
+              // The payment that settled it goes back too, or it would be owed twice.
+              const r = reopenSettled(item.id);
+              if (!r) return;
+              toast.show(
+                r.transfer === 'removed'
+                  ? `정산 취소 · 이체 ${fmt(r.from)}원도 지웠어요${
+                      r.others > 0 ? ` · 외 ${r.others}건도 정산 대기로` : ''
+                    }`
+                  : r.transfer === 'shrunk'
+                    ? `정산 취소 · 이체 ${fmt(r.from)} → ${fmt(r.to)}원`
+                    : '정산 대기로 되돌렸어요',
+                {
+                  variant: 'info',
+                  durationMs: 5000,
+                  action: { label: '취소', onClick: r.undo },
+                },
+              );
             }}
             className="tap flex w-full items-center justify-between px-5 py-4 text-left"
             style={{ borderBottom: '1px solid var(--color-divider)' }}
@@ -518,7 +617,148 @@ function TxDetailPage() {
         value={item.acc}
         onPick={changeAccount}
       />
+      {picking === 'inst' && (
+        <InstallmentSheet
+          value={inst}
+          paid={account ? paidSoFar(account, item) : (inst?.paidBefore ?? 0)}
+          amount={-item.amount}
+          opening={isHistoryOnly(item)}
+          onClose={() => setPicking(null)}
+          onPick={changeInstallment}
+        />
+      )}
     </div>
+  );
+}
+
+/**
+ * 일시불 or N개월. A row loaded with the opening balances may already have had
+ * some parts billed (이미 낸 회차, `paid` by now); the bill then picks up from
+ * the next one.
+ */
+function InstallmentSheet({
+  value,
+  paid: paidNow,
+  amount,
+  opening,
+  onClose,
+  onPick,
+}: {
+  value: Installment;
+  paid: number;
+  amount: number;
+  opening: boolean;
+  onClose: () => void;
+  onPick: (next: Installment) => void;
+}) {
+  const [months, setMonths] = useState(value?.months ?? 1);
+  const [paid, setPaid] = useState(paidNow);
+  const choices = MONTH_CHOICES.includes(months)
+    ? MONTH_CHOICES
+    : [...MONTH_CHOICES, months].sort((a, b) => a - b);
+  const plan = (m: number, p: number): Installment =>
+    m > 1 ? { months: m, ...(p > 0 ? { paidBefore: Math.min(p, m - 1) } : {}) } : undefined;
+  const dirty = months !== (value?.months ?? 1) || paid !== paidNow;
+  // One part still owed at most — or, on its own months, a plan paid off by now.
+  const most = months === (value?.months ?? 1) ? Math.max(months - 1, paidNow) : months - 1;
+
+  return (
+    <Sheet open onClose={onClose} title="할부" keep={opening && dirty}>
+      <div className="grid grid-cols-3 gap-2">
+        {choices.map((m) => {
+          const on = m === months;
+          return (
+            <button
+              key={m}
+              type="button"
+              onClick={() => {
+                // A purchase made in the app picks and closes; an opening row also needs its 회차.
+                // The months it already has change nothing.
+                if (!opening || m === 1) {
+                  if (m === (value?.months ?? 1)) onClose();
+                  else onPick(plan(m, 0));
+                } else if (m !== months) {
+                  setMonths(m);
+                  setPaid((p) => Math.min(p, m - 1));
+                }
+              }}
+              aria-pressed={on}
+              className="tap tnum h-12 rounded-xl"
+              style={{
+                background: on ? 'var(--color-primary)' : 'var(--color-gray-100)',
+                color: on ? '#fff' : 'var(--color-text-1)',
+                fontSize: 'var(--text-sm)',
+                fontWeight: 700,
+              }}
+            >
+              {m === 1 ? '일시불' : `${m}개월`}
+            </button>
+          );
+        })}
+      </div>
+      {months > 1 && (
+        <p
+          className="tnum mt-2"
+          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 600 }}
+        >
+          한 달 약 {fmt(amount / months)}원
+        </p>
+      )}
+
+      {opening && months > 1 && (
+        <>
+          <div
+            className="mt-4 flex items-center justify-between rounded-xl px-4 py-2.5"
+            style={{ background: 'var(--color-gray-100)' }}
+          >
+            <span style={{ color: 'var(--color-text-1)', fontSize: 13, fontWeight: 700 }}>
+              이미 낸 회차
+            </span>
+            <span className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setPaid(Math.max(0, paid - 1))}
+                disabled={paid <= 0}
+                aria-label="한 회 줄이기"
+                className="tap flex h-9 w-9 items-center justify-center rounded-full disabled:opacity-40"
+                style={{ background: 'var(--color-card)' }}
+              >
+                <Minus size={16} strokeWidth={2.6} />
+              </button>
+              <span
+                className="tnum w-12 text-center"
+                style={{ color: 'var(--color-text-1)', fontSize: 15, fontWeight: 800 }}
+              >
+                {paid}회
+              </span>
+              <button
+                type="button"
+                onClick={() => setPaid(Math.min(most, paid + 1))}
+                disabled={paid >= most}
+                aria-label="한 회 늘리기"
+                className="tap flex h-9 w-9 items-center justify-center rounded-full disabled:opacity-40"
+                style={{ background: 'var(--color-card)' }}
+              >
+                <Plus size={16} strokeWidth={2.6} />
+              </button>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => (dirty ? onPick(plan(months, paid)) : onClose())}
+            className="tap mt-4 h-12 w-full rounded-xl"
+            style={{
+              background: 'var(--color-primary)',
+              color: '#fff',
+              fontSize: 'var(--text-sm)',
+              fontWeight: 700,
+            }}
+          >
+            {months}개월 · {paid}회 냄 · 남은 {months - paid}회
+          </button>
+        </>
+      )}
+    </Sheet>
   );
 }
 

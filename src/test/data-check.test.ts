@@ -10,7 +10,7 @@ function read<T>(key: string): T {
 }
 
 describe('checkDataIntegrity + applyRepair', () => {
-  it('flags a transaction whose account has been deleted', () => {
+  it('notes a transaction whose account has been deleted', () => {
     seed(KEYS.accounts, [{ id: 'a1', balance: 0 }]);
     seed(KEYS.transactions, [
       { id: 't1', amount: -1000, cat: 'food', merchant: 'X', acc: 'ghost', date: '2026-04-30' },
@@ -18,7 +18,8 @@ describe('checkDataIntegrity + applyRepair', () => {
     const r = checkDataIntegrity();
     const issue = r.issues.find((i) => i.kind === 'tx_unknown_account');
     expect(issue).toBeDefined();
-    expect(issue?.severity).toBe('error');
+    // Deleting an account keeps its rows on purpose: a note, not an error.
+    expect(issue?.severity).toBe('warning');
     expect(issue?.repair?.type).toBe('reassign_account');
   });
 
@@ -71,6 +72,6 @@ describe('checkDataIntegrity + applyRepair', () => {
     expect(issue).toBeDefined();
     expect(applyRepair(issue!)).toBe(true);
     const txs = read<{ id: string; cat: string }[]>(KEYS.transactions);
-    expect(txs[0].cat).toBe('living'); // fallback category in the repair payload
+    expect(txs[0].cat).toBe('etc'); // 기타, the fallback for spending nothing names
   });
 });

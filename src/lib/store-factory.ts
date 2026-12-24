@@ -1,6 +1,7 @@
 'use client';
 
 import { useSyncExternalStore } from 'react';
+import { markDirty } from '@/lib/dirty';
 import { setStoredItem } from '@/lib/safe-storage';
 
 type Migrator<T> = (data: unknown) => T;
@@ -54,6 +55,8 @@ const parseCache = new Map<string, unknown>();
 
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
+    // Written by another tab: counts as a change for background uploads too.
+    if (e.key) markDirty(e.key);
     if (e.key && parseCache.has(e.key)) {
       parseCache.delete(e.key);
       notify(e.key);
@@ -61,9 +64,26 @@ if (typeof window !== 'undefined') {
   });
 }
 
+/**
+ * Per store with a validator: the cached value it last checked, and what that
+ * check gave. A write caches the value it was handed — from a screen, a restore
+ * or a remote edit — so a store checks it on its next read, once per write,
+ * and hands out the same object until the next one.
+ */
+const checked = new WeakMap<object, { raw: unknown; value: unknown }>();
+
 function readRaw<T>(key: string, opts: StoreOptions<T>): T {
   if (typeof window === 'undefined') return opts.defaultValue;
-  if (parseCache.has(key)) return parseCache.get(key) as T;
+  if (parseCache.has(key)) {
+    const raw = parseCache.get(key);
+    if (!opts.validate) return raw as T;
+    const hit = checked.get(opts);
+    if (hit && hit.raw === raw) return hit.value as T;
+    const v = opts.validate(raw);
+    const value = v !== null ? v : opts.defaultValue;
+    checked.set(opts, { raw, value });
+    return value;
+  }
   let result: T = opts.defaultValue;
   try {
     const raw = window.localStorage.getItem(key);
@@ -94,6 +114,8 @@ function readRaw<T>(key: string, opts: StoreOptions<T>): T {
     // fall through with default
   }
   parseCache.set(key, result);
+  // Already checked: the next read hands out this same object.
+  if (opts.validate) checked.set(opts, { raw: result, value: result });
   return result;
 }
 
@@ -212,4 +234,21 @@ export function readStorageValue<T>(key: string, fallback: T): T {
 /** Write directly with notification */
 export function writeStorageValue<T>(key: string, value: T) {
   writeRaw(key, value);
+}
+
+/** Write a key the app keeps as plain text, not JSON (the mode, a generator's last run). */
+export function writeStorageText(key: string, text: string) {
+  if (typeof window === 'undefined') return;
+  setStoredItem(key, text);
+  parseCache.delete(key);
+  notify(key);
+}
+
+/** Remove a key with notification — its stores read their default again. */
+export function removeStorageValue(key: string) {
+  if (typeof window === 'undefined') return;
+  markDirty(key);
+  window.localStorage.removeItem(key);
+  parseCache.delete(key);
+  notify(key);
 }

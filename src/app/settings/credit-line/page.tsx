@@ -12,7 +12,7 @@ import DecimalInput from '@/components/ui/DecimalInput';
 import EmptyState from '@/components/ui/EmptyState';
 import { IconDisplay, IconPicker } from '@/components/ui/IconPicker';
 import Sheet from '@/components/ui/Sheet';
-import { useAccounts } from '@/lib/accounts';
+import { linkMissing, useAccounts } from '@/lib/accounts';
 import { computeMonthlyInterest, useCreditLines } from '@/lib/credit-lines';
 import { fmt } from '@/lib/format';
 import type { LineOfCredit } from '@/lib/types';
@@ -24,6 +24,7 @@ export default function CreditLinePage() {
   const toast = useToast();
   const { mode } = useMode();
   const { items, ready, add, update, remove } = useCreditLines();
+  const { allAccounts } = useAccounts();
   const [editing, setEditing] = useState<LineOfCredit | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -96,6 +97,11 @@ export default function CreditLinePage() {
             {list.map((l) => {
               const pct = l.limit > 0 ? Math.round((l.used / l.limit) * 100) : 0;
               const monthlyInterest = computeMonthlyInterest(l.used, l.rate);
+              // Its 출금 계좌 is gone, or now the other ledger's: auto interest
+              // waits; switched off (a move does that), it is to be chosen again.
+              const gone = linkMissing(l, allAccounts);
+              const waiting = gone && !!l.autoInterest;
+              const noAccount = gone ? !l.autoInterest : !!l.autoInterest && !l.linkedAccountId;
               return (
                 <button
                   key={l.id}
@@ -116,14 +122,41 @@ export default function CreditLinePage() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <p
-                        className="truncate"
+                        className="flex items-center gap-1.5"
                         style={{
                           color: 'var(--color-text-1)',
                           fontSize: 'var(--text-base)',
                           fontWeight: 700,
                         }}
                       >
-                        {l.name}
+                        <span className="truncate">{l.name}</span>
+                        {/* Without a rate the interest below is not worked out. */}
+                        {!(l.rate > 0) && (
+                          <span
+                            className="shrink-0 rounded-full px-2 py-0.5"
+                            style={{
+                              background: 'var(--color-gray-100)',
+                              color: 'var(--color-text-2)',
+                              fontSize: 10,
+                              fontWeight: 800,
+                            }}
+                          >
+                            조건 미입력
+                          </span>
+                        )}
+                        {noAccount && (
+                          <span
+                            className="shrink-0 rounded-full px-2 py-0.5"
+                            style={{
+                              background: 'var(--color-gray-100)',
+                              color: 'var(--color-text-2)',
+                              fontSize: 10,
+                              fontWeight: 800,
+                            }}
+                          >
+                            출금 계좌 정하기
+                          </span>
+                        )}
                       </p>
                       <p
                         className="truncate"
@@ -131,6 +164,14 @@ export default function CreditLinePage() {
                       >
                         {l.bank} · 연 {l.rate}%
                       </p>
+                      {waiting && (
+                        <p
+                          className="truncate"
+                          style={{ color: 'var(--color-danger)', fontSize: 11, fontWeight: 700 }}
+                        >
+                          연결 계좌를 다시 골라 주세요
+                        </p>
+                      )}
                     </div>
                     <div className="text-right">
                       <p
@@ -149,7 +190,7 @@ export default function CreditLinePage() {
                         className="tnum mt-0.5"
                         style={{ color: 'var(--color-text-3)', fontSize: 10, fontWeight: 600 }}
                       >
-                        월 이자 약 {fmt(monthlyInterest)}원
+                        {l.rate > 0 ? `월 이자 약 ${fmt(monthlyInterest)}원` : '월 이자 —'}
                       </p>
                     </div>
                   </div>
@@ -265,8 +306,16 @@ function Editor({
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState(item);
-  const { accounts } = useAccounts();
-  const valid = draft.name.trim().length > 0 && draft.limit > 0;
+  const { accounts: all } = useAccounts();
+  // Interest leaves a bank account (or cash) of the line's ledger — never a card or money owed to me.
+  const accounts = all.filter((a) => a.type === 'bank' || a.type === 'cash');
+  // One set but gone, or now the other ledger's, is to be chosen again — the
+  // field stays while the line that came with one is edited.
+  const linked = accounts.some((a) => a.id === draft.linkedAccountId);
+  const relink = !!draft.linkedAccountId && !linked;
+  const askLink = !!item.linkedAccountId && !accounts.some((a) => a.id === item.linkedAccountId);
+  // Switched on, interest is taken from one of them.
+  const valid = draft.name.trim().length > 0 && draft.limit > 0 && (!draft.autoInterest || linked);
   const monthlyInterest = computeMonthlyInterest(draft.used, draft.rate);
 
   return (
@@ -426,58 +475,63 @@ function Editor({
       </Field>
 
       {draft.autoInterest && (
-        <>
-          <Field label="이자 납부일 (1-31)">
-            <input
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={31}
-              value={draft.interestDay || ''}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  interestDay: Math.min(31, Math.max(0, Number(e.target.value) || 0)) || undefined,
-                })
-              }
-              placeholder="예) 25"
-              className="tnum h-12 w-full rounded-xl px-4 outline-none"
-              style={{
-                background: 'var(--color-gray-100)',
-                color: 'var(--color-text-1)',
-                fontSize: 'var(--text-base)',
-                fontWeight: 500,
-              }}
-            />
-          </Field>
+        <Field label="이자 납부일 (1-31)">
+          <input
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={31}
+            value={draft.interestDay || ''}
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                interestDay: Math.min(31, Math.max(0, Number(e.target.value) || 0)) || undefined,
+              })
+            }
+            placeholder="예) 25"
+            className="tnum h-12 w-full rounded-xl px-4 outline-none"
+            style={{
+              background: 'var(--color-gray-100)',
+              color: 'var(--color-text-1)',
+              fontSize: 'var(--text-base)',
+              fontWeight: 500,
+            }}
+          />
+        </Field>
+      )}
 
-          <Field label="출금 계좌">
-            <div className="flex gap-2 overflow-x-auto pb-1">
-              {accounts.length === 0 ? (
-                <p style={{ color: 'var(--color-text-3)', fontSize: 12 }}>계좌 없음</p>
-              ) : (
-                accounts.map((a) => {
-                  const sel = draft.linkedAccountId === a.id;
-                  return (
-                    <button
-                      key={a.id}
-                      type="button"
-                      onClick={() => setDraft({ ...draft, linkedAccountId: a.id })}
-                      className="tap shrink-0 rounded-2xl px-4 py-2 text-[13px] font-semibold"
-                      style={{
-                        background: sel ? `${a.color}22` : 'var(--color-gray-100)',
-                        color: sel ? a.color : 'var(--color-text-2)',
-                        border: `1.5px solid ${sel ? a.color : 'transparent'}`,
-                      }}
-                    >
-                      {a.name}
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </Field>
-        </>
+      {(draft.autoInterest || askLink) && (
+        <Field label="출금 계좌">
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {accounts.length === 0 ? (
+              <p style={{ color: 'var(--color-text-3)', fontSize: 12 }}>계좌 없음</p>
+            ) : (
+              accounts.map((a) => {
+                const sel = draft.linkedAccountId === a.id;
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => setDraft({ ...draft, linkedAccountId: a.id })}
+                    className="tap shrink-0 rounded-2xl px-4 py-2 text-[13px] font-semibold"
+                    style={{
+                      background: sel ? `${a.color}22` : 'var(--color-gray-100)',
+                      color: sel ? a.color : 'var(--color-text-2)',
+                      border: `1.5px solid ${sel ? a.color : 'transparent'}`,
+                    }}
+                  >
+                    {a.name}
+                  </button>
+                );
+              })
+            )}
+          </div>
+          {relink && (
+            <p className="mt-1.5 text-xs font-bold" style={{ color: 'var(--color-danger)' }}>
+              연결 계좌를 다시 골라 주세요
+            </p>
+          )}
+        </Field>
       )}
 
       <div className="mt-4 flex gap-2">
