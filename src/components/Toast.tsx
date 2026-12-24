@@ -149,7 +149,7 @@ function ToastItem({
             toast.action?.onClick();
             onDismiss();
           }}
-          className="tap pointer-events-auto rounded-full px-3.5 py-2"
+          className="tap pointer-events-auto shrink-0 whitespace-nowrap rounded-full px-3.5 py-2"
           style={{
             background: tint('var(--color-card)', 18),
             color: 'var(--color-card)',

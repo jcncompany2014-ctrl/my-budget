@@ -17,6 +17,10 @@ export type CsvContext = {
 
 export type CsvResult = { rows: Transaction[]; skipped: number };
 
+/** This app's own export (lib/csv) by its heading row: its categories and accounts come back by name. */
+export const isOwnExport = (heading: readonly string[]) =>
+  ['일자', '구분', '카테고리', '금액', '계좌'].every((h) => heading.includes(h));
+
 /** 출금 / 출금액 / 출금(원) / 찾으신금액 — a statement's money-out column. */
 const OUT_COLUMN = /^(출금|찾으신)\s*(금액|액)?\s*(\(.*\))?$/;
 /** 입금 / 입금액 / 입금(원) / 맡기신금액 — its money-in column. */

@@ -49,7 +49,6 @@ import { lastAutoBackupAt, performAutoBackup, restoreLastAutoBackup } from '@/li
 import { clearAll, downloadBackup, importBackup, unreadableRows } from '@/lib/backup';
 import { cloudSyncConfigured } from '@/lib/cloud-sync';
 import { downloadCSV, transactionsToCSV } from '@/lib/csv';
-import { parseTransactionsCSV } from '@/lib/csv-import';
 import { localDayKey, rowDate, slashDay } from '@/lib/dates';
 import { useFavorites } from '@/lib/favorites';
 import { holdsReady, useHolds } from '@/lib/holds';
@@ -66,10 +65,10 @@ import {
   setServerBackupOff,
   useServerBackup,
 } from '@/lib/server-backup';
-import { addTransactions, allTransactions } from '@/lib/storage';
+import { allTransactions } from '@/lib/storage';
 import { KEYS, localStorageBytes, STORAGE_LIMIT_BYTES } from '@/lib/storage-keys';
 import { readStorageValue } from '@/lib/store-factory';
-import type { Account, CustomCategory } from '@/lib/types';
+import type { Account } from '@/lib/types';
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -79,7 +78,6 @@ export default function SettingsPage() {
   const { value: inboxKey } = useInboxKey();
   const inboxOn = !!inboxKey;
   const fileInput = useRef<HTMLInputElement>(null);
-  const csvInput = useRef<HTMLInputElement>(null);
   const [confirming, setConfirming] = useState<null | 'reset' | 'restore-auto'>(null);
   // A backup file waiting for the user to confirm that it may replace current data.
   const [pendingFile, setPendingFile] = useState<File | null>(null);
@@ -171,34 +169,6 @@ export default function SettingsPage() {
       restored(`거래 ${r.transactions.toLocaleString('ko-KR')}건 복원 완료`, r.unreadable);
     } catch (e) {
       toast.show(e instanceof Error ? e.message : '복원 실패', 'error');
-    }
-  };
-
-  // Statement rows are history: the balances typed in already include them (imp- ids).
-  const importCSV = async (file: File) => {
-    try {
-      const { rows, skipped } = parseTransactionsCSV(await file.text(), {
-        accounts: readStorageValue<Account[]>(KEYS.accounts, []).map((a) =>
-          a.scope ? a : { ...a, scope: 'personal' as const },
-        ),
-        scope: mode,
-        existing: allTransactions(),
-        customCategories: readStorageValue<CustomCategory[]>(KEYS.customCategories, []),
-      });
-      if (rows.length === 0) {
-        toast.show(
-          skipped > 0 ? '새로 가져올 내역이 없어요' : 'CSV에서 거래를 찾지 못했어요',
-          'error',
-        );
-        return;
-      }
-      addTransactions(rows);
-      toast.show(
-        skipped > 0 ? `${rows.length}건 가져옴 · ${skipped}건 건너뜀` : `${rows.length}건 가져옴`,
-        'success',
-      );
-    } catch {
-      toast.show('CSV를 읽지 못했어요', 'error');
     }
   };
 
@@ -360,18 +330,7 @@ export default function SettingsPage() {
           }}
         />
         <Row icon={FileSpreadsheet} label="CSV 내보내기" onClick={() => void exportCSV()} />
-        <Row icon={FileInput} label="CSV 가져오기" onClick={() => csvInput.current?.click()} />
-        <input
-          ref={csvInput}
-          type="file"
-          accept=".csv,text/csv"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) void importCSV(f);
-            e.target.value = '';
-          }}
-        />
+        <Row icon={FileInput} label="은행·카드 내역 가져오기" onClick={go('/settings/import')} />
         <Row icon={ShieldCheck} label="데이터 점검" onClick={go('/settings/data-check')} />
         <Row
           icon={TriangleAlert}
