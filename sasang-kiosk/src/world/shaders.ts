@@ -14,7 +14,7 @@ float sat(float x){ return clamp(x,0.,1.); }
 export const VS_FACE = `#version 300 es
 layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec2 aUv;
 uniform vec3 uRot; // yaw,pitch,roll
-uniform vec2 uExt; uniform vec3 uMorph; // sx,taper,sy
+uniform vec2 uExt; uniform vec3 uMorph; uniform float uPersp; // sx,taper,sy
 out vec3 vN; out vec2 vT; out vec3 vP;
 void main(){
   vec3 p=aP, n=aN;
@@ -25,7 +25,7 @@ void main(){
   c=cos(uRot.z);s=sin(uRot.z); p.xy=vec2(c*p.x-s*p.y,s*p.x+c*p.y); n.xy=vec2(c*n.x-s*n.y,s*n.x+c*n.y);
   p.z-=.55;
   vN=n; vT=aUv; vP=p;
-  float k=1./(1.-p.z*.07);
+  float k=1./(1.-p.z*uPersp);
   gl_Position=vec4(p.x*k/uExt.x, p.y*k/uExt.y, -p.z*.25, 1.);
 }`
 export const FS_FACE = `#version 300 es
@@ -48,8 +48,8 @@ void main(){
   float am=sv*sv;
   float tw=.75+.5*sin(uT*2.3+d.a*40.)*uTwinkle;
   float a=am*.22+d.r*am*1.15*tw;
-  float eye=max(sc*.24*d.r, ir>.05 ? .10+.5*exp(-pow((ir-.92)/.05,2.))*.25 : 0.);
-  a=mix(a,eye,max(sc,ir)); a*=1.-f.r*.86; a+=sp*.45;
+  float eye=max(sc*.24*d.r, ir>.05 ? .035+.16*exp(-pow((ir-.92)/.06,2.)) : 0.);
+  a=mix(a,eye,max(sc,ir)); a*=1.-f.r*.86; a+=sp*.34;
   // 붓선 바깥 가장자리에 가는 금빛(윗눈꺼풀·입선이 어둠에 묻히지 않게)
   a+=smoothstep(.08,.3,f.r)*smoothstep(.62,.3,f.r)*.18;
   o=vec4(ink*mask, clamp(a*mask*.6,0.,1.), mask, (d.g*.55+d.b)*mask);
@@ -72,7 +72,7 @@ uniform vec4 uFaceB;   // 드러남, 앰버, 격자, 흐림
 uniform vec4 uScan;    // y, 세기, 앰버 전환(1=스캔 위쪽 앰버), 되짚음 y
 uniform vec4 uVid;     // u=ax+b, v=cy+d
 uniform vec4 uVidB;    // 세기, 노출, 마스크 반폭, 마스크 y
-uniform vec4 uVidC;    // 마스크 중심 x,y, 대비, _
+uniform vec4 uVidC;    // 마스크 중심 x,y, 밉 보정, 결 배율
 uniform vec4 uRing;    // 세기, 반지름, 눈금 진행, 유리
 uniform vec4 uAp;      // 열림(0..1), 있음, 회전, _
 uniform vec4 uMag;     // x,y,r,세기
@@ -104,12 +104,12 @@ float lumAt(vec2 uv,float l){ return dot(textureLod(uVideo,uv,l).rgb,vec3(.3,.56
 
 /** 카메라 영상 → 수묵: 담묵·중묵·농묵 세 겹 + 붓선 */
 float videoInk(vec2 p){
-  vec2 w=(ns(p*.0036).rg-.5)*9.;
+  float ks=uVidC.w, lb=uVidC.z; vec2 w=(ns(p*.0036/ks).rg-.5)*9.*ks;
   vec2 uv=vec2(uVid.x*(p.x+w.x)+uVid.y,uVid.z*(p.y+w.y)+uVid.w);
   if(uv.x<0.||uv.x>1.||uv.y<0.||uv.y>1.) return 0.;
-  float g0=lumAt(uv,.6),g1=lumAt(uv,1.7),g2=lumAt(uv,3.2),g3=lumAt(uv,6.2);
+  float g0=lumAt(uv,.6+lb),g1=lumAt(uv,1.7+lb),g2=lumAt(uv,3.2+lb),g3=lumAt(uv,6.2+lb);
   float L=clamp(((g1-g3)*1.15+g3*.55+.24)*uVidB.y,0.,1.3);
-  float gr=ns(p*.0058).g-.5, br=ns(p*vec2(.0016,.0062)).b-.5;
+  float gr=ns(p*.0058/ks).g-.5, br=ns(p*vec2(.0016,.0062)/ks).b-.5;
   float x=L+gr*.10+br*.07;
   float wash=.17*smoothstep(.74,.50,x)+.30*smoothstep(.50,.30,x)+.52*smoothstep(.30,.10,x);
   float dg=(g2-g0)*uVidB.y;
@@ -230,16 +230,16 @@ void main(){
     if(uNB>0) D+=blooms(p,n1,n2,fb.b);
     float fI=0.,amb=0.,lat=0.;
     float rev=uFaceB.x;
+    vec2 fq=(p-uFaceA.xy)/uFaceA.z; float un=1.-rev;
+    float th=ns(p*.0021+.13).r*.62+length(fq*vec2(.9,.72))*.36;
+    float a=smoothstep(th-.02,th+.34,rev*1.42);
     if(uFaceA.w>.001||uFaceB.y>.001){
-      vec2 fq=(p-uFaceA.xy)/uFaceA.z; float un=1.-rev;
       vec2 wob=(ns(p*.0031).rg-.5)*un*70.+(n2.rg-.5)*un*26.;
       vec4 f=faceAt(p+wob,un*4.2+uFaceB.w);
-      float th=ns(p*.0021+.13).r*.62+length(fq*vec2(.9,.72))*.36;
-      float a=smoothstep(th-.02,th+.34,rev*1.42);
       fI=f.r*uFaceA.w*a*(1.+.5*un); amb=f.g/.6*uFaceB.y; lat=f.a*uFaceB.z;
       fI*=.90+.24*(n2.g-.3);
     }
-    if(uVidB.x>.001) fI=max(fI,0.)+videoInk(p);
+    if(uVidB.x>.001) fI+=videoInk(p+(ns(p*.0031).rg-.5)*un*60.)*a;
     // 스캔: 지난 자리는 한지 불이 꺼지고 빛 부조로 깨어난다
     float past=uScan.z*(1.-smoothstep(uScan.x-3.,uScan.x+3.,p.y));
     float dk=past;

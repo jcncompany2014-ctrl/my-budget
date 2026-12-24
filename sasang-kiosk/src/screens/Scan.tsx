@@ -6,7 +6,7 @@ import { LENS, cameraMessage, openCamera, openDemo, type Pose, type Tracker } fr
 import { medianMetrics, type FaceMetrics } from '../lib/face'
 import { clamp, ease, lerp, smooth } from '../world/math'
 
-export interface ScanResult { metrics: FaceMetrics; unit: Float32Array; demo: boolean }
+export interface ScanResult { metrics: FaceMetrics; unit: Float32Array; portrait: string }
 type Phase = 'open' | 'error' | 'search' | 'align' | 'lock' | 'scan' | 'measure' | 'done'
 const SCAN_S = 4.2
 
@@ -30,15 +30,16 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
     const w = world
     let tr: Tracker | null = null, dead = false
     let ph: Phase = 'open'
-    let okFor = 0, t0 = 0, prev = w.time, scanned = 0, lostFor = 0, hudAt = 0, nSum = 0
+    let okFor = 0, softFor = 0, t0 = 0, prev = w.time, scanned = 0, lostFor = 0, hudAt = 0, nSum = 0
     const samples: FaceMetrics[] = [], sum = new Float64Array(468 * 3)
     let pose: Pose | null = null
     const cancels: (() => void)[] = []
     const cue = (d: number, f: () => void) => cancels.push(w.at(d, f))
     const go = (p: Phase) => { ph = p; t0 = w.time; setPhase(p) }
     setPhase('open'); setResult(null); setHud(HUD)
+    w.forget()
     lensStage()
-    w.set({ ink: 0, rev: 1, amber: 0, lat: 0, video: 0, past: 0, scan: 0, tick: 0, scanY: 300, yaw: 0, pitch: 0, mSx: 1, mTp: 0, mSy: 1, fblur: 0 })
+    w.set({ persp: 0, ink: 0, rev: 1, amber: 0, lat: 0, video: 0, past: 0, scan: 0, tick: 0, scanY: 300, yaw: 0, pitch: 0, mSx: 1, mTp: 0, mSy: 1, fblur: 0 })
 
     ;(demo ? Promise.resolve(openDemo()) : openCamera()).then((x) => {
       if (dead) { x.stop(); return }
@@ -69,10 +70,12 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
         lostFor = 0
       } else lostFor += dt
       const q = p?.quality
+      softFor = q?.soft ? softFor + dt : q?.ok ? softFor : 0
+      const good = !!q && (q.ok || (q.soft && softFor > 5))
       if (ph === 'search' && p) go('align')
       if (ph === 'align') {
         if (!p && lostFor > 0.6) go('search')
-        okFor = q?.ok ? okFor + dt : Math.max(0, okFor - dt * 2)
+        okFor = good ? okFor + dt : Math.max(0, okFor - dt * 2)
         w.s.tick += (clamp(okFor / 0.8) * 0.18 - w.s.tick) * 0.2
         if (okFor > 0.8) {
           go('lock')
@@ -89,7 +92,7 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
       }
       if (ph === 'scan') {
         // 얼굴이 벗어나면 빛도 그 자리에서 기다린다
-        if (q?.ok) { scanned = Math.min(1, scanned + dt / SCAN_S); samples.push({ ...p!.metrics }); for (let i = 0; i < sum.length; i++) sum[i] += p!.unit[i]; nSum++ }
+        if (good && p) { scanned = Math.min(1, scanned + dt / SCAN_S); samples.push({ ...p.metrics }); for (let i = 0; i < sum.length; i++) sum[i] += p.unit[i]; nSum++ }
         const a = pose ? pose.px[10 * 2 + 1] - 90 : 480, b = pose ? pose.px[152 * 2 + 1] + 80 : 1120
         w.s.scanY = lerp(a, b, ease.sine(scanned))
         if (scanned >= 1) {
@@ -100,15 +103,17 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
             const metrics = medianMetrics(samples), unit = new Float32Array(468 * 3)
             for (let i = 0; i < unit.length; i++) unit[i] = sum[i] / Math.max(1, nSum)
             frontal(unit)
+            relax(unit)
             // 셔터: 빛이 한 번 번지고, 한지 위에 채록된 먹 초상만 남는다
             sound.shutter()
             w.set({ expo: 1.9 }); w.to({ expo: 1 }, 0.9, ease.out)
-            w.set({ video: 0, past: 0, amber: 0, lat: 0, ink: 1, rev: 0.35 })
-            w.to({ rev: 1 }, 1.4, ease.sine); w.to({ tick: 0, zoom: 1 }, 1.4, ease.inOut)
-            const fx = w.s.fx, fy = w.s.fy, fs = w.s.fs
-            w.setFace(unit); w.set({ fx, fy, fs }); w.to({ fx: 540, fy: 800, fs: 236 }, 1.2, ease.inOut)
-            tr?.stop(); w.setVideo(null)
-            setResult({ metrics, unit, demo: tr?.demo ?? false })
+            const still = w.freeze()
+            tr?.stop()
+            if (!still) w.setFace(unit)
+            w.set({ past: 0, amber: 0, lat: 0, rev: 0.3, video: still ? 1 : 0, ink: still ? 0 : 1 })
+            w.to({ rev: 1 }, 1.5, ease.sine); w.to({ tick: 0, zoom: 1 }, 1.4, ease.inOut)
+            w.to({ persp: still ? 0 : 0.07, fx: 540, fy: still ? 815 : 800, fs: 236 }, 1.2, ease.inOut)
+            setResult({ metrics, unit, portrait: '' })
             go('done')
             say('형상을 담았습니다.')
           })
@@ -117,7 +122,7 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
       if (t > hudAt) {
         hudAt = t + 0.09
         setHud({
-          msg: ph === 'search' ? '렌즈 가운데에 얼굴을 비춰 주세요' : ph === 'align' ? q?.message ?? '얼굴을 찾고 있습니다' : ph === 'scan' ? (q?.ok ? '빛이 얼굴을 지나갑니다' : q?.message ?? '얼굴이 보이지 않습니다') : ph === 'lock' ? '그대로 계세요' : '형상을 재고 있습니다',
+          msg: ph === 'search' ? '렌즈 가운데에 얼굴을 비춰 주세요' : ph === 'align' ? q?.message ?? '얼굴을 찾고 있습니다' : ph === 'scan' ? (good ? '빛이 얼굴을 지나갑니다' : q?.message ?? '얼굴이 보이지 않습니다') : ph === 'lock' ? '그대로 계세요' : '형상을 재고 있습니다',
           size: q?.size ?? 0, off: q?.off ?? 1.6, turn: q ? Math.max(Math.abs(q.yaw) / 0.14, q.tilt / 8) : 1.6, found: !!p,
           points: Math.round(478 * (ph === 'scan' ? scanned : ph === 'measure' ? 1 : 0)), pct: scanned,
         })
@@ -125,15 +130,16 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
       overlay(over.current, pose, ph, scanned, t - t0)
     }
     w.ticks.add(tick)
-    return () => { dead = true; w.ticks.delete(tick); cancels.forEach((c) => c()); tr?.stop(); w.setVideo(null); overlay(over.current, null, 'open', 0, 0) }
+    return () => { dead = true; w.ticks.delete(tick); cancels.forEach((c) => c()); tr?.stop(); if (!w.still) w.setVideo(null); overlay(over.current, null, 'open', 0, 0) }
   }, [tryN, demo])
 
   const next = () => result && (sound.paper(), leave(1.2, () => onNext(result), () => {
+    result.portrait = world.capture(LENS.x, LENS.y, LENS.r - 14)
     // 렌즈가 줄어들며 족자가 된다
     world.lampsOff(0.4)
     world.to({ ring: 0, glass: 0 }, 0.7)
     world.to({ px: 540, py: 404, pw: 124, ph: 152, pr: 3 }, 1.25, ease.inOut, 0.1)
-    world.to({ fx: 540, fy: 406, fs: 74 }, 1.25, ease.inOut, 0.1)
+    world.to({ fx: 540, fy: 408, fs: world.still ? 66 : 74 }, 1.25, ease.inOut, 0.1)
     world.to({ silk: 1, roll: 1 }, 0.7, ease.sine, 0.6)
     world.to({ beam: 0.7, beamDrop: 0.07, beamW: 0.16, floor: 0, glow: 0.92 }, 1.2)
   }))
@@ -192,8 +198,23 @@ function lensStage() {
 }
 function toScroll() {
   world.lampsOff(0.4)
+  world.forget()
   world.to({ ring: 0, glass: 0, ap: 0, ink: 0, video: 0, amber: 0, lat: 0, scan: 0, past: 0 }, 0.6)
   world.to({ px: 540, py: 404, pw: 124, ph: 152, pr: 3, glow: 0.5, silk: 1, roll: 1, floor: 0, beam: 0.6, beamDrop: 0.07 }, 1, ease.inOut)
+}
+/** 벌어진 입을 다문다(흉상이 웃는 가면처럼 굳지 않게). 윗입술은 조금 내려오고 아랫입술·턱은 따라 올라온다 */
+function relax(u: Float32Array) {
+  const y = (i: number) => u[i * 3 + 1], gap = y(14) - y(13)
+  if (gap < 0.02) return
+  const line = y(13) + gap * 0.35, cx = (u[61 * 3] + u[291 * 3]) / 2, hw = Math.abs(u[61 * 3] - u[291 * 3]) / 2
+  const upIn = new Set([191, 80, 81, 82, 13, 312, 311, 310, 415]), loIn = new Set([95, 88, 178, 87, 14, 317, 402, 318, 324])
+  for (let i = 0; i < 468; i++) {
+    const X = (u[i * 3] - cx) / hw, Y = y(i), wx = Math.max(0, 1 - X * X * 0.72)
+    if (upIn.has(i)) u[i * 3 + 1] = lerp(Y, line, 0.96)
+    else if (loIn.has(i)) u[i * 3 + 1] = lerp(Y, line + 0.004, 0.96)
+    else if (Y < line) u[i * 3 + 1] += gap * 0.33 * wx * Math.exp(-(((Y - y(13)) / 0.16) ** 2))
+    else u[i * 3 + 1] -= gap * 0.62 * wx * Math.exp(-((Math.max(0, Y - y(14)) / 0.42) ** 2))
+  }
 }
 /** 평균 얼굴에서 기울임을 뺀다 */
 function frontal(u: Float32Array) {
@@ -221,7 +242,11 @@ function Gauge({ label, v, lo, hi, ok, text }: { label: string; v: number; lo: n
 function overlay(cv: HTMLCanvasElement | null, p: Pose | null, ph: Phase, k: number, t: number) {
   const x = cv?.getContext('2d')
   if (!x) return
+  x.setTransform(1, 0, 0, 1, 0, 0)
   x.clearRect(0, 0, 1080, 1920)
+  // 월드의 카메라 배율을 그대로 따라간다
+  const z = world.s.zoom
+  x.setTransform(z, 0, 0, z, 540 * (1 - z), 960 * (1 - z))
   if (!p || ph === 'open' || ph === 'error' || ph === 'search') return
   const P = (i: number) => [p.px[i * 2], p.px[i * 2 + 1]] as const
   const [, top] = P(10), [, brow] = P(9), [, base] = P(2), [, chin] = P(152), [l] = P(234), [r] = P(454)

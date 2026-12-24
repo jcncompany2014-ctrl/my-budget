@@ -141,7 +141,7 @@ function Figure({ profile, bmi }: { profile: Profile; bmi: number }) {
         {Array.from({ length: 22 }, (_, i) => i * 10).map((cm) => (
           <g key={cm}><line x1={392 - (cm % 50 === 0 ? 42 : 20)} x2={392} y1={yOf(cm)} y2={yOf(cm)} stroke="#2a2119" strokeWidth={cm % 50 === 0 ? 2.4 : 1.4} opacity=".7" />{cm % 50 === 0 && cm > 0 && <text x="342" y={yOf(cm) + 8} textAnchor="end" className="tk">{cm}</text>}</g>
         ))}
-        <g filter="url(#ink)" style={{ transform: `translate(205px, ${FLOOR}px) scale(${(h / 800) * w}, ${h / 800})`, transition: 'transform .45s cubic-bezier(.2,.8,.2,1)' }}>
+        <g filter="url(#ink)" style={{ transform: `translate(196px, ${FLOOR}px) scale(${(h / 800) * w * 0.9}, ${h / 800})`, transition: 'transform .45s cubic-bezier(.2,.8,.2,1)' }}>
           {profile.sex === 'M' ? <Man /> : <Woman />}
         </g>
         {/* 앰버 수평선이 정수리를 짚는다 */}
@@ -159,7 +159,7 @@ const Man = () => (
   <g fill="url(#wash)">
     <path d="M-74 -712 C-40 -724 40 -724 74 -712 C60 -700 -60 -700 -74 -712Z" fill="#100e0c" />
     <path d="M-27 -716 L-24 -778 C-12 -786 12 -786 24 -778 L27 -716Z" fill="#14110f" opacity=".9" />
-    <path d="M-25 -706 C-29 -672 -16 -640 0 -634 C16 -640 29 -672 25 -706Z" fill="#d9c8a8" opacity=".62" /><path d="M-13 -650 C-8 -640 8 -640 13 -650 C9 -622 4 -608 0 -604 C-4 -608 -9 -622 -13 -650Z" fill="#14110f" opacity=".85" />
+    <path d="M-25 -706 C-29 -672 -16 -640 0 -634 C16 -640 29 -672 25 -706Z" fill="#4a3a2b" opacity=".5" /><path d="M-26 -706 C-27 -690 -24 -676 -20 -668 L-19 -706Z M26 -706 C27 -690 24 -676 20 -668 L19 -706Z" fill="#14110f" opacity=".85" /><path d="M-24 -704 C-27 -660 -12 -612 -4 -566 M24 -704 C27 -660 12 -612 4 -566" fill="none" stroke="#14110f" strokeWidth="2.4" opacity=".7" />
     <path d="M-16 -640 L16 -640 L22 -618 L-22 -618Z" opacity=".6" />
     <path d="M-24 -622 C-70 -610 -92 -590 -100 -548 C-118 -470 -138 -400 -148 -338 C-128 -318 -100 -316 -82 -326 L-70 -420 C-72 -300 -86 -160 -98 -44 C-50 -26 50 -26 98 -44 C86 -160 72 -300 70 -420 L82 -326 C100 -316 128 -318 148 -338 C138 -400 118 -470 100 -548 C92 -590 70 -610 24 -622 L0 -588Z" />
     <path d="M-24 -622 L4 -520 L34 -470 M24 -622 L0 -566 M2 -500 C-10 -400 -14 -280 -20 -40 M8 -500 C22 -420 40 -380 36 -330" fill="none" stroke="#e9dcc0" strokeWidth="3.4" opacity=".5" strokeLinecap="round" />
@@ -169,7 +169,7 @@ const Man = () => (
 const Woman = () => (
   <g fill="url(#wash)">
     <path d="M-31 -722 C-33 -762 -18 -786 0 -787 C18 -786 33 -762 31 -722 C31 -700 27 -686 20 -676 L-20 -676 C-27 -686 -31 -700 -31 -722Z" fill="#100e0c" />
-    <path d="M-23 -726 C-20 -752 -8 -764 0 -768 C8 -764 20 -752 23 -726 C25 -690 13 -654 0 -648 C-13 -654 -25 -690 -23 -726Z" fill="#d9c8a8" opacity=".62" />
+    <path d="M-23 -726 C-20 -752 -8 -764 0 -768 C8 -764 20 -752 23 -726 C25 -690 13 -654 0 -648 C-13 -654 -25 -690 -23 -726Z" fill="#8a7258" opacity=".78" />
     <path d="M-46 -684 L46 -692" stroke="#100e0c" strokeWidth="5" strokeLinecap="round" /><circle cx="46" cy="-692" r="6.5" fill="#100e0c" />
     <path d="M-13 -648 L13 -648 L20 -624 L-20 -624Z" opacity=".55" />
     <path d="M-22 -628 C-62 -616 -82 -598 -90 -560 C-102 -500 -116 -450 -124 -404 C-108 -386 -84 -386 -68 -396 L-56 -470 L-52 -516 L52 -516 L56 -470 L68 -396 C84 -386 108 -386 124 -404 C116 -450 102 -500 90 -560 C82 -598 62 -616 22 -628 L0 -596Z" opacity=".8" />

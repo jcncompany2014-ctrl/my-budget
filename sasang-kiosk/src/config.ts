@@ -13,16 +13,18 @@ export interface Config {
   shareBase: string
   demo: boolean
 }
+/** 웹 시연판(카메라 없이 표준 얼굴로 시작하고, 원하면 내 카메라로 바꾼다) */
+export const SHOWCASE = import.meta.env.MODE === 'demo'
 const KEY = 'mukgwang.config.v1'
 const DEFAULT: Config = {
   engine: 'evidence', mirror: true, cameraId: '', volume: 0.7, idle: 75, resultIdle: 180,
-  shareBase: (import.meta.env.VITE_SHARE_BASE as string | undefined) ?? '', demo: false,
+  shareBase: (import.meta.env.VITE_SHARE_BASE as string | undefined) ?? '', demo: import.meta.env.MODE === 'demo',
 }
 export const params = new URLSearchParams(location.search)
 
 function load(): Config {
   let c = { ...DEFAULT }
-  try { c = { ...c, ...(JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Config>) } } catch { /* 저장소를 못 쓰는 환경 */ }
+  if (!SHOWCASE) try { c = { ...c, ...(JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Config>) } } catch { /* 저장소를 못 쓰는 환경 */ }
   if (params.has('demo')) c.demo = params.get('demo') !== '0'
   if (params.has('mirror')) c.mirror = params.get('mirror') !== '0'
   const e = params.get('engine')

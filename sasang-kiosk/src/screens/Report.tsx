@@ -9,6 +9,8 @@ import { classifyFiveShape, type FaceMetrics } from '../lib/face'
 import { explain, percents, type Profile, type Result } from '../lib/scoring'
 import { pack } from '../lib/share'
 
+/** 가운뎃점 앞에서 줄이 끊기지 않게 */
+const list = (a: string[]) => a.join(', ').replace(/·/g, '\u2060·')
 const kor = (k: TypeKey) => CONSTITUTIONS[k].name.replace('인', '')
 
 /** 키오스크 판독서: 족자 위에서 펼쳐지고, 손으로 민다 */
@@ -149,7 +151,7 @@ export function ReportBody({ result: r, metrics: m, profile, answers, portrait, 
         <section className="rp-face">
           <h2>얼굴 형상</h2>
           <div className="fc">
-            <figure>{portrait ? <img src={portrait} alt="방문자의 얼굴 비율로 그린 먹 초상" /> : <span className="noimg" lang="zh-Hant">形</span>}<figcaption>사진이 아니라 측정한 비율로 그린 먹 초상입니다</figcaption></figure>
+            <figure>{portrait ? <img src={portrait} alt="방문자의 먹 초상" /> : <span className="noimg" lang="zh-Hant">形</span>}<figcaption>렌즈에 비친 모습을 먹으로 옮긴 초상입니다. 마치면 지워집니다</figcaption></figure>
             <dl>
               <Mark t="얼굴 길이비" v={m.faceRatio.toFixed(2)} d="길이 ÷ 광대 폭" k={(m.faceRatio - 1.18) / 0.07} lo="둥글다" hi="갸름하다" />
               <Mark t="턱 폭" v={m.jawRatio.toFixed(2)} d="턱 폭 ÷ 광대 폭" k={(m.jawRatio - 0.78) / 0.04} lo="갸름하다" hi="각지다" />
@@ -175,10 +177,10 @@ export function ReportBody({ result: r, metrics: m, profile, answers, portrait, 
         <h2>양생 제안</h2>
         {r.mixed && <div className="tabs" role="tablist">{[r.primary, r.secondary].map((k) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{CONSTITUTIONS[k].name}</button>)}</div>}
         <div className="care">
-          <div><h3>가까이할 음식</h3><p>{c.foodGood.join(', ')}</p></div>
-          <div><h3>줄일 음식</h3><p>{c.foodAvoid.join(', ')}</p></div>
-          <div><h3>움직임</h3><p>{c.exercise.join(', ')}</p></div>
-          <div><h3>마음가짐</h3><p>{c.lifestyle.join(', ')}</p></div>
+          <div><h3>가까이할 음식</h3><p>{list(c.foodGood)}</p></div>
+          <div><h3>줄일 음식</h3><p>{list(c.foodAvoid)}</p></div>
+          <div><h3>움직임</h3><p>{list(c.exercise)}</p></div>
+          <div><h3>마음가짐</h3><p>{list(c.lifestyle)}</p></div>
         </div>
         <p className="sign"><b>몸이 편할 때의 신호</b>{c.healthSign}</p>
         <p className="fine">전통 양생서의 권고를 옮긴 것으로, 효과가 연구로 확인된 처방은 아닙니다. 드시는 약이나 앓는 병이 있으면 의료진의 말을 먼저 따르세요.</p>

@@ -40,6 +40,8 @@ export default function App() {
     setGl(world.ok)
     sound.volume = config.volume
     setReady(true)
+    const boot = document.getElementById('boot')
+    if (boot) { boot.style.opacity = '0'; setTimeout(() => boot.remove(), 900) }
     // 모델은 대기 화면에서 미리 읽어 둔다
     if (!config.demo) { const t = setTimeout(() => { getLandmarker().catch(() => {}) }, 2500); return () => { clearTimeout(t); stop() } }
     return stop
@@ -47,6 +49,7 @@ export default function App() {
   useEffect(() => { setVoice(easy) }, [easy])
 
   const reset = useCallback(() => {
+    world.forget()
     setProfile(START); setScan(null); setAnswers({}); setResult(null); setPortrait(''); setIdle(null); setEasy(false)
     setRun((n) => n + 1)
     setStep('attract')
@@ -71,7 +74,7 @@ export default function App() {
   const read = () => {
     const r = computeResult(answers, profile, scan?.metrics ?? null, config.engine)
     setResult(r)
-    setPortrait(scan ? world.portrait(scan.unit) : '')
+    setPortrait(scan?.portrait ?? '')
     setStep('reading')
   }
 
@@ -89,7 +92,7 @@ export default function App() {
             {step === 'survey' && <Survey answers={answers} setAnswers={setAnswers} hasFace={!!scan} onBack={() => setStep('scan')} onDone={read} />}
             {step === 'reading' && result && <Reading scan={scan} result={result} onDone={() => setStep('reveal')} />}
             {step === 'reveal' && result && <Reveal result={result} onNext={() => setStep('report')} />}
-            {step === 'report' && result && <Report result={result} metrics={scan?.metrics ?? null} profile={profile} answers={answers} portrait={portrait} onClose={() => setStep('farewell')} />}
+            {step === 'report' && result && <Report result={result} metrics={scan?.metrics ?? null} profile={profile} answers={answers} portrait={portrait} onClose={() => { world.forget(); setStep('farewell') }} />}
             {step === 'farewell' && <Farewell onDone={reset} />}
           </Safe>
           {!['attract', 'farewell', 'reveal', 'reading', 'report'].includes(step) && (

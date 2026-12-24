@@ -21,7 +21,7 @@ export const STATE = {
   // 빛기둥
   beam: 0, beamW: 0.15, beamX: 540, beamDrop: 0,
   // 초상
-  fx: 540, fy: 790, fs: 250, ink: 0, rev: 0, amber: 0, lat: 0, fblur: 0, yaw: 0, pitch: 0, roll3: 0, mSx: 1, mTp: 0, mSy: 1,
+  fx: 540, fy: 790, fs: 250, ink: 0, rev: 0, amber: 0, lat: 0, fblur: 0, yaw: 0, pitch: 0, roll3: 0, persp: 0.07, mSx: 1, mTp: 0, mSy: 1,
   // 스캔
   scanY: -200, scan: 0, past: 0, echoY: -1000,
   // 카메라 먹
@@ -86,7 +86,9 @@ export class World {
   private morphDir = 0
   private last = 0
   private ema = 16
-  private hold = 0
+  private hold = 2.5
+  private ceil = 1
+  private raised = -99
   canvas: HTMLCanvasElement
   /** 고정 화질(캡처·점검용) */
   fixed = 0
@@ -160,6 +162,7 @@ export class World {
     gl.bindVertexArray(null)
     if (this.bustData) this.uploadBust(this.bustData)
     void loadBody().catch(() => {})
+    this.dirty = true
     this.ok = true
   }
 
@@ -192,28 +195,42 @@ export class World {
     gl.bindVertexArray(null)
     this.nBust = d.length / BUST_STRIDE
   }
-  setVideo(v: HTMLVideoElement | HTMLCanvasElement | null, map?: VideoMap) {
+  setVideo(v: HTMLVideoElement | null, map?: VideoMap) {
+    this.still = null
     this.video = v
     if (map) this.vmap = map
   }
-  /** 현재 얼굴의 수묵 초상을 투명 바탕 이미지로(판독서에 싣는다) */
-  portrait(unit: Float32Array): string {
-    const gl = this.gl
-    if (!gl || !this.ok) return ''
-    const keep = this.unit
-    this.setFace(unit)
-    gl.bindVertexArray(null); gl.disable(gl.BLEND)
-    this.drawFace(0, 0, 0, 1, 0, 1)
-    const [w, h] = FT, px = new Uint8Array(w * h * 4)
-    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    this.setFace(keep)
+  /** 채록: 지금 비친 한 장면을 이 자리의 얼굴에 묶는다. 이후 초상은 얼굴 위치(fx·fy·fs)를 따라다닌다 */
+  freeze() {
+    const v = this.video, s = this.s, m = this.vmap
+    if (!(v instanceof HTMLVideoElement) || !v.videoWidth) return false
     const c = document.createElement('canvas')
-    c.width = w; c.height = h
-    const x = c.getContext('2d')!, im = x.createImageData(w, h)
-    for (let i = 0; i < w * h; i++) { im.data[i * 4] = 26; im.data[i * 4 + 1] = 21; im.data[i * 4 + 2] = 17; im.data[i * 4 + 3] = px[i * 4] }
-    x.putImageData(im, 0, 0)
-    return c.toDataURL()
+    c.width = v.videoWidth; c.height = v.videoHeight
+    c.getContext('2d')!.drawImage(v, 0, 0)
+    this.video = c
+    this.dirty = true
+    this.still = { au: m.ax * s.fs, bu: m.ax * s.fx + m.bx, cv: m.cy * s.fs, dv: m.cy * s.fy + m.dy, fs: s.fs, expo: m.expo }
+    return true
+  }
+  /** 채록한 장면을 메모리에서 지운다 */
+  forget() { if (this.still) { this.still = null; this.video = null } }
+  still: { au: number; bu: number; cv: number; dv: number; fs: number; expo: number } | null = null
+  private dirty = true
+  /** 초상 농도: 카메라 초상이 있으면 그것을, 없으면 메시 초상을 */
+  portrait(v: number, dur = 0.8, e: Ease = ease.sine, delay = 0) { this.to(this.still ? { video: v, ink: 0 } : { ink: v }, dur, e, delay) }
+  /** 화면의 둥근 자리를 이미지로(판독서에 싣는 초상) */
+  capture(x: number, y: number, r: number, size = 640): string {
+    if (!this.ok) return ''
+    this.render()
+    const k = this.canvas.width / this.canvas.clientWidth / this.view.k, c = document.createElement('canvas')
+    c.width = c.height = size
+    const g = c.getContext('2d')!
+    g.drawImage(this.canvas, (x - r - this.view.x0) * k, (y - r - this.view.y0) * k, 2 * r * k, 2 * r * k, 0, 0, size, size)
+    g.globalCompositeOperation = 'destination-in'
+    const q = g.createRadialGradient(size / 2, size / 2, size * 0.36, size / 2, size / 2, size * 0.5)
+    q.addColorStop(0, '#000'); q.addColorStop(1, 'transparent')
+    g.fillStyle = q; g.fillRect(0, 0, size, size)
+    return c.toDataURL('image/webp', 0.9)
   }
   /** 다음 형상으로 숨 쉬듯 바뀌는 방향(대기 화면) */
   morph(sx: number, tp: number, sy: number, dur = 1.6) { this.morphDir++; this.to({ mSx: sx, mTp: tp, mSy: sy }, dur) }
@@ -330,8 +347,13 @@ export class World {
     if (this.fixed || ms > 400) return
     this.ema += (ms - this.ema) * 0.06
     if (this.time < this.hold) return
-    if (this.ema > 24 && this.quality > 0.42) { this.quality = Math.max(0.42, this.quality * 0.86); this.hold = this.time + 1.2; this.ema = 17 }
-    else if (this.ema < 12.5 && this.quality < 1) { this.quality = Math.min(1, this.quality * 1.08); this.hold = this.time + 5 }
+    if (this.ema > 24 && this.quality > 0.42) {
+      // 올려 본 직후에 밀리면 그 화질은 이 기기의 천장이다
+      if (this.time - this.raised < 4) this.ceil = this.quality * 0.9
+      this.quality = Math.max(0.42, this.quality * 0.86); this.hold = this.time + 1.2; this.ema = 17
+    } else if (this.ema < 17.8 && this.quality < this.ceil - 0.01) {
+      this.quality = Math.min(this.ceil, this.quality * 1.1); this.raised = this.time; this.hold = this.time + 6
+    }
   }
 
   private drawFace(yaw: number, pitch: number, roll: number, sx: number, tp: number, sy: number) {
@@ -346,7 +368,7 @@ export class World {
     gl.uniform3f(p.u('uRot'), yaw, pitch, roll)
     gl.uniform2f(p.u('uExt'), EXT[0], EXT[1])
     gl.uniform3f(p.u('uMorph'), sx, tp, sy)
-    gl.uniform1f(p.u('uT'), this.time); gl.uniform1f(p.u('uTwinkle'), 1)
+    gl.uniform1f(p.u('uT'), this.time); gl.uniform1f(p.u('uTwinkle'), 1); gl.uniform1f(p.u('uPersp'), this.s.persp)
     gl.bindVertexArray(this.faceVao)
     gl.drawElements(gl.TRIANGLES, this.nIdx, gl.UNSIGNED_SHORT, 0)
     gl.disable(gl.DEPTH_TEST)
@@ -370,7 +392,8 @@ export class World {
       gl.bindTexture(gl.TEXTURE_2D, this.faceT.tex)
       gl.generateMipmap(gl.TEXTURE_2D)
     }
-    if (this.video && s.video > 0.001) {
+    if (this.video && s.video > 0.001 && (!this.still || this.dirty)) {
+      this.dirty = false
       const v = this.video
       if (!(v instanceof HTMLVideoElement) || v.readyState >= 2) {
         gl.activeTexture(gl.TEXTURE0)
@@ -397,8 +420,14 @@ export class World {
     f4('uRoom', s.room, s.floor, s.pool, s.floorY); f4('uBeam', s.beam, s.beamW, s.beamX, s.beamDrop)
     f4('uFaceA', s.fx, s.fy, s.fs, s.ink); f4('uFaceB', s.rev, s.amber, s.lat, s.fblur)
     f4('uScan', s.scanY, s.scan, s.past, s.echoY)
-    const m = this.vmap
-    f4('uVid', m.ax, m.bx, m.cy, m.dy); f4('uVidB', this.video ? s.video : 0, m.expo, m.mask, 0); f4('uVidC', m.mx, m.my, 1, 0)
+    const q0 = this.still
+    if (q0) {
+      const ax = q0.au / s.fs, cy2 = q0.cv / s.fs, ks = s.fs / q0.fs
+      f4('uVid', ax, q0.bu - ax * s.fx, cy2, q0.dv - cy2 * s.fy); f4('uVidB', s.video, q0.expo, s.fs * 1.62, 0); f4('uVidC', s.fx, s.fy - s.fs * 0.12, Math.max(0, Math.log2(1 / ks)), ks)
+    } else {
+      const m = this.vmap
+      f4('uVid', m.ax, m.bx, m.cy, m.dy); f4('uVidB', this.video ? s.video : 0, m.expo, m.mask, 0); f4('uVidC', m.mx, m.my, 0, 1)
+    }
     f4('uRing', s.ring, s.ringR, s.tick, s.glass); f4('uAp', s.apOpen, s.ap, s.apRot, 0)
     f4('uMag', s.mx, s.my, s.mr, s.mag); f4('uMagB', s.mzoom, s.mamb, s.mfoc, 0)
     f4('uRoll', s.roll, s.silk, 0, 0); f4('uSpark', s.sx, s.sy, s.sk, s.spark); f4('uSwal', s.swallow, s.swx, s.swy, 0)

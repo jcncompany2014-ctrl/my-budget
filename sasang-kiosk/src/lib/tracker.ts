@@ -118,7 +118,6 @@ export async function openCamera(): Promise<Tracker> {
 
 /** 시연: 표준 얼굴이 걸어 들어와 자리를 잡는다(카메라 없이 전체 흐름을 볼 때) */
 export function openDemo(): Tracker {
-  const base = NEUTRAL.slice(0, 468)
   const lm0: NormalizedLandmark[] = NEUTRAL.map((p) => ({ x: p.x + 0.049, y: p.y, z: -p.z, visibility: 1 }))
   const metrics = computeMetrics(lm0, 1000, 1000)
   const unit = new Float32Array(NEUTRAL_UNIT), px = new Float32Array(468 * 2)
@@ -142,10 +141,9 @@ export function openDemo(): Tracker {
       if (bl > 0) for (const [ids, lo] of LIDS) ids.forEach((id, j) => { unit[id * 3 + 1] = lerp(unit[id * 3 + 1], NEUTRAL_UNIT[lo[j] * 3 + 1] - 0.012, bl * 0.94) })
       for (let i = 0; i < 468; i++) { px[i * 2] = x + unit[i * 3] * s; px[i * 2 + 1] = y + unit[i * 3 + 1] * s }
       const off = Math.hypot(x - 540, y - 800) / 62, ok = k > 0.985
-      void base
       return {
         unit, x, y, s, px, metrics,
-        quality: { ok, size: s / 560, yaw: yaw * 0.6, off, tilt: 1.2, message: ok ? '좋습니다. 그대로 계세요' : k < 0.45 ? '조금 더 가까이 다가와 주세요' : Math.abs(yaw) > 0.1 ? '정면을 바라봐 주세요' : '얼굴을 렌즈 가운데에 맞춰 주세요' },
+        quality: { ok, soft: false, size: lerp(0.2, 0.43, k), yaw: yaw * 0.6, off, tilt: 1.2, message: ok ? '좋습니다. 그대로 계세요' : k < 0.36 ? '조금 더 가까이 다가와 주세요' : Math.abs(yaw) > 0.1 ? '정면을 바라봐 주세요' : '얼굴을 렌즈 가운데에 맞춰 주세요' },
       }
     },
   }

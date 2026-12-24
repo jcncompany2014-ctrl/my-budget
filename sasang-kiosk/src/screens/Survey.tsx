@@ -19,7 +19,10 @@ export function Survey({ answers, setAnswers, hasFace, onDone, onBack }: {
   useScene(() => {
     const w = world
     w.to({ px: 540, py: 404, pw: 124, ph: 152, flat: 0, pr: 3, silk: 1, roll: 1, ring: 0, ap: 0, glass: 0, wood: 0, branch: 0, floor: 0, glow: hasFace ? 0.92 : 0.5, beam: 0.7, beamDrop: 0.07, beamW: 0.16, beamX: 540, bokeh: 0.7, zoom: 1, swallow: 0 }, 0.8, ease.inOut)
-    if (hasFace) w.to({ fx: 540, fy: 406, fs: 74, ink: 1, rev: 1, amber: 0 }, 0.8, ease.inOut)
+    if (hasFace) {
+      w.to({ fx: 540, fy: 408, fs: w.still ? 66 : 74, rev: 1, amber: 0 }, 0.8, ease.inOut)
+      w.portrait(1)
+    }
     let s = 1
     const sway = () => { if (hasFace) w.to({ yaw: 0.16 * (s = -s) }, 4.6, ease.sine); stop = w.at(4.7, sway) }
     let stop = w.at(1.2, sway)

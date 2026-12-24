@@ -10,7 +10,7 @@ export function getLandmarker(): Promise<FaceLandmarker> {
       const fileset = await FilesetResolver.forVisionTasks(`${base}wasm`)
       const make = (delegate: 'GPU' | 'CPU') =>
         FaceLandmarker.createFromOptions(fileset, {
-          baseOptions: { modelAssetPath: `${base}models/face_landmarker.task`, delegate },
+          baseOptions: { modelAssetPath: `${base}${(import.meta.env.VITE_MODEL as string | undefined) ?? 'models/face_landmarker.task'}`, delegate },
           runningMode: 'VIDEO',
           numFaces: 1,
           outputFaceBlendshapes: false,
@@ -161,6 +161,8 @@ export interface Quality {
   off: number
   /** 기울임(도) */
   tilt: number
+  /** 다른 조건은 맞고 표정만 남았다(오래 못 맞추면 그대로 진행) */
+  soft: boolean
 }
 
 export function assessQuality(lm: NormalizedLandmark[], w: number, h: number): Quality {
@@ -182,7 +184,11 @@ export function assessQuality(lm: NormalizedLandmark[], w: number, h: number): Q
   else if (Math.abs(offX) > 0.14 || Math.abs(offY) > 0.16) { ok = false; message = '얼굴을 렌즈 가운데에 맞춰 주세요' }
   else if (Math.abs(yaw) > 0.14) { ok = false; message = '정면을 바라봐 주세요' }
   else if (Math.min(tilt, 180 - tilt) > 8) { ok = false; message = '고개를 똑바로 세워 주세요' }
-  return { ok, message, size, yaw, off: Math.max(Math.abs(offX) / 0.14, Math.abs(offY) / 0.16), tilt: Math.min(tilt, 180 - tilt) }
+  // 웃거나 말하면 턱과 입 비율이 달라진다
+  const mouth = d(p[13], p[14]) / Math.max(1e-6, d(p[61], p[291]))
+  const soft = ok && mouth > 0.1
+  if (soft) { ok = false; message = '입을 다물고 편안한 표정을 지어 주세요' }
+  return { ok, soft, message, size, yaw, off: Math.max(Math.abs(offX) / 0.14, Math.abs(offY) / 0.16), tilt: Math.min(tilt, 180 - tilt) }
 }
 
 /** 오행형(五行形) 얼굴형 분류 */

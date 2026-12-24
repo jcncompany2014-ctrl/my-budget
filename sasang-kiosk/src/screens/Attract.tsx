@@ -3,6 +3,8 @@ import { Rise, Seal, pointAt, useLeave, useScene, world } from '../ui/stage'
 import { say, sound } from '../audio/sound'
 import { NEUTRAL_UNIT } from '../world/facekit'
 import { ease } from '../world/math'
+import { SHOWCASE, config } from '../config'
+import { cameraMessage } from '../lib/tracker'
 
 const ARCH = [
   { h: '太陰', k: '태음', d: '넓고 듬직한 형상', m: [1.1, -0.05, 1.01] },
@@ -16,12 +18,14 @@ export function Attract({ onStart }: { onStart: () => void }) {
   const [arch, setArch] = useState(-1)
   const { out, leave } = useLeave()
   const loops = useRef(0)
+  const [cam, setCam] = useState('')
 
   useScene((cue) => {
     const w = world
     w.setFace(NEUTRAL_UNIT)
     w.lampsOff(0.5)
     w.setVideo(null)
+    config.demo = SHOWCASE || config.demo
     // 한지 창이 켜지고 빛기둥이 창 위에 닿는다
     w.to({ px: 540, py: 770, pw: 390, ph: 600, pr: 3, wood: 1, branch: 1, silk: 0, roll: 0, ring: 0, ap: 0, mag: 0, pearl: 0, gather: 0, pool: 0, spark: 0, scan: 0, past: 0, video: 0, amber: 0, lat: 0, tick: 0, glass: 0, lattice: 1, flat: 0 }, 1.6, ease.inOut)
     w.to({ floor: 1, floorY: 1462, room: 1, beamX: 540, beamW: 0.2, expo: 1, vig: 0.62, blur: 0, black: 0, bokeh: 1, dust: 1, bloom: 0.16 }, 1.8)
@@ -72,7 +76,19 @@ export function Attract({ onStart }: { onStart: () => void }) {
     say('묵광에 오신 것을 환영합니다. 동의서를 확인해 주세요.')
   }
 
+  /** 시연판: 내 카메라로 해 보기. 권한만 먼저 확인하고 바로 끈다 */
+  const useCam = async () => {
+    setCam('카메라를 확인하고 있습니다')
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: true })
+      s.getTracks().forEach((t) => t.stop())
+      config.demo = false
+      start(540, 1700)
+    } catch (e) { setCam(`${cameraMessage(e)}. 화면이 새로 열렸다면 한 번 더 눌러 주세요`) }
+  }
+
   return (
+    <>
     <button type="button" className={`screen attract ${out ? 'out' : ''}`} aria-label="화면을 터치하면 시작합니다"
       onClick={(e) => { const p = e.detail ? pointAt(e) : { x: 540, y: 1700 }; start(p.x, p.y) }}>
       <div className="at-top"><Seal chars="墨光" size={64} /><b>묵광</b><span>墨光</span></div>
@@ -85,8 +101,10 @@ export function Attract({ onStart }: { onStart: () => void }) {
       <div className="at-foot">
         <Rise as="h1" text={'얼굴과 몸으로\n읽는 체질'} delay={1.6} step={0.07} />
         <div className="at-cta"><span className="touch" aria-hidden="true"><i /><i /><i /></span><b>화면을 터치하세요</b></div>
-        <p className="at-meta">약 3분 · 동의 전에는 카메라가 켜지지 않습니다</p>
+        {!SHOWCASE && <p className="at-meta">약 3분 · 동의 전에는 카메라가 켜지지 않습니다</p>}
       </div>
     </button>
+    {SHOWCASE && !out && <div className="at-cam"><button type="button" onClick={() => void useCam()}>내 카메라로 해 보기</button><p role="status">{cam || '그냥 터치하면 표준 얼굴로 시연합니다'}</p></div>}
+    </>
   )
 }
