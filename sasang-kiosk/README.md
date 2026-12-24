@@ -2,18 +2,19 @@
 
 카메라가 달린 세로형(1080×1920) 터치 키오스크용 웹앱. 얼굴 비율, 몸, 생활 습관을 묻고 사상체질 경향을 읽어 준다.
 화면 전체가 하나의 실시간 WebGL 무대다. 한지 창, 먹, 놋쇠 렌즈, 족자, 진주 흉상이 컷 없이 서로로 바뀐다.
+카메라에 비친 얼굴은 그 자리에서 조선 초상화 같은 먹 그림이 되고, 원본 사진은 곧바로 버려진다.
 
 > 결과는 참고용 건강 정보이며 의학적 진단이 아니다.
 
 ## 흐름
 | 화면 | 하는 일 |
 | --- | --- |
-| 대기 | 먹 한 방울이 얼굴로 맺히고 세 형상으로 숨 쉰다. 동의 전에는 카메라를 켜지 않는다 |
+| 대기 | 먹 한 방울이 초상으로 맺히고 태음·소양·소음 세 형상으로 번져 바뀐다. 동의 전에는 카메라를 켜지 않는다 |
 | 동의 | 낙관을 눌러 동의한다 |
 | 신상 | 성별·나이·키·몸무게(끌기, ± 버튼, 방향키) |
-| 형상 | 카메라 영상이 실시간 수묵으로 비친다 → 거리·가운데·정면 확인 → 빛의 주사 → 삼정·폭 계측 → 먹 초상 채록 |
-| 문진 | 12문항(기존 방식은 18문항) |
-| 판독 | 확대경이 얼굴을 짚고, 설문·체격·안면 근거가 한 점으로 모인다 |
+| 형상 | 카메라 영상이 실시간 먹 초상으로 비친다 → 거리·가운데·정면 확인 → 빛의 주사 → 삼정·폭 계측 → 초상 채록(원본 사진은 버린다) |
+| 문진 | 12문항(기존 방식은 18문항). 답할 때마다 가야금 한 음이 울린다 |
+| 판독 | 확대경이 얼굴을 짚고, 설문·체격·안면 근거가 한 점으로 모인다. 문진의 음들이 그 사람의 가락으로 이어진다 |
 | 현시 | 진주 가루가 방문자의 얼굴로 흉상을 이루고 이름이 맺힌다 |
 | 판독서 | 경향, 근거, 얼굴 형상, 양생 제안, 한계와 참고 연구. QR로 가져갈 수 있다 |
 
@@ -24,15 +25,17 @@
 npm install
 npm run dev                          # 개발
 npm run build && npm run preview     # 배포본 (http://localhost:4173)
-npm run build:demo                   # 웹 시연판(dist-demo): 표준 얼굴로 시작, 글꼴은 CDN
+npm run build:demo                   # 웹 시연판(dist-demo): 준비된 초상으로 시작, 글꼴은 CDN
+npm run pack                         # 키오스크에 옮길 폴더(release/mukgwang)
+npm test                             # 판정·공유·서버 시험
+npm run test:e2e                     # 배포본을 브라우저로 처음부터 끝까지(Playwright 필요)
 ```
 모델·WASM·글꼴이 모두 들어 있어 **인터넷 없이 동작**한다. 카메라 때문에 `localhost` 또는 HTTPS로 띄워야 한다.
 
-### 키오스크 Chrome
-```bash
-chrome --kiosk --app=http://localhost:4173 --use-fake-ui-for-media-stream \
-  --autoplay-policy=no-user-gesture-required --disable-pinch --overscroll-history-navigation=0 --noerrdialogs
-```
+### 키오스크에 설치
+`npm run pack`으로 만든 `release/mukgwang` 폴더를 옮기고 **Windows는 `start.bat`, Linux는 `start.sh`** 를 실행한다. 따로 설치할 것은 Chrome(또는 Edge)뿐이다.
+작은 서버가 이 기기 안에서만 열리고, 브라우저가 전체 화면으로 뜨며, 닫히면 다시 연다. 자동 실행은 `autostart-on.bat` 또는 `mukgwang.service`. 자세한 것은 `kiosk/README.txt`.
+
 하루가 지나면 아무도 없는 대기 화면에서 스스로 한 번 새로 연다(손님이 쓰는 중에는 하지 않는다).
 
 그래픽 가속(WebGL2)이 필요하다. 화면이 밀리면 내부 해상도를 42%까지 스스로 낮추고, 여유가 생기면 되돌린다. 글자는 항상 원래 해상도다.
@@ -48,7 +51,7 @@ URL로도 바꿀 수 있다: `?demo`(시연 얼굴) `?engine=classic` `?mirror=0
 응답과 비율을 주소의 `#` 뒤에 접어 넣고 휴대폰에서 다시 계산하므로 서버에 아무것도 저장되지 않는다. 초상은 담기지 않는다.
 
 ## 개인정보
-- 영상은 기기 안에서만 처리한다. 채록한 초상 한 장은 메모리에만 두고, 마치거나 초기화되면 지운다
+- 영상은 기기 안에서만 처리한다. 채록하는 순간 먹 그림 한 장으로 바꾸고 원본과 중간 그림을 그래픽 메모리에서 지운다. 먹 그림도 마치거나 초기화되면 지운다(`npm run test:e2e forget`이 확인한다)
 - 저장·전송하는 방문자 정보가 없다(운영자 설정만 localStorage에 남는다)
 
 ## 판정 방식
@@ -66,15 +69,22 @@ URL로도 바꿀 수 있다: `?demo`(시연 얼굴) `?engine=classic` `?mirror=0
 ```
 src/world/    실시간 무대
   world.ts      상태값 트윈·큐·렌더 순서·자동 화질
-  shaders.ts    한지·먹 번짐·빛기둥·마루·렌즈·족자·카메라 수묵화·입자·블룸
+  shaders.ts    한지·먹 번짐·빛기둥·마루·렌즈·족자·입자·블룸
+  ink.ts        먹 초상 엔진: 사람 분리 → 붓이 흐를 방향 → 획과 담묵·농묵 → 빛 부조
   facekit.ts    표준 메시 2단계 Loop 세분, 이목구비 UV 텍스처
-  bust.ts       진주 흉상 점군(얼굴은 방문자, 몸은 src/assets/body.bin)
+  bust.ts       진주 흉상 점군(얼굴은 방문자, 저고리 입은 몸은 src/assets/body.bin)
 src/screens/  화면(DOM은 글자와 조작만 맡는다)
 src/lib/      얼굴 추적·지표·판정·공유
-src/audio/    합성 소리(파일 없음)와 음성 안내
+src/audio/    합성 소리(가야금·징·먹방울, 파일 없음)와 음성 안내
+kiosk/        키오스크 실행 도구(서버·자동 실행·묶음)
+test/         자동 시험
 design/       개발 도구와 이전 스토리보드
-  world.html    무대 상태 실험대      make-bust.cjs  몸체 점군 다시 굽기
+  world.html    무대 상태 실험대      make-bust.cjs       몸체 점군 다시 굽기
+  ink.html      먹 초상 실험대        make-portraits.cjs  준비된 초상 굽기(portraits.md)
 ```
 화면은 `world.to({ 상태: 목표 }, 초, 이징, 지연)`만 부른다. 그 사이를 잇는 변형은 월드가 맡는다.
 
-얼굴 메시: MediaPipe `canonical_face_model.obj`(Apache-2.0).
+## 가져다 쓴 것
+- 얼굴 메시·랜드마크·사람 분리: MediaPipe `canonical_face_model.obj`, Face Landmarker, Selfie Segmenter(Apache-2.0)
+- 준비된 초상 네 점: 실존 인물이 아닌 생성한 얼굴. FLUX.1-schnell(Apache-2.0), `design/portraits.md`
+- 글꼴: Pretendard, Hahmlet, Noto Serif KR, Cormorant Garamond(OFL)

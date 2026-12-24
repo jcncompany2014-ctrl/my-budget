@@ -1,0 +1,15 @@
+# 로그인하면 저절로 켜기(Linux)
+#   cp mukgwang.service ~/.config/systemd/user/ && 아래 ExecStart 경로를 고친 뒤
+#   systemctl --user enable --now mukgwang
+[Unit]
+Description=Mukgwang kiosk
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=%h/mukgwang/start.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

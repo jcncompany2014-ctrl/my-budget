@@ -1,4 +1,4 @@
-import { FaceLandmarker, FilesetResolver, type NormalizedLandmark } from '@mediapipe/tasks-vision'
+import { FaceLandmarker, FilesetResolver, ImageSegmenter, type NormalizedLandmark } from '@mediapipe/tasks-vision'
 
 let landmarkerPromise: Promise<FaceLandmarker> | null = null
 
@@ -27,6 +27,22 @@ export function getLandmarker(): Promise<FaceLandmarker> {
   return landmarkerPromise
 }
 
+let segmenterPromise: Promise<ImageSegmenter | null> | null = null
+/** 사람만 남기는 분리기(없어도 판독은 된다: 실패하면 null) */
+export function getSegmenter(): Promise<ImageSegmenter | null> {
+  segmenterPromise ??= (async () => {
+    try {
+      const base = import.meta.env.BASE_URL
+      const fileset = await FilesetResolver.forVisionTasks(`${base}wasm`)
+      return await ImageSegmenter.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: `${base}${(import.meta.env.VITE_SEG as string | undefined) ?? 'models/selfie_segmenter.tflite'}`, delegate: 'CPU' },
+        runningMode: 'VIDEO', outputConfidenceMasks: true, outputCategoryMask: false,
+      })
+    } catch (e) { console.warn('[seg]', e); segmenterPromise = null; return null }
+  })()
+  return segmenterPromise
+}
+
 /** 추적기가 고장 났을 때 다음 시도에서 새로 만들게 한다 */
 export function dropLandmarker() {
   const p = landmarkerPromise
@@ -52,7 +68,7 @@ export interface FaceMetrics {
   middle: number // 중정
   lower: number // 하정
   symmetry: number // 0~100
-  canthus: number // 눈꼬리 각도(도, + 올라감)
+  canthus: number // 눈꼬리 각도(도, + 올라감). 한국인은 대개 4~10도로 올라가 있다. 표시만 하고 판정에는 쓰지 않는다
 }
 
 export const METRIC_INFO: Record<

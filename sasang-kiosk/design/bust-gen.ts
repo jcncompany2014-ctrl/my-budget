@@ -3,7 +3,8 @@
  *   node design/make-bust.cjs   (개발 서버가 떠 있어야 한다)
  * 형식: Int16 × 6 [위치 xyz ÷ 6, 법선 xyz] × 32767. 단위: 얼굴 반폭 1, y 아래 +, z 앞 +
  */
-import { clamp, rng } from '../src/world/math'
+import { collar } from '../src/world/collar'
+import { clamp, rng, smooth } from '../src/world/math'
 
 type V3 = [number, number, number]
 const len = Math.hypot
@@ -33,6 +34,18 @@ function body(x: number, y: number, z: number) {
   d = smin(d, cap(p, [0.16, 2.44, -0.46], [1.75, 2.5, -0.86], 0.075, 0.07), 0.16) // 쇄골
   return d
 }
+/** 저고리: 몸보다 넉넉하고 매끈한 겉옷. 깃은 겉으로 도드라진다 */
+function robe(x: number, y: number, z: number) {
+  const p: V3 = [Math.abs(x), y, z]
+  let d = cap(p, [0, 1.55, -1.0], [0, 2.7, -1.02], 0.66, 0.9)
+  d = smin(d, cap(p, [0.1, 2.12, -1.1], [1.75, 2.74, -1.1], 0.36, 0.40), 0.75)
+  d = smin(d, ell(p, [0, 4.0, -1.1], [2.16, 1.75, 0.94]), 0.6)
+  d = smin(d, cap(p, [2.0, 2.98, -1.08], [2.72, 5.5, -1.05], 0.56, 0.66), 0.42)
+  const c = collar(x, y)
+  // 앞섶만 벌어진다. 깃과 동정은 두께가 있다
+  const front = smooth(-1.25, -0.85, z)
+  return d - 0.05 * c.band * front + 0.4 * c.open * front
+}
 function ear(x: number, y: number, z: number) {
   const p: V3 = [Math.abs(x), y, z]
   let d = ell(p, [1.05, -0.16, -0.86], [0.1, 0.33, 0.2])
@@ -40,7 +53,7 @@ function ear(x: number, y: number, z: number) {
   const hollow = ell(p, [1.13, -0.17, -0.84], [0.09, 0.2, 0.11])
   return Math.max(d, -hollow)
 }
-const sdf = (x: number, y: number, z: number) => smin(body(x, y, z), ear(x, y, z), 0.06)
+const sdf = (x: number, y: number, z: number) => Math.min(smin(body(x, y, z), ear(x, y, z), 0.06), y > 1.2 ? robe(x, y, z) : 9)
 
 /** 높이별 밀도: 머리는 얼굴 입자만큼 촘촘하게, 가슴 아래는 성글게 */
 const dens = (y: number) => (y < 1.3 ? 1 : y < 3.1 ? 1 - ((y - 1.3) / 1.8) * 0.42 : Math.max(0.1, 0.58 - (y - 3.1) * 0.3))
@@ -50,7 +63,7 @@ export function generate(count = 76000): Int16Array {
   for (let guard = 0; n < count && guard < 3e7; guard++) {
     const x = (r() * 2 - 1) * 2.95, y = -1.95 + r() * 7.0, z = -2.0 + r() * 2.5
     if (r() > dens(y)) continue
-    let d = body(x, y, z)
+    let d = Math.min(body(x, y, z), y > 1.2 ? robe(x, y, z) : 9)
     if (Math.abs(d) > 0.09 && (Math.abs(Math.abs(x) - 1.06) > 0.22 || y < -0.6 || y > 0.55)) continue
     d = sdf(x, y, z)
     if (Math.abs(d) > 0.03) continue

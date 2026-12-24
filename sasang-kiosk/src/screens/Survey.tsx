@@ -20,7 +20,7 @@ export function Survey({ answers, setAnswers, hasFace, onDone, onBack }: {
     const w = world
     w.to({ px: 540, py: 404, pw: 124, ph: 152, flat: 0, pr: 3, silk: 1, roll: 1, ring: 0, ap: 0, glass: 0, wood: 0, branch: 0, floor: 0, glow: hasFace ? 0.92 : 0.5, beam: 0.7, beamDrop: 0.07, beamW: 0.16, beamX: 540, bokeh: 0.7, zoom: 1, swallow: 0 }, 0.8, ease.inOut)
     if (hasFace) {
-      w.to({ fx: 540, fy: 408, fs: w.still ? 66 : 74, rev: 1, amber: 0 }, 0.8, ease.inOut)
+      w.to({ fx: 540, fy: w.photo ? 402 : 408, fs: w.photo ? 62 : 74, rev: 1, amber: 0 }, 0.8, ease.inOut)
       w.portrait(1)
     }
     let s = 1
@@ -33,13 +33,13 @@ export function Survey({ answers, setAnswers, hasFace, onDone, onBack }: {
   const choose = (i: number) => {
     if (lock.current) return
     lock.current = true
-    sound.drop(0.9)
+    sound.answer(idx, i); sound.drop(0.45)
     setPick(i)
     const next = { ...answers, [q.id]: i }
     setAnswers(next)
     if (idx < list.length - 1) world.at(0.62, () => { lock.current = false; setPick(null); setIdx(idx + 1); sound.paper(0.5) })
     else leave(1.35, onDone, () => {
-      sound.bell(262, 0.8, 0.2)
+      sound.bell(293.7, 0.8, 0.2)
       world.at(0.3, () => world.lampsOff(0.7))
     })
   }

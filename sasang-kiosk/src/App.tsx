@@ -11,7 +11,8 @@ import { Reveal } from './screens/Reveal'
 import { Report } from './screens/Report'
 import { Farewell } from './screens/Farewell'
 import { computeResult, type Profile, type Result } from './lib/scoring'
-import { getLandmarker } from './lib/face'
+import { getLandmarker, getSegmenter } from './lib/face'
+import { loadModels } from './lib/models'
 import { SHOWCASE, config } from './config'
 import { setVoice, sound } from './audio/sound'
 
@@ -19,6 +20,8 @@ type Step = 'attract' | 'consent' | 'profile' | 'scan' | 'survey' | 'reading' | 
 const WARN = 15
 const DAY = 24 * 3600_000
 const START: Profile = { sex: 'F', age: 40, height: 165, weight: 60 }
+
+void loadModels()
 
 export default function App() {
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -45,13 +48,14 @@ export default function App() {
     const boot = document.getElementById('boot')
     if (boot) { boot.style.opacity = '0'; setTimeout(() => boot.remove(), 900) }
     // 모델은 대기 화면에서 미리 읽어 둔다
-    if (!config.demo) { const t = setTimeout(() => { getLandmarker().catch(() => {}) }, 2500); return () => { clearTimeout(t); stop() } }
+    if (!config.demo) { const t = setTimeout(() => { getLandmarker().then(getSegmenter).catch(() => {}) }, 2500); return () => { clearTimeout(t); stop() } }
     return stop
   }, [])
   useEffect(() => { setVoice(easy) }, [easy])
 
   const reset = useCallback(() => {
     world.forget()
+    sound.hush()
     setProfile(START); setScan(null); setAnswers({}); setResult(null); setPortrait(''); setIdle(null); setEasy(false)
     setRun((n) => n + 1)
     setStep('attract')

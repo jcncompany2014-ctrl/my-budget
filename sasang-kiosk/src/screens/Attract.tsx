@@ -5,12 +5,13 @@ import { NEUTRAL_UNIT } from '../world/facekit'
 import { ease } from '../world/math'
 import { SHOWCASE, config } from '../config'
 import { cameraMessage } from '../lib/tracker'
+import { MODELS } from '../lib/models'
 
 const ARCH = [
-  { h: '太陰', k: '태음', d: '넓고 듬직한 형상', m: [1.1, -0.05, 1.01] },
-  { h: '少陽', k: '소양', d: '위가 넓고 날렵한 형상', m: [1.02, 0.12, 0.99] },
-  { h: '少陰', k: '소음', d: '좁고 단정한 형상', m: [0.89, 0.0, 1.0] },
-]
+  { h: '太陰', k: '태음', d: '넓고 듬직한 형상', m: [1.1, -0.05, 1.01], p: 'a' },
+  { h: '少陽', k: '소양', d: '위가 넓고 날렵한 형상', m: [1.02, 0.12, 0.99], p: 'b' },
+  { h: '少陰', k: '소음', d: '좁고 단정한 형상', m: [0.89, 0.0, 1.0], p: 'c' },
+] as const
 /** 한 바퀴(초): 먹 한 방울 → 얼굴 → 세 형상 → 다시 한지 */
 const LOOP = 27
 
@@ -24,7 +25,7 @@ export function Attract({ onStart }: { onStart: () => void }) {
     const w = world
     w.setFace(NEUTRAL_UNIT)
     w.lampsOff(0.5)
-    w.setVideo(null)
+    w.forget()
     config.demo = SHOWCASE || config.demo
     // 한지 창이 켜지고 빛기둥이 창 위에 닿는다
     w.to({ px: 540, py: 770, pw: 390, ph: 600, pr: 3, wood: 1, branch: 1, silk: 0, roll: 0, ring: 0, ap: 0, mag: 0, pearl: 0, gather: 0, pool: 0, spark: 0, scan: 0, past: 0, video: 0, amber: 0, lat: 0, tick: 0, glass: 0, lattice: 1, flat: 0, persp: 0.07 }, 1.6, ease.inOut)
@@ -32,30 +33,33 @@ export function Attract({ onStart }: { onStart: () => void }) {
     w.to({ floor: 1, floorY: 1462, room: 1, beamX: 540, beamW: 0.2, expo: 1, vig: 0.62, blur: 0, black: 0, bokeh: 1, dust: 1, bloom: 0.16 }, 1.8)
     w.to({ beam: 1, beamDrop: 0.25 }, 2.4, ease.inOut, 0.2)
     w.to({ glow: 1, swallow: 0 }, 2.8, ease.sine, 0.5)
-    w.to({ fx: 540, fy: 792, fs: 236, fblur: 0 }, 0.01)
     const run = () => {
       const first = loops.current++ === 0
       const s = first ? 2.6 : 0.4
-      w.set({ rev: 0, ink: 0, yaw: -0.24, pitch: 0, mSx: 1, mTp: 0, mSy: 1, zoom: 1 })
+      // 준비된 초상이 있으면 그 사람이, 없으면 메시 얼굴이 먹에서 맺힌다
+      const pic = !!MODELS.m
+      if (MODELS.m) w.hang(MODELS.m)
+      w.set({ rev: 0, ink: 0, video: 0, fx: 540, fy: pic ? 776 : 792, fs: pic ? 196 : 236, fblur: 0, yaw: -0.24, pitch: 0, mSx: 1, mTp: 0, mSy: 1, zoom: 1 })
       w.to({ zoom: 1.035 }, LOOP - 2, ease.sine, s)
       cue(s, () => sound.drop(0.8))
       w.bloomInk(540, 770, 245, { delay: s, dur: 3.6, dens: 1.05, out: 3.3, outDur: 2.0 })
       // 번진 먹이 얼굴로 거두어진다
-      w.to({ ink: 1 }, 1.4, ease.sine, s + 2.5)
+      w.portrait(1, 1.4, ease.sine, s + 2.5)
       w.to({ rev: 1 }, 3.2, ease.sine, s + 2.4)
       w.to({ yaw: 0.2 }, 6.4, ease.inOut, s + 3)
       w.to({ yaw: 0 }, 2, ease.inOut, s + 9.4)
       ARCH.forEach((a, i) => {
-        const t = s + 9.6 + i * 3.9
-        cue(t, () => setArch(i))
-        w.to({ mSx: a.m[0], mTp: a.m[1], mSy: a.m[2] }, 1.7, ease.inOut, t)
+        const t = s + 9.6 + i * 3.9, who = MODELS[a.p]
+        cue(t, () => { if (pic && who) { setArch(-1); w.hang(who, 2.1) } })
+        cue(t + (pic && who ? 1.15 : 0), () => setArch(i)) // 새 얼굴이 자리를 잡은 뒤에 이름을 단다
+        if (!pic || !who) w.to({ mSx: a.m[0], mTp: a.m[1], mSy: a.m[2] }, 1.7, ease.inOut, t)
         w.to({ yaw: [-0.17, 0.17, -0.1][i] }, 3.4, ease.inOut, t + 0.2)
       })
       const e = s + 9.6 + 3 * 3.9
       cue(e, () => setArch(-1))
       w.to({ mSx: 1, mTp: 0, mSy: 1, yaw: 0 }, 1.4, ease.inOut, e)
       w.to({ rev: 0 }, 2.2, ease.sine, e + 0.9)
-      w.to({ ink: 0 }, 1.2, ease.sine, e + 2)
+      w.portrait(0, 1.2, ease.sine, e + 2)
       w.to({ zoom: 1 }, 1.8, ease.inOut, LOOP - 1.8)
       cue(LOOP, run)
     }
@@ -105,7 +109,7 @@ export function Attract({ onStart }: { onStart: () => void }) {
         {!SHOWCASE && <p className="at-meta">약 3분 · 동의 전에는 카메라가 켜지지 않습니다</p>}
       </div>
     </button>
-    {SHOWCASE && !out && <div className="at-cam"><button type="button" onClick={() => void tryCamera()}>내 카메라로 해 보기</button><p role="status">{cam || '그냥 터치하면 표준 얼굴로 시연합니다'}</p></div>}
+    {SHOWCASE && !out && <div className="at-cam"><button type="button" onClick={() => void tryCamera()}>내 카메라로 해 보기</button><p role="status">{cam || '그냥 터치하면 준비된 초상으로 시연합니다'}</p></div>}
     </>
   )
 }

@@ -61,7 +61,7 @@ precision highp float;
 in vec2 vUv; out vec4 o;
 uniform vec4 uView; // 화면px→논리: x0,y0,1/scale,캔버스 높이
 uniform float uT;
-uniform sampler2D uFiber,uLattice,uBranch,uFace,uVideo;
+uniform sampler2D uFiber,uLattice,uBranch,uFace,uInk,uInkB,uStip;
 ${COMMON}
 uniform vec4 uPaper;   // cx,cy,hw,hh
 uniform vec4 uPaperB;  // 모서리, 밝기, 창틀, 매화
@@ -70,9 +70,8 @@ uniform vec4 uBeam;    // 세기, 반각, x, 내려온 정도
 uniform vec4 uFaceA;   // cx,cy,반폭px, 먹 농도
 uniform vec4 uFaceB;   // 드러남, 앰버, 격자, 흐림
 uniform vec4 uScan;    // y, 세기, 앰버 전환(1=스캔 위쪽 앰버), 되짚음 y
-uniform vec4 uVid;     // u=ax+b, v=cy+d
-uniform vec4 uVidB;    // 세기, 노출, 마스크 반폭, 마스크 y
-uniform vec4 uVidC;    // 마스크 중심 x,y, 밉 보정, 결 배율
+uniform vec4 uInkP;    // 먹 초상 농도, 바뀜(0 앞 그림→1 새 그림), 고개, 초상이 있음
+uniform vec4 uRoi;     // 초상 영역(얼굴 단위)
 uniform vec4 uRing;    // 세기, 반지름, 눈금 진행, 유리
 uniform vec4 uAp;      // 열림(0..1), 있음, 회전, _
 uniform vec4 uMag;     // x,y,r,세기
@@ -100,24 +99,30 @@ vec4 faceAt(vec2 p,float lod){
   if(uv.x<0.||uv.x>1.||uv.y<0.||uv.y>1.) return vec4(0.);
   return textureLod(uFace,uv,lod);
 }
-float lumAt(vec2 uv,float l){ return dot(textureLod(uVideo,uv,l).rgb,vec3(.3,.56,.14)); }
-
-/** 카메라 영상 → 수묵: 담묵·중묵·농묵 세 겹 + 붓선 */
-float videoInk(vec2 p){
-  float ks=uVidC.w, lb=uVidC.z; vec2 w=(ns(p*.0036/ks).rg-.5)*9.*ks;
-  vec2 uv=vec2(uVid.x*(p.x+w.x)+uVid.y,uVid.z*(p.y+w.y)+uVid.w);
-  if(uv.x<0.||uv.x>1.||uv.y<0.||uv.y>1.) return 0.;
-  float g0=lumAt(uv,.6+lb),g1=lumAt(uv,1.7+lb),g2=lumAt(uv,3.2+lb),g3=lumAt(uv,6.2+lb);
-  float L=clamp(((g1-g3)*1.15+g3*.55+.24)*uVidB.y,0.,1.3);
-  float gr=ns(p*.0058/ks).g-.5, br=ns(p*vec2(.0016,.0062)/ks).b-.5;
-  float x=L+gr*.10+br*.07;
-  float wash=.17*smoothstep(.74,.50,x)+.30*smoothstep(.50,.30,x)+.52*smoothstep(.30,.10,x);
-  float dg=(g2-g0)*uVidB.y;
-  float ln=smoothstep(.022,.105,dg+gr*.02);
-  float D=wash*.92+ln*.62;
-  vec2 m=(p-uVidC.xy)/vec2(uVidB.z,uVidB.z*1.42);
-  float k=1.-smoothstep(.62,1.08,length(m)+(ns(p*.0019).r-.5)*.42);
-  return D*k*uVidB.x;
+/** 먹 초상: R 농도 G 빛 부조 B 사람 A 붓결. 고개를 돌리면 코가 볼보다 더 움직인다(2.5D) */
+vec2 inkUv(vec2 p){
+  vec2 q=(p-uFaceA.xy)/uFaceA.z; float e=1.-(q.x*q.x/1.25+(q.y+.05)*(q.y+.05)/2.3);
+  q.x-=uInkP.z*(sqrt(max(0.,e))*.34+.10*exp(-(q.x*q.x/.035+(q.y-.12)*(q.y-.12)/.07))-.07);
+  return (q-uRoi.xy)/uRoi.zw;
+}
+/** 밉 단계의 네모가 비치지 않게 네 점을 섞는다 */
+vec4 soft(sampler2D t,vec2 uv,float l){
+  if(l<.6) return textureLod(t,uv,l); vec2 e=exp2(l)*.5/vec2(textureSize(t,0));
+  return (textureLod(t,uv+e*vec2(.9,.35),l)+textureLod(t,uv+e*vec2(-.35,.9),l)+textureLod(t,uv+e*vec2(-.9,-.35),l)+textureLod(t,uv+e*vec2(.35,-.9),l))*.25;
+}
+vec4 inkAt(vec2 p,float lod){
+  vec2 uv=inkUv(p); if(uv.x<0.||uv.x>1.||uv.y<0.||uv.y>1.) return vec4(0.);
+  float s=uInkP.y; if(s>=1.) return soft(uInk,uv,lod); if(s<=0.) return soft(uInkB,uv,lod);
+  // 앞 그림이 물에 번져 옅어지고, 그 자리에 새 그림이 맺힌다. 이목구비가 일그러지지 않게 자리는 거의 밀지 않는다
+  vec4 n=ns(uv*.9+.17); vec2 w=(n.gb-.5)*.010; float g=n.r*.55+length(uv-vec2(.5,.42))*.5;
+  float a=1.-smoothstep(g*.55,g*.55+.34,s*1.12), b=smoothstep(g*.6+.18,g*.6+.60,s*1.12);
+  vec4 A=soft(uInkB,uv+w*s,lod+5.2*smoothstep(0.,.45,s)), B=soft(uInk,uv+w*(1.-s),lod+5.2*(1.-smoothstep(.42,.96,s)));
+  return A*a+B*b;
+}
+/** 빛 부조를 점묘로: 밝을수록 점이 커진다. 배율과 상관없이 점은 늘 또렷하다 */
+float stipple(vec2 p,float t,float k){
+  vec4 d=texture(uStip,(p-uFaceA.xy)/uFaceA.z*2.11*k); float r=.16+.66*sqrt(t); float dot_=smoothstep(1.-r,1.-r+.30,d.r);
+  float tw=.80+.42*sin(uT*2.3+d.g*40.); return t*.17+dot_*t*1.02*tw;
 }
 
 float blooms(vec2 p,vec4 n1,vec4 n2,float fT){
@@ -153,8 +158,8 @@ void main(){
   float hal=exp(-max(d,0.)/150.)*.55+exp(-max(d,0.)/520.)*.20;
   vec3 col=vec3(.0070,.0078,.0092)*(.5+1.*n1.r)*uRoom.x;
   col+=vec3(.150,.094,.050)*hal*lit*(.55+.6*n1.r);
-  float fy=uRoom.w;
-  if(uRoom.y>.001 && p.y>fy-2.){
+  float fy=uRoom.w; bool open_=d>-1.; // 한지가 완전히 덮은 자리는 건너뛴다
+  if(open_ && uRoom.y>.001 && p.y>fy-2.){
     float z=max(0.,p.y-fy); vec2 vp=vec2(540.,fy-780.);
     float k=(p.x-vp.x)/(p.y-vp.y); float pk=k*7.2+.5; float id=floor(pk); float fr=abs(fract(pk)-.5);
     float dep=900./(p.y-vp.y);
@@ -231,15 +236,19 @@ void main(){
     float fI=0.,amb=0.,lat=0.;
     float rev=uFaceB.x;
     vec2 fq=(p-uFaceA.xy)/uFaceA.z; float un=1.-rev;
-    float th=ns(p*.0021+.13).r*.62+length(fq*vec2(.9,.72))*.36;
-    float a=smoothstep(th-.02,th+.34,rev*1.42);
-    if(uFaceA.w>.001||uFaceB.y>.001){
-      vec2 wob=(ns(p*.0031).rg-.5)*un*70.+(n2.rg-.5)*un*26.;
+    // 온 얼굴이 옅은 담묵으로 먼저 앉고, 또렷함은 뒤따른다(이목구비만 뚫려 보이지 않게)
+    float th=textureLod(uNoise,p*.0011+.13,3.5).r*.34+length((fq-vec2(0.,-.25))*vec2(.9,.72))*.13;
+    float a=smoothstep(th-.12,th+.62,rev*1.12);
+    if(uFaceA.w>.001||uFaceB.z>.001||(uFaceB.y>.001&&uInkP.w<.5)){
+      vec2 wob=(ns(p*.0031).rg-.5)*un*26.+(n2.rg-.5)*un*10.;
       vec4 f=faceAt(p+wob,un*4.2+uFaceB.w);
       fI=f.r*uFaceA.w*a*(1.+.5*un); amb=f.g/.6*uFaceB.y; lat=f.a*uFaceB.z;
       fI*=.90+.24*(n2.g-.3);
     }
-    if(uVidB.x>.001) fI+=videoInk(p+(ns(p*.0031).rg-.5)*un*60.)*a;
+    if(uInkP.x>.001||(uInkP.w>.5&&uFaceB.y>.001)){
+      vec4 k=inkAt(p+(ns(p*.0031).rg-.5)*un*un*22.,un*5.6+uFaceB.w);
+      fI+=k.r*1.6*uInkP.x*a*(1.+.4*un)*(.88+.30*n2.g)*(1.-.25*fb.r); amb=stipple(p,k.g,1.)*uFaceB.y;
+    }
     // 스캔: 지난 자리는 한지 불이 꺼지고 빛 부조로 깨어난다
     float past=uScan.z*(1.-smoothstep(uScan.x-3.,uScan.x+3.,p.y));
     float dk=past;
@@ -289,7 +298,7 @@ void main(){
   }
 
   /* ── 렌즈 링·유리 ── */
-  if(uRing.x>.001){
+  if(uRing.x>.001 && dot(p-pc,p-pc)<(uRing.y+240.)*(uRing.y+240.)){
     vec2 q=p-pc; float r=length(q), R=uRing.y, a=atan(q.y,q.x); float x=r-R;
     if(x<0.){
       // 유리: 가장자리 어둠, 초승달 반사
@@ -314,8 +323,8 @@ void main(){
   }
 
   /* ── 8엽 조리개 ── */
-  if(uAp.y>.001){
-    vec2 q=p-pc; float r=length(q), R=uRing.y; 
+  if(uAp.y>.001 && dot(p-pc,p-pc)<(uRing.y+2.)*(uRing.y+2.)){
+    vec2 q=p-pc; float r=length(q), R=uRing.y;
     float op=uAp.x*R*1.16; float rot=uAp.z+(1.-uAp.x)*.9;
     float ds=-1e9; float id=0.; vec2 bn=vec2(0.);
     for(int i=0;i<8;i++){ float a=float(i)*.7853982+rot; vec2 n=vec2(cos(a),sin(a)); float v=dot(q,n)-op; if(v>ds){ ds=v; id=float(i); bn=n; } }
@@ -332,11 +341,12 @@ void main(){
   }
 
   /* ── 확대경 ── */
-  if(uMag.w>.001){
+  if(uMag.w>.001 && dot(p-uMag.xy,p-uMag.xy)<(uMag.z+200.)*(uMag.z+200.)){
     vec2 q=p-uMag.xy; float r=length(q), R=uMag.z, x=r-R, a=atan(q.y,q.x);
     if(x<0.){
       float k=r/R; float z=mix(uMagB.x,uMagB.x*.80,pow(k,4.)); vec2 s=uMag.xy+q/z;
-      vec4 f=faceAt(s,log2(max(1.,1.6/z))+uMagB.z*4.5);
+      vec4 f=faceAt(s,uMagB.z*2.4);
+      if(uInkP.w>.5){ vec4 i=inkAt(s,uMagB.z*2.4); float t=pow(i.g,1.35)*1.12; f.g=(t*.42+stipple(s,t,2.3)*.62)*.6; f.g*=1.-min(1.,i.r*1.6)*.55; }
       vec3 g=mix(vec3(.030,.021,.013),vec3(.008,.007,.006),k)+texture(uFiber,s/820.).r*vec3(.045,.028,.012);
       g+=amberCol(f.g/.6*uMagB.y)*1.05+vec3(.50,.68,.60)*f.a*.20;
       g*=1.-pow(k,5.)*.72;
@@ -420,9 +430,15 @@ void main(){
   float sz=(1.25+1.25*r2+2.2*blur*r1)*uB.w*mix(1.,.86,body);
   a*=mix(1.,.62,blur);
   vSoft=blur;
-  if(uD.w>.5){ gl_PointSize=mix(10.,22.,body)*uB.w; vC=vec4(0.,0.,0.,.42*step(-.1,n.z)*aM.w*smoothstep(.7,1.,g)); }
+  // 가림막(뒤가 비치지 않게)은 점 셋에 하나만, 대신 진하게
+  if(uD.w>.5){
+    float full=step(.9,aM.w); // 사라져 가는 아래쪽은 잘게, 나머지는 크게
+    gl_PointSize=mix(20.,mix(12.,25.,body),full)*uB.w; vC=vec4(0.,0.,0.,mix(.30*aM.w,mix(.62,.80,body)*step(fract(s*61.7),.36),full)*step(-.1,n.z)*smoothstep(.7,1.,g));
+    sc-=n.xy/max(.25,length(n.xy))*mix(6.,14.5,body)*smoothstep(.80,.15,n.z); // 윤곽 밖으로 비어져 나오지 않게 안으로 당긴다
+  }
   else { gl_PointSize=sz*(1.+fly*.5); vC=vec4(col*mix(vec3(1.),vec3(1.12,.98,.80),key*.7),min(1.9,a*2.05)*uC.w); }
   gl_Position=vec4(sc.x*uView2.x+uView2.z,-(sc.y*uView2.y+uView2.w),0.,1.);
+  if(vC.a<.003){ gl_Position=vec4(2.,2.,2.,1.); gl_PointSize=1.; }
 }`
 export const FS_POINT = `#version 300 es
 precision highp float; in vec4 vC; in float vSoft; out vec4 o;
@@ -449,6 +465,7 @@ void main(){
   }
   vC=vec4(c,a*uP.y); vK=bk; gl_PointSize=max(1.,sz*uP.x);
   gl_Position=vec4(p.x*uView2.x+uView2.z,-(p.y*uView2.y+uView2.w),0.,1.);
+  if(vC.a<.0012){ gl_Position=vec4(2.,2.,2.,1.); gl_PointSize=1.; }
 }`
 export const FS_DUST = `#version 300 es
 precision highp float; in vec4 vC; in float vK; out vec4 o;

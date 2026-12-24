@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# 묵광 키오스크 실행(Linux). 브라우저가 닫히면 다시 연다. 멈출 때: kiosk/stop.sh 또는 Ctrl+C
+set -u
+cd "$(dirname "$0")"
+PORT="${PORT:-4173}"
+STATE="${XDG_RUNTIME_DIR:-/tmp}/mukgwang-$PORT"
+# 운영자 설정이 담기는 브라우저 프로필은 멈춰도 남긴다
+PROFILE="${XDG_DATA_HOME:-$HOME/.local/share}/mukgwang/profile"
+mkdir -p "$STATE" "$PROFILE"; rm -f "$STATE/stop"; echo $$ > "$STATE/pid"
+ROOT=""; for d in app ../dist; do [ -f "$d/index.html" ] && ROOT="$d" && break; done
+[ -z "$ROOT" ] && { echo "앱 폴더가 없습니다. 먼저 npm run build 를 실행하세요."; exit 1; }
+BROWSER="${BROWSER_BIN:-}"
+if [ -z "$BROWSER" ]; then for b in google-chrome-stable google-chrome chromium chromium-browser microsoft-edge; do command -v "$b" >/dev/null && BROWSER="$b" && break; done; fi
+[ -z "$BROWSER" ] && { echo "Chrome 또는 Chromium을 찾지 못했습니다. BROWSER_BIN 으로 경로를 알려 주세요."; exit 1; }
+
+if command -v node >/dev/null; then node serve.mjs "$PORT" "$ROOT" & else
+  python3 - "$PORT" "$ROOT" <<'P' &
+import http.server, sys
+H = http.server.SimpleHTTPRequestHandler
+H.extensions_map.update({'.wasm': 'application/wasm', '.js': 'text/javascript', '.webp': 'image/webp', '.woff2': 'font/woff2'})
+http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), lambda *a: H(*a, directory=sys.argv[2])).serve_forever()
+P
+fi
+SERVER=$!; CHILD=""
+trap 'kill $SERVER ${CHILD:+$CHILD} 2>/dev/null; rm -rf "$STATE"; exit 0' INT TERM EXIT
+for _ in $(seq 40); do curl -fs -o /dev/null "http://127.0.0.1:$PORT/" && break; sleep 0.25; done
+kill -0 $SERVER 2>/dev/null || { echo "서버를 열지 못했습니다(포트 $PORT)."; exit 1; }
+# 화면 꺼짐 방지(X11일 때)
+command -v xset >/dev/null && [ -n "${DISPLAY:-}" ] && xset s off -dpms s noblank 2>/dev/null
+
+while [ ! -f "$STATE/stop" ]; do
+  "$BROWSER" --kiosk --user-data-dir="$PROFILE" --no-first-run --no-default-browser-check --noerrdialogs --disable-session-crashed-bubble \
+    --use-fake-ui-for-media-stream --autoplay-policy=no-user-gesture-required --disable-pinch --overscroll-history-navigation=0 \
+    --disable-features=Translate --password-store=basic --ignore-gpu-blocklist ${EXTRA_FLAGS:-} "http://localhost:$PORT/${QUERY:-}" &
+  CHILD=$!; wait $CHILD; CHILD=""
+  [ -f "$STATE/stop" ] || { echo "브라우저가 닫혀 3초 뒤 다시 엽니다."; sleep 3; }
+done

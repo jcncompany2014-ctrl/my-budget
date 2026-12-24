@@ -136,3 +136,23 @@ export function bakeBranch(): HTMLCanvasElement {
   o.x.putImageData(im, 0, 0)
   return o.c
 }
+
+/** 점묘 타일(256² · 32칸, 이어 붙음) — R 점 중심에서의 거리(1 중심 → 0), G 점마다 다른 난수. 어떤 배율로 확대해도 점이 또렷하다 */
+export function bakeStipple(S = 256, N = 32): ImageData {
+  const o = new ImageData(S, S), r = rng(19), c = S / N, P: { x: number; y: number; v: number }[] = []
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) P.push({ x: (i + 0.5 + (j % 2) * 0.5 + (r() - 0.5) * 0.6) * c, y: (j + 0.5 + (r() - 0.5) * 0.6) * c, v: r() })
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const ci = Math.floor(x / c), cj = Math.floor(y / c)
+    let b = 1e9, v = 0
+    for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) {
+      const q = P[((cj + dj + N) % N) * N + ((ci + di + N) % N)]
+      let dx = Math.abs(q.x - x - 0.5), dy = Math.abs(q.y - y - 0.5)
+      dx = Math.min(dx, S - dx % S); dy = Math.min(dy, S - dy % S)
+      const d = Math.hypot(dx % S, dy % S)
+      if (d < b) { b = d; v = q.v }
+    }
+    const k = (y * S + x) * 4
+    o.data[k] = Math.max(0, 1 - b / (c * 0.72)) * 255; o.data[k + 1] = v * 255; o.data[k + 3] = 255
+  }
+  return o
+}

@@ -363,6 +363,24 @@ export function bakeFace(): FaceTextures {
   return { feat, shade, dots }
 }
 
+/** 먹 초상용 자리표(UV 공간, 1/4 해상도) — R 이목구비(획을 살릴 곳) · G 살(비울 곳) · B 코·입 둘레 */
+export function bakeZone(tex: FaceTextures): ImageData {
+  const w = TW / 4, h = TH / 4, c = document.createElement('canvas'), k = (HW * TS) / 4
+  c.width = w; c.height = h
+  const x = c.getContext('2d', { willReadFrequently: true })!
+  const q = (ids: number[]) => at(ids).map((p) => ({ x: p.x / 4, y: p.y / 4 }))
+  const blob = (P: P2[], grow: number, blur: number) => { x.save(); x.filter = `blur(${blur * k}px)`; x.fillStyle = x.strokeStyle = '#fff'; x.lineJoin = 'round'; x.lineWidth = grow * k * 2; poly(x, P); x.fill(); x.stroke(); x.restore() }
+  for (const s of [0, 1]) {
+    blob([...q(IDX.browUp[s]), ...q(IDX.browLo[s]).reverse()], 0.035, 0.035)
+    blob([...q(IDX.lidUp[s]), ...q(IDX.lidLo[s]).reverse()], 0.05, 0.03)
+  }
+  blob([...q(IDX.lipUp), ...q(IDX.lipLo).reverse()], 0.03, 0.035)
+  blob(q([129, 98, 97, 2, 326, 327, 358, 4]), 0.02, 0.04)
+  const d = x.getImageData(0, 0, w, h).data, o = new ImageData(w, h)
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const a = (j * w + i) * 4; o.data[a] = d[a + 3]; o.data[a + 1] = tex.shade.data[(j * 4 * TW + i * 4) * 4 + 1]; o.data[a + 3] = 255 }
+  return o
+}
+
 /** 표준 메시 위 균일 표본(흉상 입자용): 삼각형·무게중심 */
 export function sampleSurface(pos: Float32Array, count: number, seed = 5) {
   const M = subMesh(), r = rng(seed), nT = M.tri.length / 3

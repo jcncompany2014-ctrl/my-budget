@@ -2,10 +2,11 @@
  * 묵광 월드 — 하나의 연속된 무대를 실시간으로 그린다.
  * 화면(React)은 상태값의 목표만 정하고(to), 월드는 그 사이를 이어 준다. 컷이 아니라 변형으로 이어지게 하는 핵심.
  */
-import { bakeBranch, bakeFiber, bakeLattice, bakeNoise } from './bake'
+import { bakeBranch, bakeFiber, bakeLattice, bakeNoise, bakeStipple } from './bake'
 import { BUST_STRIDE, buildBust, loadBody } from './bust'
-import { NEUTRAL_UNIT, bakeFace, subMesh, type FaceTextures } from './facekit'
+import { NEUTRAL_UNIT, bakeFace, bakeZone, subMesh, type FaceTextures } from './facekit'
 import { bindTex, freeTarget, params, program, target, texFrom, type GL, type Prog, type Target } from './gl'
+import { InkEngine, ROI, type InkSlot } from './ink'
 import { clamp, ease, lerp, rng, type Ease } from './math'
 import { FS_DOWN, FS_DUST, FS_FACE, FS_FINAL, FS_POINT, FS_SET, FS_UP, VS_DUST, VS_FACE, VS_FULL, VS_PEARL } from './shaders'
 
@@ -24,8 +25,8 @@ export const STATE = {
   fx: 540, fy: 790, fs: 250, ink: 0, rev: 0, amber: 0, lat: 0, fblur: 0, yaw: 0, pitch: 0, roll3: 0, persp: 0.07, mSx: 1, mTp: 0, mSy: 1,
   // 스캔
   scanY: -200, scan: 0, past: 0, echoY: -1000,
-  // 카메라 먹
-  video: 0,
+  // 먹 초상(카메라 또는 준비된 초상): 농도, 앞 그림 → 새 그림
+  video: 0, swap: 1,
   // 렌즈
   ring: 0, ringR: 390, tick: 0, glass: 0, apOpen: 1, ap: 0, apRot: 0,
   // 확대경
@@ -46,7 +47,11 @@ export type Patch = Partial<Record<Key, number>>
 interface Tween { k: Key; a: number; b: number; t0: number; d: number; e: Ease }
 interface Bloom { x: number; y: number; r: number; dens: number; t0: number; dur: number; seed: number; core: number; out: number; outDur: number }
 interface Ripple { x: number; y: number; t0: number; s: number }
-export interface VideoMap { ax: number; bx: number; cy: number; dy: number; mask: number; mx: number; my: number; expo: number }
+/** 논리 px → 영상 uv(u = ax·x + bx, v = cy·y + dy)와 밝기 맞춤 */
+export interface VideoMap { ax: number; bx: number; cy: number; dy: number; expo: number }
+
+/** 준비된 초상: 초상 영역으로 잘라 둔 투명 배경 그림과 얼굴 좌표 */
+export interface Portrait { image: HTMLImageElement; unit: Float32Array; expo: number }
 
 const EXT = [1.3, 1.65]
 const FT = [1248, 1584]
@@ -63,7 +68,7 @@ export class World {
   private bl: Bloom[] = []
   private rp: Ripple[] = []
   private P!: Record<'set' | 'face' | 'pearl' | 'dust' | 'down' | 'up' | 'final', Prog>
-  private T!: Record<'noise' | 'fiber' | 'lattice' | 'branch' | 'feat' | 'shade' | 'dots' | 'video', WebGLTexture>
+  private T!: Record<'noise' | 'fiber' | 'lattice' | 'branch' | 'feat' | 'shade' | 'dots' | 'stip' | 'video', WebGLTexture>
   private base: Target | null = null
   private ds: Target[] = []
   private us: Target[] = []
@@ -81,8 +86,14 @@ export class World {
   private nDust = 0
   private half = false
   tex!: FaceTextures
-  private video: HTMLVideoElement | HTMLCanvasElement | null = null
-  private vmap: VideoMap = { ax: 0, bx: 0, cy: 0, dy: 0, mask: 300, mx: 540, my: 790, expo: 1 }
+  private video: HTMLVideoElement | null = null
+  private vmap: VideoMap = { ax: 0, bx: 0, cy: 0, dy: 0, expo: 1 }
+  private engine!: InkEngine
+  /** 먹 그림 두 장(보이는 것·바로 앞의 것)과 실시간용 한 장 */
+  private ink: InkSlot | null = null
+  private inkPrev: InkSlot | null = null
+  private inkLive: InkSlot | null = null
+  private seenAt = -1
   private morphDir = 0
   private last = 0
   private ema = 16
@@ -98,7 +109,7 @@ export class World {
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.ok = false; this.onGl(false) })
-    canvas.addEventListener('webglcontextrestored', () => { this.base = null; this.ds = []; this.us = []; this.bustVao = null; this.bustB = null; this.init(); this.onGl(this.ok) })
+    canvas.addEventListener('webglcontextrestored', () => { this.base = null; this.ds = []; this.us = []; this.bustVao = null; this.bustB = null; this.ink = this.inkPrev = this.inkLive = null; this.init(); this.relive(); this.onGl(this.ok) })
     this.init()
   }
 
@@ -119,8 +130,9 @@ export class World {
     params(gl, gl.LINEAR, gl.CLAMP_TO_EDGE)
     this.T = {
       noise: texFrom(gl, bakeNoise(), gl.REPEAT), fiber: texFrom(gl, bakeFiber(), gl.REPEAT), lattice: texFrom(gl, bakeLattice()), branch: texFrom(gl, bakeBranch()),
-      feat: texFrom(gl, this.tex.feat), shade: texFrom(gl, this.tex.shade), dots: texFrom(gl, this.tex.dots), video: vid,
+      feat: texFrom(gl, this.tex.feat), shade: texFrom(gl, this.tex.shade), dots: texFrom(gl, this.tex.dots), stip: texFrom(gl, bakeStipple(), gl.REPEAT), video: vid,
     }
+    this.engine = new InkEngine(gl, this.T.noise, texFrom(gl, bakeZone(this.tex)))
     // 얼굴 메시
     const M = subMesh()
     this.pos ??= new Float32Array(M.n * 3)
@@ -164,7 +176,6 @@ export class World {
     gl.bindVertexArray(null)
     if (this.bustData) this.uploadBust(this.bustData)
     void loadBody().catch(() => {})
-    this.dirty = true
     this.ok = true
   }
 
@@ -197,46 +208,92 @@ export class World {
     gl.bindVertexArray(null)
     this.nBust = d.length / BUST_STRIDE
   }
+  /** 카메라를 잇거나 뗀다. 이어져 있는 동안 새 장면이 올 때마다 먹 초상을 다시 그린다 */
   setVideo(v: HTMLVideoElement | null, map?: VideoMap) {
-    this.still = null
-    if (!v && this.video && this.gl && !this.gl.isContextLost()) this.blankVideo()
+    if (this.video && !v && this.ok) { this.blankVideo(); this.engine.wipe([this.inkLive]) }
     this.video = v
+    this.seenAt = -1
+    if (v) this.photo = null
     if (map) this.vmap = map
   }
-  /** 채록: 지금 비친 한 장면을 이 자리의 얼굴에 묶는다. 이후 초상은 얼굴 위치(fx·fy·fs)를 따라다닌다 */
-  freeze() {
-    const v = this.video, s = this.s, m = this.vmap
-    if (!(v instanceof HTMLVideoElement) || !v.videoWidth) return false
-    const c = document.createElement('canvas')
-    c.width = v.videoWidth; c.height = v.videoHeight
-    c.getContext('2d')!.drawImage(v, 0, 0)
-    this.video = c
-    this.dirty = true
-    this.still = { au: m.ax * s.fs, bu: m.ax * s.fx + m.bx, cv: m.cy * s.fs, dv: m.cy * s.fy + m.dy, fs: s.fs, expo: m.expo }
+  /** 카메라 화면에서 사람만 남기는 마스크(0..255) */
+  setSeg(d: Uint8Array, w: number, h: number) { if (this.ok) this.engine.setSeg(d, w, h) }
+  private get mesh() { return { vao: this.faceVao, n: this.nIdx } }
+  private upload(src: TexImageSource) {
+    const gl = this.gl
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, this.T.video)
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    params(gl, gl.LINEAR, gl.CLAMP_TO_EDGE, gl.LINEAR_MIPMAP_LINEAR)
+  }
+  /** 지금 자리(fx·fy·fs)의 카메라 장면을 먹으로 그린다 */
+  private paintVideo(slot: InkSlot, roll = 0) {
+    const m = this.vmap, s = this.s, v = this.video!
+    this.upload(v)
+    this.engine.paint(slot, this.T.video, { ...m, x: s.fx, y: s.fy, s: s.fs, roll, dens: Math.abs(m.ax) * v.videoWidth }, false, this.mesh, 0.31)
+  }
+  /** 채록: 지금 비친 한 장면을 고운 먹 그림으로 남기고, 원본 사진은 그 자리에서 버린다. roll 만큼 고개를 바로 세운다 */
+  freeze(roll = 0) {
+    if (this.photo) return true
+    const v = this.video
+    if (!v || !v.videoWidth || !this.ok) return false
+    this.ink ??= this.engine.slot(false)
+    this.paintVideo(this.ink, roll)
+    this.video = null
+    this.blankVideo()
+    this.engine.wipe([this.inkLive])
+    this.photo = 'visitor'
+    this.set({ swap: 1 })
     return true
+  }
+  /** 준비된 초상(초상 영역으로 잘라 둔 투명 배경 그림)을 건다. 앞 그림은 물에 풀려 사라진다 */
+  hang(m: Portrait, dur = 0) {
+    this.setFace(m.unit)
+    this.hung = m
+    if (!this.ok) return
+    this.video = null
+    ;[this.ink, this.inkPrev] = [this.inkPrev, this.ink]
+    this.ink ??= this.engine.slot(false)
+    this.upload(m.image)
+    const [x0, y0, w, h] = ROI
+    this.engine.paint(this.ink, this.T.video, { ax: 1 / w, bx: -x0 / w, cy: 1 / h, dy: -y0 / h, x: 0, y: 0, s: 1, roll: 0, expo: m.expo, dens: m.image.naturalWidth / w }, true, this.mesh, 0.31)
+    this.blankVideo()
+    this.photo = 'model'
+    if (dur && this.inkPrev) { this.set({ swap: 0 }); this.to({ swap: 1 }, dur, ease.sine) } else this.set({ swap: 1 })
+  }
+  private hung: Portrait | null = null
+  /** 지금 걸린 초상: 방문자의 것 · 준비된 것 · 없음(메시로 그린다) */
+  photo: 'visitor' | 'model' | null = null
+  /** 그래픽이 되돌아왔을 때: 준비된 초상은 다시 걸고, 방문자의 것은 (원본을 이미 버렸으므로) 메시 초상으로 잇는다 */
+  private relive() {
+    if (!this.ok) return
+    if (this.photo === 'model' && this.hung) this.hang(this.hung)
+    else if (this.photo) { this.photo = null; this.set({ ink: Math.max(this.s.ink, this.s.video), video: 0 }) }
   }
   /** 방문자의 얼굴을 메모리와 그래픽 메모리에서 모두 지운다 */
   forget() {
-    this.still = null
+    this.photo = null
     this.video = null
     this.bustData = null
     this.nBust = 0
     if (!this.gl || this.gl.isContextLost()) return
     this.blankVideo()
+    this.engine.wipe([this.ink, this.inkPrev, this.inkLive])
     if (this.bustB) { this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.bustB); this.gl.bufferData(this.gl.ARRAY_BUFFER, 4, this.gl.STATIC_DRAW) }
     this.setFace(NEUTRAL_UNIT)
   }
   private blankVideo() {
     const gl = this.gl
+    if (!gl || gl.isContextLost()) return
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, this.T.video)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([200, 200, 200, 255]))
     gl.generateMipmap(gl.TEXTURE_2D)
   }
-  still: { au: number; bu: number; cv: number; dv: number; fs: number; expo: number } | null = null
-  private dirty = true
-  /** 초상 농도: 카메라 초상이 있으면 그것을, 없으면 메시 초상을 */
-  portrait(v: number, dur = 0.8, e: Ease = ease.sine, delay = 0) { this.to(this.still ? { video: v, ink: 0 } : { ink: v }, dur, e, delay) }
+  /** 초상 농도: 먹 초상이 있으면 그것을, 없으면 메시 초상을 */
+  portrait(v: number, dur = 0.8, e: Ease = ease.sine, delay = 0) { this.to(this.photo ? { video: v, ink: 0 } : { ink: v }, dur, e, delay) }
   /** 화면의 둥근 자리를 이미지로(판독서에 싣는 초상) */
   capture(x: number, y: number, r: number, size = 640): string {
     if (!this.ok) return ''
@@ -407,23 +464,17 @@ export class World {
     const c2 = [2 / (w * k), 2 / (h * k), -1 - (2 * vx) / (w * k), -1 - (2 * vy) / (h * k)] as const
 
     gl.disable(gl.BLEND)
-    const useFace = s.ink > 0.001 || s.amber > 0.001 || s.mag > 0.001
-    if (useFace) {
+    const pic = !!this.photo || !!this.video
+    if (s.ink > 0.001 || s.lat > 0.001 || s.mag > 0.001 || (!pic && s.amber > 0.001)) {
       this.drawFace(s.yaw, s.pitch, s.roll3, s.mSx, s.mTp, s.mSy)
-      gl.activeTexture(gl.TEXTURE0)
-      gl.bindTexture(gl.TEXTURE_2D, this.faceT.tex)
-      gl.generateMipmap(gl.TEXTURE_2D)
+      // 흐릴 때만 밉맵이 필요하다
+      if (s.rev < 1 || s.fblur > 0 || (s.mag > 0.001 && s.mfoc > 0)) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.faceT.tex); gl.generateMipmap(gl.TEXTURE_2D) }
     }
-    if (this.video && s.video > 0.001 && (!this.still || this.dirty)) {
-      this.dirty = false
-      const v = this.video
-      if (!(v instanceof HTMLVideoElement) || v.readyState >= 2) {
-        gl.activeTexture(gl.TEXTURE0)
-        gl.bindTexture(gl.TEXTURE_2D, T.video)
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, v)
-        gl.generateMipmap(gl.TEXTURE_2D)
-        params(gl, gl.LINEAR, gl.CLAMP_TO_EDGE, gl.LINEAR_MIPMAP_LINEAR)
-      }
+    const v = this.video
+    if (v && s.video > 0.001 && v.readyState >= 2 && v.currentTime !== this.seenAt) {
+      this.seenAt = v.currentTime
+      this.inkLive ??= this.engine.slot(true)
+      this.paintVideo(this.inkLive)
     }
 
     /* 무대 */
@@ -434,7 +485,9 @@ export class World {
     gl.useProgram(p.p)
     const f4 = (n: string, a: number, b: number, c: number, d: number) => gl.uniform4f(p.u(n), a, b, c, d)
     bindTex(gl, 0, T.noise, p.u('uNoise')); bindTex(gl, 1, T.fiber, p.u('uFiber')); bindTex(gl, 2, T.lattice, p.u('uLattice'))
-    bindTex(gl, 3, T.branch, p.u('uBranch')); bindTex(gl, 4, this.faceT.tex, p.u('uFace')); bindTex(gl, 5, T.video, p.u('uVideo'))
+    bindTex(gl, 3, T.branch, p.u('uBranch')); bindTex(gl, 4, this.faceT.tex, p.u('uFace')); 
+    const I = v ? this.inkLive : this.ink
+    bindTex(gl, 5, I?.t.tex ?? null, p.u('uInk')); bindTex(gl, 6, (this.inkPrev ?? I)?.t.tex ?? null, p.u('uInkB')); bindTex(gl, 7, T.stip, p.u('uStip'))
     f4('uView', vx, vy, k, h)
     gl.uniform1f(p.u('uT'), uT)
     gl.uniform2f(p.u('uExt'), EXT[0], EXT[1])
@@ -442,14 +495,7 @@ export class World {
     f4('uRoom', s.room, s.floor, s.pool, s.floorY); f4('uBeam', s.beam, s.beamW, s.beamX, s.beamDrop)
     f4('uFaceA', s.fx, s.fy, s.fs, s.ink); f4('uFaceB', s.rev, s.amber, s.lat, s.fblur)
     f4('uScan', s.scanY, s.scan, s.past, s.echoY)
-    const q0 = this.still
-    if (q0) {
-      const ax = q0.au / s.fs, cy2 = q0.cv / s.fs, ks = s.fs / q0.fs
-      f4('uVid', ax, q0.bu - ax * s.fx, cy2, q0.dv - cy2 * s.fy); f4('uVidB', s.video, q0.expo, s.fs * 1.62, 0); f4('uVidC', s.fx, s.fy - s.fs * 0.12, Math.max(0, Math.log2(1 / ks)), ks)
-    } else {
-      const m = this.vmap
-      f4('uVid', m.ax, m.bx, m.cy, m.dy); f4('uVidB', this.video ? s.video : 0, m.expo, m.mask, 0); f4('uVidC', m.mx, m.my, 0, 1)
-    }
+    f4('uInkP', I ? s.video : 0, v ? 1 : s.swap, s.yaw, pic && I ? 1 : 0); f4('uRoi', ...ROI)
     f4('uRing', s.ring, s.ringR, s.tick, s.glass); f4('uAp', s.apOpen, s.ap, s.apRot, 0)
     f4('uMag', s.mx, s.my, s.mr, s.mag); f4('uMagB', s.mzoom, s.mamb, s.mfoc, 0)
     f4('uRoll', s.roll, s.silk, 0, 0); f4('uSpark', s.sx, s.sy, s.sk, s.spark); f4('uSwal', s.swallow, s.swx, s.swy, 0)

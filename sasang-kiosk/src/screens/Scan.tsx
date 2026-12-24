@@ -3,10 +3,18 @@ import { Ghost, Head, Lamp, useLeave, useScene, world } from '../ui/stage'
 import { say, sound } from '../audio/sound'
 import { SHOWCASE, config } from '../config'
 import { LENS, cameraMessage, openCamera, openDemo, type Pose, type Tracker } from '../lib/tracker'
+import { MODELS } from '../lib/models'
 import { dropLandmarker, medianMetrics, type FaceMetrics } from '../lib/face'
 import { clamp, ease, lerp, smooth } from '../world/math'
 
-export interface ScanResult { metrics: FaceMetrics; unit: Float32Array; portrait: string }
+export interface ScanResult {
+  metrics: FaceMetrics
+  /** 여러 장면을 평균 낸 얼굴(흉상용) */
+  unit: Float32Array
+  /** 채록한 초상과 꼭 맞는 얼굴(확대경·격자용) */
+  pose: Float32Array
+  portrait: string
+}
 type Phase = 'open' | 'error' | 'search' | 'align' | 'lock' | 'scan' | 'measure' | 'done'
 const SCAN_S = 4.2
 
@@ -44,12 +52,12 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
     ;(demo ? Promise.resolve(openDemo()) : openCamera()).then((x) => {
       if (dead) { x.stop(); return }
       tr = x
-      if (x.video) w.setVideo(x.video, x.map)
+      if (x.video) { x.onMask = (d, a, b) => w.setSeg(d, a, b); w.setVideo(x.video, x.map) } else if (MODELS.m) w.hang(MODELS.m)
       // 조리개가 열린다
       sound.iris(true)
       w.to({ apOpen: 1 }, 1.7, ease.inOut, 0.15)
       w.to({ glow: 0.98 }, 1.4, ease.sine, 0.2)
-      w.to(x.demo ? { ink: 1 } : { video: 1 }, 1.2, ease.sine, 0.4)
+      w.to(x.video || w.photo ? { video: 1 } : { ink: 1 }, 1.2, ease.sine, 0.4)
       cue(1.5, () => { if (ph === 'open') { go('search'); say('렌즈 가운데에 얼굴을 맞춰 주세요.') } })
     }).catch((e: unknown) => {
       if (dead) return
@@ -77,6 +85,7 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
         pose = p
         w.setFace(p.unit)
         w.s.fx = p.x; w.s.fy = p.y; w.s.fs = p.s
+        if (tr.demo) w.s.yaw = w.photo ? p.yaw ?? 0 : 0
         lostFor = 0
       } else lostFor += dt
       const q = p?.quality
@@ -114,16 +123,19 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
             for (let i = 0; i < unit.length; i++) unit[i] = sum[i] / Math.max(1, nSum)
             frontal(unit)
             relax(unit)
-            // 셔터: 빛이 한 번 번지고, 한지 위에 채록된 먹 초상만 남는다
+            const still0 = pose, facing = new Float32Array(still0?.unit ?? unit)
+            frontal(facing)
+            // 셔터: 빛이 한 번 번지고, 한지 위에 채록된 먹 초상만 남는다(사진은 이때 버려진다)
             sound.shutter()
             w.set({ expo: 1.9 }); w.to({ expo: 1 }, 0.9, ease.out)
-            const still = w.freeze()
+            w.setFace(facing)
+            const still = w.freeze(still0?.roll ?? 0)
             tr?.stop()
             if (!still) w.setFace(unit)
             w.set({ past: 0, amber: 0, lat: 0, rev: 0.3, video: still ? 1 : 0, ink: still ? 0 : 1 })
             w.to({ rev: 1 }, 1.5, ease.sine); w.to({ tick: 0, zoom: 1 }, 1.4, ease.inOut)
-            w.to({ persp: still ? 0 : 0.07, fx: 540, fy: still ? 815 : 800, fs: 236 }, 1.2, ease.inOut)
-            setResult({ metrics, unit, portrait: '' })
+            w.to({ persp: still ? 0 : 0.07, yaw: 0, fx: 540, fy: still ? 812 : 800, fs: still ? 206 : 236 }, 1.2, ease.inOut)
+            setResult({ metrics, unit, pose: still ? facing : unit, portrait: '' })
             go('done')
             say('형상을 담았습니다.')
           })
@@ -140,7 +152,7 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
       overlay(over.current, pose, ph, scanned, t - t0)
     }
     w.ticks.add(tick)
-    return () => { dead = true; w.ticks.delete(tick); cancels.forEach((c) => c()); tr?.stop(); if (!w.still) w.setVideo(null); w.to({ scan: 0, past: 0, amber: 0, lat: 0, tick: 0 }, 0.3); overlay(cv, null, 'open', 0, 0) }
+    return () => { dead = true; w.ticks.delete(tick); cancels.forEach((c) => c()); tr?.stop(); if (!w.photo) w.setVideo(null); w.to({ scan: 0, past: 0, amber: 0, lat: 0, tick: 0 }, 0.3); overlay(cv, null, 'open', 0, 0) }
   }, [tryN, demo, busy])
 
   const next = () => result && (sound.paper(), leave(1.2, () => onNext(result), () => {
@@ -149,7 +161,7 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
     world.lampsOff(0.4)
     world.to({ ring: 0, glass: 0 }, 0.7)
     world.to({ px: 540, py: 404, pw: 124, ph: 152, pr: 3 }, 1.25, ease.inOut, 0.1)
-    world.to({ fx: 540, fy: 408, fs: world.still ? 66 : 74 }, 1.25, ease.inOut, 0.1)
+    world.to({ fx: 540, fy: world.photo ? 402 : 408, fs: world.photo ? 62 : 74 }, 1.25, ease.inOut, 0.1)
     world.to({ silk: 1, roll: 1 }, 0.7, ease.sine, 0.6)
     world.to({ beam: 0.7, beamDrop: 0.07, beamW: 0.16, floor: 0, glow: 0.92 }, 1.2)
   }))
