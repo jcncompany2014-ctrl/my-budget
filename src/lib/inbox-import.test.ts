@@ -491,7 +491,7 @@ describe('planImport — cards link themselves', () => {
   it('files what is not a payment as skipped, with the reason', () => {
     const plan = planImport(
       [
-        item('[KB]11/08 14:23 123***456 입금 500,000 잔액 3,613,881 홍길동', at(24)),
+        item('홍길동님이 500,000원을 보냈어요', at(24)),
         item('[현대카드] 홍*동님 10월 이용금액 1,234,567원', at(25)),
         item('[신한카드] 홍*동님 승인 내역을 확인해 주세요', at(26)),
       ],

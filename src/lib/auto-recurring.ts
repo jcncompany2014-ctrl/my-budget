@@ -230,8 +230,8 @@ export function ensureAutoRecurring() {
     const bankRecord = (t: Transaction) => {
       if (accById.get(t.acc)?.type === 'card') return false;
       if (isHistoryOnly(t)) return true;
-      if (t.source !== 'notification') return false;
       if (t.noticeSender === 'bank') return true;
+      if (t.source !== 'notification') return false;
       bankNotices ??= bankNoticeRows();
       return bankNotices.has(t.id);
     };

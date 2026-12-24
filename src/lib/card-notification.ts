@@ -209,6 +209,22 @@ export function namesIssuer(text: string): boolean {
   return ISSUER_NAME_RE.test(text) || BRANDS.some(([re]) => re.test(text));
 }
 
+const BANK_NAMES =
+  /(국민|신한|우리|하나|농협|기업|카카오|토스|케이|K|제일|수협|씨티|대구|iM|부산|경남|광주|전북|제주)\s?(?:은행|뱅크)|우체국|새마을\s?금고|신협/i;
+
+/** The bank or card company a statement file names in its opening lines. */
+export function issuerOf(text: string, kind: 'card' | 'bank'): string | undefined {
+  if (kind === 'card') {
+    for (const m of text.matchAll(ISSUER_RE)) {
+      if (m[2]) return ISSUER_WORDS.find(([w]) => new RegExp(`^${w}$`).test(m[1]))?.[1];
+    }
+    return undefined;
+  }
+  const said = BANK_NAMES.exec(text)?.[0].replace(/\s/g, '');
+  if (!said) return undefined;
+  return BANK_TAGS.find(([re]) => re.test(said))?.[1];
+}
+
 /** What kind of sender an issuer name is — a card company, a bank, or a pay app. */
 export function issuerKind(issuer: string): 'card' | 'bank' | 'pay' {
   if (PAY_BRANDS.has(issuer)) return 'pay';

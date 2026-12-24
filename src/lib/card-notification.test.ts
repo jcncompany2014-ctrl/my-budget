@@ -209,7 +209,7 @@ describe('parseCardNotification — a bank’s own notice', () => {
     expect(r.ok ? 'ok' : r.reason).toBe('transfer');
   });
 
-  it('a card company’s tag is not a bank, and deposits stay transfers', () => {
+  it('a card company’s tag is not a bank, and 입금 is money in', () => {
     const r = parseCardNotification(
       '[신한카드] 신한카드(1234)승인 4,500원 11/08 14:23 이디야',
       NOW,
@@ -217,7 +217,7 @@ describe('parseCardNotification — a bank’s own notice', () => {
     expect(r.ok && r.notice).toMatchObject({ issuer: '신한카드', last4: '1234' });
     expect(r.ok && r.notice.sender).toBeUndefined();
     const dep = parseCardNotification('[KB]11/08 14:23 123***456 입금 500,000 잔액 3,613,881', NOW);
-    expect(dep.ok ? 'ok' : dep.reason).toBe('transfer');
+    expect(dep.ok && dep.notice).toMatchObject({ kind: 'deposit', amount: 500_000, last4: '456' });
   });
 });
 
@@ -406,7 +406,7 @@ describe('parseCardNotification — foreign, cancel, rejects', () => {
     expect(reason('[KB국민카드] 홍*동님 12월 결제예정금액 1,234,567원')).toBe('notice');
     expect(reason('[현대카드] 홍*동님 10월 이용금액 1,234,567원')).toBe('notice');
     expect(reason('홍길동님에게 50,000원을 보냈어요')).toBe('transfer');
-    expect(reason('[KB]11/17 16:04 123***456 입금 500,000 잔액 3,613,881 홍길동')).toBe('transfer');
+    expect(reason('홍길동님이 50,000원을 입금했어요')).toBe('transfer');
     expect(reason('[신한카드] 홍*동님, 오늘 하루도 좋은 하루 보내세요')).toBe('no-amount');
   });
 });

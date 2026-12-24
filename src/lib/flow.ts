@@ -26,7 +26,7 @@ type Row = Pick<Transaction, 'amount' | 'cat' | 'scope' | 'splits' | 'transferPa
 const NONE: Flow = Object.freeze({ spend: 0, income: 0, parts: [] }) as Flow;
 
 /** A personal category money is spent under: a plus there is money back. */
-const isPersonalSpending = (cat: string) => {
+export const isPersonalSpending = (cat: string) => {
   const c = CATEGORIES[cat];
   return !!c && c.scope === 'personal' && c.kind !== 'income' && isSpendingCategory(cat);
 };

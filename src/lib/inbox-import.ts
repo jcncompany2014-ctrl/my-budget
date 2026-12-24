@@ -20,6 +20,7 @@ import {
   isBorrowed,
   isMyName,
   isScheduledMove,
+  type MoveContext,
   moveCategory,
   myAccountsNamed,
   owedBy,
@@ -230,7 +231,7 @@ const ISSUER_KEYWORDS: Record<string, string[]> = {
   MG새마을금고: ['새마을', 'MG'],
 };
 
-function issuerKeywords(issuer: string): string[] {
+export function issuerKeywords(issuer: string): string[] {
   return ISSUER_KEYWORDS[issuer] ?? [issuer.replace(/카드|은행|뱅크$/g, '') || issuer];
 }
 
@@ -243,7 +244,7 @@ function digitsMatch(a: string, b: string): boolean {
 }
 
 /** The digits both numbers end in agree — a bank prints only the tail of an account number. */
-function tailMatch(a: string, b: string): boolean {
+export function tailMatch(a: string, b: string): boolean {
   const x = a.replace(/\D/g, '');
   const y = b.replace(/\D/g, '');
   const n = Math.min(x.length, y.length);
@@ -575,13 +576,13 @@ export function billPatch(a: Account, bill: CardBill, at: string): Partial<Accou
   return patch;
 }
 
-function categoryInScope(cat: string, scope: Scope, custom: CustomCategory[]): boolean {
+function categoryInScope(cat: string, scope: Scope, custom: readonly CustomCategory[]): boolean {
   const scopeOf = CATEGORIES[cat]?.scope ?? custom.find((c) => c.id === cat)?.scope;
   return scopeOf === scope;
 }
 
 /** A card charge is money out: this ledger's rules and history for spending, else 기타. */
-export function resolveCategory(merchant: string, scope: Scope, ctx: ImportContext): string {
+export function resolveCategory(merchant: string, scope: Scope, ctx: MoveContext): string {
   const usable = (cat: string) =>
     categoryInScope(cat, scope, ctx.customCategories) &&
     !isTransferCategory(cat) &&
@@ -1040,7 +1041,9 @@ export function planImport(
     };
 
     /** What a bank's own line names is me or an account of mine: the money only moved. */
-    const mine = noticeNamesShop(n) ? myAccountsNamed(n.merchant, account, accounts) : [];
+    const mine = (noticeNamesShop(n) ? myAccountsNamed(n.merchant, account, accounts) : []).filter(
+      (a) => a.type !== 'card' || n.kind !== 'deposit',
+    ); // a card company paying in is a 정산
     const ownMove = mine.length > 0 || isMyName(n.merchant, ctx.me);
     /** `row` is the bank's word on a move between two of my accounts: it says so, or its name does. */
     const saysOwn = (t: Transaction) => {
