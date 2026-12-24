@@ -6,6 +6,7 @@ import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import CardSection from '@/components/ui/CardSection';
 import DecimalInput from '@/components/ui/DecimalInput';
+import Switch from '@/components/ui/Switch';
 import type { BusinessProfile } from '@/lib/business-profile';
 import { useBusinessProfile } from '@/lib/business-profile';
 
@@ -142,19 +143,5 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       </label>
       {children}
     </div>
-  );
-}
-
-function Switch({ on }: { on: boolean }) {
-  return (
-    <span
-      className="relative inline-flex h-6 w-11 items-center rounded-full transition-colors"
-      style={{ background: on ? 'var(--color-primary)' : 'var(--color-gray-300)' }}
-    >
-      <span
-        className="absolute h-5 w-5 rounded-full bg-white shadow transition-transform"
-        style={{ transform: on ? 'translateX(22px)' : 'translateX(2px)' }}
-      />
-    </span>
   );
 }

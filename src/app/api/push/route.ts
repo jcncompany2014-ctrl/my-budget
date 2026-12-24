@@ -1,7 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { type AlertDay, cleanPlan } from '@/lib/alert-day';
 import { boxIdForKey, isValidInboxKey } from '@/lib/server/inbox-store';
-import { type PushStore, pushStore } from '@/lib/server/push-store';
+import { type PushStore, pushStore, seoulDay } from '@/lib/server/push-store';
 import { isPushTarget, sendPush, type VapidKeys, vapidKeys } from '@/lib/server/web-push';
 
 /**
@@ -76,6 +76,7 @@ export async function PUT(req: NextRequest) {
       v: 1,
       devices: [mine, ...others].slice(0, MAX_DEVICES),
       plan,
+      planDay: seoulDay(new Date()),
       sentDay: old?.sentDay,
     });
   } catch {

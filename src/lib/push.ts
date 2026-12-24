@@ -80,6 +80,10 @@ export function currentPlan(now = new Date()): AlertDay[] {
   });
 }
 
+/** The day is part of it: opening the app is what makes the plan current, changed or not. */
+const sentText = (endpoint: string, plan: AlertDay[]) =>
+  JSON.stringify([endpoint, todayKey(), plan]);
+
 const targetOf = (sub: PushSubscription) => {
   const j = sub.toJSON();
   return { endpoint: sub.endpoint, p256dh: j.keys?.p256dh ?? '', auth: j.keys?.auth ?? '' };
@@ -133,7 +137,7 @@ export async function turnPushOn(): Promise<PushTurnOn> {
       await sub.unsubscribe().catch(() => false);
       return 'failed';
     }
-    write({ on: true, key, sent: JSON.stringify([target.endpoint, plan]), next });
+    write({ on: true, key, sent: sentText(target.endpoint, plan), next });
     return 'on';
   } catch {
     return 'failed';
@@ -173,7 +177,7 @@ export async function syncPush(): Promise<void> {
     }
     const target = targetOf(sub);
     const plan = currentPlan();
-    const text = JSON.stringify([target.endpoint, plan]);
+    const text = sentText(target.endpoint, plan);
     if (text !== st.sent || key !== st.key) {
       const r = await put(key, { device: deviceId(key), target, plan });
       if (!r.ok) {

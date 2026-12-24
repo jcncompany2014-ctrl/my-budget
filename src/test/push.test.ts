@@ -233,6 +233,26 @@ describe('/api/push and the morning run', () => {
     expect((await (await run()).json()).sent).toBe(1);
   });
 
+  it('says which day it knows once the app has not been opened for three days', async () => {
+    at('2026-12-26T00:00:20Z');
+    await save();
+    at('2026-12-28T00:00:20Z');
+    await run();
+    expect(lastMessage().body).toBeUndefined();
+    at('2026-12-25T00:00:20Z');
+    await pushStore()?.remove(await boxIdForKey(KEY));
+    await save();
+    at('2026-12-28T00:00:20Z');
+    await run();
+    expect(lastMessage().body).toBe('12/25 기록 기준');
+    // After what the notice says of itself.
+    at('2026-12-20T00:00:20Z');
+    await save();
+    at('2026-12-26T00:00:20Z');
+    await run();
+    expect(lastMessage().body).toBe('월세 50만 · 12/20 기록 기준');
+  });
+
   it('a notice that did not get through is tried again by a second run', async () => {
     await save();
     fetched.mockResolvedValueOnce(new Response(null, { status: 500 }));

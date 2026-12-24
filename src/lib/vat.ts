@@ -70,6 +70,26 @@ export function deemedInput(sales: number, raw: number): { base: number; tax: nu
   return { base, tax: Math.round(base * DEEMED_INPUT_RATE) };
 }
 
+/**
+ * 신용카드매출전표 등 발행세액공제 (부가가치세법 제46조, 시행령 제88조): a share of
+ * what customers paid by card, 결제대행 or through a 오픈마켓, VAT included.
+ * 현금영수증 sales count too, but the ledger does not tell them from other
+ * cash, so they are left out. Only for a business that sells mainly to
+ * consumers (소매업 …), which the 업종 decides: it is a switch, off until set.
+ * https://www.law.go.kr/법령/부가가치세법/제46조
+ */
+export const CARD_CREDIT_CATS: ReadonlySet<string> = new Set([
+  'biz_sales_sub',
+  'biz_sales_card',
+  'biz_sales_market',
+  'biz_sales_app',
+]);
+/** Its rate and yearly 한도: 1.3% and 1,000만 through 2027, 1% and 500만 after. */
+export const cardCreditRule = (year: number) =>
+  year <= 2027 ? { percent: 1.3, cap: 10_000_000 } : { percent: 1, cap: 5_000_000 };
+/** None when last year's 공급가액 was above this. */
+export const CARD_CREDIT_SALES_MAX = 1_000_000_000;
+
 /** 예정고지 is not sent when half the last period's tax is under this. */
 export const VAT_NOTICE_MIN = 500_000;
 
@@ -182,6 +202,8 @@ export function upcomingVatPeriod(today: Date, taxpayer: TaxpayerType = 'general
 export type VatMonth = {
   /** 매출 (공급대가), signed — a refunded sale lowers it. */
   sales: number;
+  /** Paid by card or through a 마켓, inside `sales`. */
+  card: number;
   /**
    * 공제 대상 매입 (공급대가), signed — a refund lowers it. 원재료 included; a
    * charge in a foreign currency is not (no 세금계산서, no Korean VAT in it).
@@ -219,12 +241,13 @@ export function vatByMonth(tx: readonly Transaction[]): Map<string, VatMonth> {
         const key = localDayKey(t.date).slice(0, 7);
         m = out.get(key);
         if (!m) {
-          m = { sales: 0, purchases: 0, raw: 0, capex: 0, capexRows: 0, paid: 0 };
+          m = { sales: 0, card: 0, purchases: 0, raw: 0, capex: 0, capexRows: 0, paid: 0 };
           out.set(key, m);
         }
       }
       if (output) {
         m.sales += part.amount;
+        if (CARD_CREDIT_CATS.has(part.cat)) m.card += part.amount;
         continue;
       }
       if (payment) {
@@ -259,7 +282,11 @@ export type VatEstimate = {
   output: number;
   /** 매입세액 (간이: 매입 × 0.5%). */
   input: number;
-  /** output − input − deemed, signed (간이: never below 0). */
+  /** Sales paid by card or through a 마켓. */
+  card: number;
+  /** 카드매출 세액공제, when it is switched on. It lowers the tax to 0 and no further. */
+  cardCredit: number;
+  /** output − input − deemed − cardCredit, signed (간이: never below 0). */
   net: number;
   /** 예정고지로 이미 낸 돈: the amount typed in, else 부가세 paid in vatNoticeMonths. */
   prepaid: number;
@@ -308,13 +335,36 @@ export const vatReturnMonths = (period: VatPeriod): string[] =>
 export const vatPaidIn = (months: ReadonlyMap<string, VatMonth>, keys: readonly string[]) =>
   keys.reduce((s, k) => s + (months.get(k)?.paid ?? 0), 0);
 
+export type VatOptions = {
+  taxpayer?: TaxpayerType;
+  /** 예정고지 paid, as typed in. */
+  prepaid?: number;
+  /** 카드매출 세액공제 applies to this business. */
+  cardCredit?: boolean;
+};
+
+/** What is left of the year's 카드매출 세액공제 for `period`: 2기 gets what 1기 did not use. */
+function cardCreditRoom(
+  months: ReadonlyMap<string, VatMonth>,
+  period: VatPeriod,
+  opts: VatOptions,
+): number {
+  let before = 0;
+  for (let m = 0; m < 12; m++) before += months.get(ym(period.year - 1, m))?.sales ?? 0;
+  if (before - vatOf(before) > CARD_CREDIT_SALES_MAX) return 0;
+  const { cap } = cardCreditRule(period.year);
+  if (period.half !== 2) return cap;
+  return cap - estimateVat(months, shiftVatPeriod(period, -1), opts).cardCredit;
+}
+
 /** The return for `period` from the month bases. */
 export function estimateVat(
   months: ReadonlyMap<string, VatMonth>,
   period: VatPeriod,
-  opts: { taxpayer?: TaxpayerType; prepaid?: number } = {},
+  opts: VatOptions = {},
 ): VatEstimate {
   let sales = 0;
+  let card = 0;
   let purchases = 0;
   let raw = 0;
   let capex = 0;
@@ -323,6 +373,7 @@ export function estimateVat(
     const m = months.get(key);
     if (!m) continue;
     sales += m.sales;
+    card += m.card;
     purchases += m.purchases;
     raw += m.raw;
     capex += m.capex;
@@ -355,6 +406,12 @@ export function estimateVat(
     ({ base: deemedBase, tax: deemed } = deemedInput(sales, raw));
     net = output - input - deemed;
   }
+  let cardCredit = 0;
+  if (opts.cardCredit && net > 0 && card > 0) {
+    const full = Math.round((card * cardCreditRule(period.year).percent) / 100);
+    cardCredit = Math.max(0, Math.min(full, net, cardCreditRoom(months, period, opts)));
+    net -= cardCredit;
+  }
   return {
     simplified,
     sales,
@@ -364,6 +421,8 @@ export function estimateVat(
     deemed,
     output,
     input,
+    card,
+    cardCredit,
     net,
     prepaid,
     payable: net - prepaid,
@@ -382,9 +441,10 @@ export function vatNoticeFor(
   months: ReadonlyMap<string, VatMonth>,
   period: VatPeriod,
   taxpayer: TaxpayerType = 'general',
+  cardCredit = false,
 ): number {
   if (taxpayer === 'simplified' || period.half === null) return 0;
-  const prev = estimateVat(months, shiftVatPeriod(period, -1), { taxpayer });
+  const prev = estimateVat(months, shiftVatPeriod(period, -1), { taxpayer, cardCredit });
   const half = Math.floor(Math.max(0, prev.net) / 2);
   return half >= VAT_NOTICE_MIN ? half : 0;
 }
@@ -438,7 +498,7 @@ export function earlyRefund(
 export function vatFromRows(
   rows: readonly Transaction[],
   period: VatPeriod,
-  opts: { taxpayer?: TaxpayerType; prepaid?: number } = {},
+  opts: VatOptions = {},
 ): VatEstimate {
   return estimateVat(vatByMonth(rows), period, opts);
 }

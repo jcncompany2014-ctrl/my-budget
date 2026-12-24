@@ -14,6 +14,7 @@ import {
   VAT_OUTPUT_CATS,
   vatByMonth,
   vatFromRows,
+  vatNoticeFor,
   vatPeriod,
   vatPeriodOf,
 } from '@/lib/vat';
@@ -217,5 +218,73 @@ describe('세무 일정', () => {
     const list = taxCalendar(new Date(2026, 11, 9), { taxpayer: 'simplified' });
     expect(list.some((d) => d.id === 'vat-simple')).toBe(true);
     expect(list.some((d) => d.id === 'vat-1' || d.id === 'vat-2')).toBe(false);
+  });
+});
+
+describe('카드매출 세액공제', () => {
+  const first = vatPeriod(2026, 1);
+  const second = vatPeriod(2026, 2);
+  const inMonth = (m: number, y = 2026) => ({ date: new Date(y, m, 10, 12).toISOString() });
+  const on = { cardCredit: true };
+
+  it('takes 1.3% of card and market sales off the tax, only when switched on', () => {
+    const rows = [
+      row('biz_sales_sub', 11_000_000),
+      row('biz_sales_card', -1_000_000), // a refunded order
+      row('biz_sales_market', 1_000_000),
+      row('biz_sales_xfer', 11_000_000), // by transfer: not a card sale
+    ];
+    expect(vatFromRows(rows, second)).toMatchObject({ cardCredit: 0, net: 2_000_000 });
+    expect(vatFromRows(rows, second, on)).toMatchObject({
+      card: 11_000_000,
+      cardCredit: 143_000,
+      net: 1_857_000,
+      payable: 1_857_000,
+    });
+  });
+
+  it('never turns the tax into a refund', () => {
+    const small = [row('biz_sales_card', 11_000_000), row('biz_packaging', -10_450_000)];
+    expect(vatFromRows(small, second, on)).toMatchObject({ cardCredit: 50_000, net: 0 });
+    const refund = [row('biz_sales_card', 1_100_000), row('biz_capex', -7_700_000)];
+    expect(vatFromRows(refund, second, on)).toMatchObject({ cardCredit: 0, net: -600_000 });
+  });
+
+  it('stops at 1,000만 a year: 2기 gets what 1기 left', () => {
+    const rows = [
+      row('biz_sales_card', 600_000_000, inMonth(2)),
+      row('biz_sales_card', 400_000_000, inMonth(9)),
+    ];
+    expect(vatFromRows(rows, first, on).cardCredit).toBe(7_800_000);
+    expect(vatFromRows(rows, second, on).cardCredit).toBe(2_200_000);
+  });
+
+  it('is gone after a year above 10억, and smaller from 2028', () => {
+    const big = [
+      row('biz_sales_xfer', 1_200_000_000, inMonth(3, 2025)),
+      row('biz_sales_card', 11_000_000),
+    ];
+    expect(vatFromRows(big, second, on).cardCredit).toBe(0);
+    const later = [row('biz_sales_card', 11_000_000, inMonth(9, 2028))];
+    expect(vatFromRows(later, vatPeriod(2028, 2), on).cardCredit).toBe(110_000);
+  });
+
+  it('간이: off the year’s tax, and nothing to take off when exempt', () => {
+    const year = vatPeriod(2026, null);
+    const opts = { taxpayer: 'simplified' as const, cardCredit: true };
+    expect(vatFromRows([row('biz_sales_card', 60_000_000)], year, opts)).toMatchObject({
+      cardCredit: 780_000,
+      net: 420_000,
+    });
+    expect(vatFromRows([row('biz_sales_card', 40_000_000)], year, opts)).toMatchObject({
+      cardCredit: 0,
+      net: 0,
+    });
+  });
+
+  it('lowers the 예정고지 that follows', () => {
+    const months = vatByMonth([row('biz_sales_card', 44_000_000, inMonth(2))]);
+    expect(vatNoticeFor(months, second)).toBe(2_000_000);
+    expect(vatNoticeFor(months, second, 'general', true)).toBe(1_714_000);
   });
 });

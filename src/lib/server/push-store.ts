@@ -15,9 +15,15 @@ export type PushRecord = {
   v: 1;
   devices: PushDevice[];
   plan: AlertDay[];
+  /** The day the app last sent it ('YYYY-MM-DD'): the ledger the plan was read from. */
+  planDay?: string;
   /** The last day that was sent ('YYYY-MM-DD'): a run repeated that day sends nothing. */
   sentDay?: string;
 };
+
+/** 'YYYY-MM-DD' in Seoul, wherever the server is. */
+export const seoulDay = (now: Date) =>
+  new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
 
 export type PushStore = {
   read(box: string): Promise<PushRecord | null>;

@@ -70,6 +70,7 @@ export function useBusinessForecast(horizonDays = 60): {
         buffer,
         taxpayer,
         vatPrepaid: profile.vatPrepaid,
+        vatCardCredit: profile.vatCardCredit,
         usdKrw,
         payroll: { profile, employees },
       }),
@@ -225,6 +226,7 @@ function BusinessMoneyCard() {
     const est = estimateVat(vatByMonth(tx), period, {
       taxpayer,
       prepaid: vatPrepaidFor(profile, period.key),
+      cardCredit: profile.vatCardCredit,
     });
     return { period, ...vatText(period, est) };
   }, [tx, taxpayer, profile, day]);

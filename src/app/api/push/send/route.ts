@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import type { NextRequest } from 'next/server';
-import { pushStore } from '@/lib/server/push-store';
+import { pushStore, seoulDay } from '@/lib/server/push-store';
 import { sendPush, vapidKeys } from '@/lib/server/web-push';
 
 /**
@@ -24,8 +24,15 @@ function allowed(req: NextRequest): boolean {
   return want.length === got.length && timingSafeEqual(want, got);
 }
 
-/** 'YYYY-MM-DD' in Seoul, wherever the server is. */
-const seoulDay = (now: Date) => new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
+/** From this many days without the app opened, a notice says which day it knows. */
+const STALE_DAYS = 3;
+
+/** ' · 12/20 기록 기준' once the plan is old: money has moved that the app never saw. */
+function asOf(planDay: string | undefined, today: string): string | null {
+  if (!planDay || Date.parse(today) - Date.parse(planDay) < STALE_DAYS * 86_400_000) return null;
+  const [, month, day] = planDay.split('-').map(Number);
+  return `${month}/${day} 기록 기준`;
+}
 
 export async function GET(req: NextRequest) {
   if (!allowed(req)) return json({ error: 'unauthorized' }, 401);
@@ -44,7 +51,7 @@ export async function GET(req: NextRequest) {
       if (!alert) continue;
       const message = JSON.stringify({
         title: alert.title,
-        body: alert.body,
+        body: [alert.body, asOf(record.planDay, today)].filter(Boolean).join(' · ') || undefined,
         href: alert.href,
         tag: today,
       });

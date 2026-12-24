@@ -7,6 +7,7 @@ import { useToast } from '@/components/Toast';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Hero from '@/components/ui/Hero';
 import Pill from '@/components/ui/Pill';
+import Switch from '@/components/ui/Switch';
 import WonInput from '@/components/ui/WonInput';
 import { useBusinessProfile, vatPrepaidFor } from '@/lib/business-profile';
 import { todayKey } from '@/lib/dates';
@@ -14,6 +15,7 @@ import { fmt } from '@/lib/format';
 import { useAllTransactions } from '@/lib/storage';
 import { TAXPAYER_LABEL, type TaxpayerType, useTaxpayerType } from '@/lib/taxpayer';
 import {
+  cardCreditRule,
   dDay,
   earlyRefund,
   estimateVat,
@@ -52,11 +54,13 @@ export default function VatPanel() {
     [taxpayer, offset, day],
   );
   const prepaid = vatPrepaidFor(profile, period.key);
+  const cardCredit = !!profile.vatCardCredit;
+  const { percent } = cardCreditRule(period.year);
   // 일반과세자 get a 예정고지 (4/25 · 10/25), 간이과세자 a 예정부과 (7/25).
   const noticeWord = taxpayer === 'simplified' ? '예정부과' : '예정고지';
   const est = useMemo(
-    () => estimateVat(vatByMonth(tx), period, { taxpayer, prepaid }),
-    [tx, period, taxpayer, prepaid],
+    () => estimateVat(vatByMonth(tx), period, { taxpayer, prepaid, cardCredit }),
+    [tx, period, taxpayer, prepaid, cardCredit],
   );
 
   // 설비 whose 부가세 can still be claimed before the return.
@@ -193,6 +197,7 @@ export default function VatPanel() {
               <Row label="의제매입세액 (4/104)" value={est.deemed} />
             </>
           )}
+          {cardCredit && <Row label={`카드매출 세액공제 (${percent}%)`} value={est.cardCredit} />}
           <div
             className="flex items-center justify-between gap-3 px-4 py-2.5"
             style={{ borderBottom: '1px solid var(--color-divider)' }}
@@ -247,25 +252,54 @@ export default function VatPanel() {
       </section>
 
       <section className="px-5 pb-10">
-        <button
-          type="button"
-          onClick={() => setSwitching(true)}
-          className="tap flex w-full items-center justify-between rounded-2xl px-4 py-3.5"
-          style={{ background: 'var(--color-card)' }}
-        >
-          <span
-            style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
+        <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
+          <button
+            type="button"
+            onClick={() => setSwitching(true)}
+            className="tap flex w-full items-center justify-between px-4 py-3.5"
+            style={{ borderBottom: '1px solid var(--color-divider)' }}
           >
-            과세 유형
-          </span>
-          <span
-            className="flex items-center gap-1"
-            style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+            <span
+              style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
+            >
+              과세 유형
+            </span>
+            <span
+              className="flex items-center gap-1"
+              style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-sm)', fontWeight: 600 }}
+            >
+              {TAXPAYER_LABEL[taxpayer]}
+              <ChevronRight size={16} color="var(--color-text-4)" />
+            </span>
+          </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={cardCredit}
+            onClick={() => setProfile({ ...profile, vatCardCredit: !cardCredit })}
+            className="tap flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
           >
-            {TAXPAYER_LABEL[taxpayer]}
-            <ChevronRight size={16} color="var(--color-text-4)" />
-          </span>
-        </button>
+            <span className="min-w-0">
+              <span
+                className="block"
+                style={{
+                  color: 'var(--color-text-2)',
+                  fontSize: 'var(--text-sm)',
+                  fontWeight: 500,
+                }}
+              >
+                카드매출 세액공제
+              </span>
+              <span
+                className="block"
+                style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xxs)', marginTop: 2 }}
+              >
+                소매 등 소비자 상대 업종 · {percent}%
+              </span>
+            </span>
+            <Switch on={cardCredit} />
+          </button>
+        </div>
       </section>
 
       <ConfirmDialog

@@ -274,6 +274,8 @@ export function forecastBusiness(args: {
   taxpayer?: TaxpayerType;
   /** 예정고지 already paid, per 과세기간 key. */
   vatPrepaid?: Record<string, number>;
+  /** 카드매출 세액공제 applies. */
+  vatCardCredit?: boolean;
   usdKrw?: number | null;
   /** 자동 인건비: the business profile and the employees, as the generator reads them. */
   payroll?: PayrollInput;
@@ -289,6 +291,7 @@ export function forecastBusiness(args: {
     includeAssumed = false,
     taxpayer = 'general',
     vatPrepaid = {},
+    vatCardCredit = false,
     usdKrw = null,
     payroll,
   } = args;
@@ -622,7 +625,8 @@ export function forecastBusiness(args: {
     if (!inWindow(p.notice)) continue;
     const typed = prepaidOf(p.key);
     const left =
-      (typed || vatNoticeFor(vatMonths, p, taxpayer)) - vatPaidIn(vatMonths, vatNoticeMonths(p));
+      (typed || vatNoticeFor(vatMonths, p, taxpayer, vatCardCredit)) -
+      vatPaidIn(vatMonths, vatNoticeMonths(p));
     if (left <= 0) continue;
     // A typed amount is off the return already (estimateVat's prepaid).
     if (!typed) noticed.set(p.key, left);
@@ -636,7 +640,11 @@ export function forecastBusiness(args: {
     p = shiftVatPeriod(p, 1), n++
   ) {
     if (!inWindow(p.due)) continue;
-    const est = estimateVat(vatMonths, p, { taxpayer, prepaid: vatPrepaid[p.key] });
+    const est = estimateVat(vatMonths, p, {
+      taxpayer,
+      prepaid: vatPrepaid[p.key],
+      cardCredit: vatCardCredit,
+    });
     const left = est.payable - est.paid - (noticed.get(p.key) ?? 0);
     if (left <= 0) continue;
     const date = localDayKey(p.due);

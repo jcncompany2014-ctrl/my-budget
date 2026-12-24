@@ -227,6 +227,21 @@ async function openPage(cdp, onEvent, opts) {
       await Promise.race([done, sleep(15_000)]);
       await page.settle();
     },
+    /**
+     * Runs `fn` in the page until it no longer answers `{ failed }`: on a busy
+     * machine a screen can come well after the tap that opened it.
+     */
+    async until(fn, ...args) {
+      for (let i = 0; ; i++) {
+        const got = await page.run(fn, ...args).catch((e) => {
+          if (/navigated|context|null/.test(e.message)) return { failed: e.message };
+          throw e;
+        });
+        if (!got.failed) return got;
+        if (i === 50) throw new Error(got.failed);
+        await sleep(100);
+      }
+    },
     /** Waits until the screen has stopped changing — through a page load, if one starts. */
     async settle() {
       const still = async () => {
@@ -280,31 +295,39 @@ async function openPage(cdp, onEvent, opts) {
     },
     /** A real finger tap on the visible control with that name. */
     async tap(name, { nth = 0 } = {}) {
-      const at = await page.run(
+      const at = await page.until(
         (n, i) => {
           const label = (e) =>
             (e.getAttribute('aria-label') ?? e.innerText ?? '').replace(/\s+/g, ' ').trim();
           const all = [...document.querySelectorAll('button,a,[role=button],[role=tab],label')];
           const shown = all.filter((e) => e.getClientRects().length > 0 && !e.disabled);
           const hits = shown.filter((e) => label(e) === n);
-          const el = (hits.length ? hits : shown.filter((e) => label(e).includes(n)))[i];
-          if (!el) return { missing: shown.map(label).filter(Boolean).slice(0, 80) };
+          // A digit is a key of the number pad, never a part of some amount.
+          const near = /^\d+$/.test(n) ? [] : shown.filter((e) => label(e).includes(n));
+          const el = (hits.length ? hits : near)[i];
+          if (!el) {
+            const there = shown.map(label).filter(Boolean).slice(0, 80);
+            return { failed: `No "${n}" to tap. There is: ${there.join(' | ')}` };
+          }
           el.scrollIntoView({ block: 'center' });
           const r = el.getBoundingClientRect();
           const x = r.x + r.width / 2;
           const y = r.y + r.height / 2;
           const top = document.elementFromPoint(x, y);
           if (!top || !(el.contains(top) || top.contains(el))) {
-            return { covered: top?.outerHTML.slice(0, 200) ?? 'off screen' };
+            return { failed: `"${n}" is covered by ${top?.outerHTML.slice(0, 200) ?? 'nothing'}` };
           }
-          return { x, y };
+          const to = el.closest('a[href]');
+          return { x, y, to: to && to.origin === location.origin ? to.pathname + to.search : null };
         },
         name,
         nth,
       );
-      if (at.missing) throw new Error(`No "${name}" to tap. There is: ${at.missing.join(' | ')}`);
-      if (at.covered) throw new Error(`"${name}" is covered by ${at.covered}`);
       await page.tapAt(at.x, at.y);
+      // A link has done its work only when its screen is there.
+      for (let i = 0; at.to && i < 100 && (await page.path().catch(() => '')) !== at.to; i++) {
+        await sleep(50);
+      }
       await page.settle();
     },
     async tapAt(x, y) {
@@ -316,7 +339,7 @@ async function openPage(cdp, onEvent, opts) {
     },
     /** Types into the field with that label, placeholder or name, replacing what was there. */
     async fill(field, value) {
-      const found = await page.run((f) => {
+      await page.until((f) => {
         const all = [...document.querySelectorAll('input,textarea')];
         const names = (e) => [
           e.getAttribute('aria-label'),
@@ -327,13 +350,15 @@ async function openPage(cdp, onEvent, opts) {
         const el =
           all.find((e) => names(e).some((n) => n?.trim() === f)) ??
           all.find((e) => names(e).some((n) => n?.includes(f)));
-        if (!el) return all.map((e) => names(e).filter(Boolean).join('/'));
+        if (!el) {
+          const there = all.map((e) => names(e).filter(Boolean).join('/'));
+          return { failed: `No field "${f}". There is: ${there.join(' | ')}` };
+        }
         el.scrollIntoView({ block: 'center' });
         el.focus();
         el.select?.();
-        return null;
+        return {};
       }, field);
-      if (found) throw new Error(`No field "${field}". There is: ${found.join(' | ')}`);
       await cdp('Input.insertText', { text: value });
       await page.settle();
     },
