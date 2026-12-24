@@ -3,7 +3,7 @@ import { Ghost, Head, Lamp, useLeave, useScene, world } from '../ui/stage'
 import { say, sound } from '../audio/sound'
 import { SHOWCASE, config } from '../config'
 import { LENS, cameraMessage, openCamera, openDemo, type Pose, type Tracker } from '../lib/tracker'
-import { MODELS } from '../lib/models'
+import { stand } from '../lib/models'
 import { dropModels, medianMetrics, type FaceMetrics } from '../lib/face'
 import { clamp, ease, lerp, smooth } from '../world/math'
 
@@ -21,7 +21,7 @@ const SCAN_S = 4.2
 interface Hud { msg: string; size: number; off: number; turn: number; found: boolean; points: number; pct: number }
 const HUD: Hud = { msg: '', size: 0, off: 1, turn: 0, found: false, points: 0, pct: 0 }
 
-export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => void; onBack: () => void; onSkip: () => void }) {
+export function Scan({ sex, onNext, onBack, onSkip }: { sex: 'M' | 'F'; onNext: (r: ScanResult) => void; onBack: () => void; onSkip: () => void }) {
   const [phase, setPhase] = useState<Phase>('open')
   const [err, setErr] = useState('')
   const [hud, setHud] = useState(HUD)
@@ -56,10 +56,10 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
     lensStage()
     w.set({ persp: 0, ink: 0, rev: 1, amber: 0, lat: 0, video: 0, past: 0, scan: 0, tick: 0, scanY: 300, yaw: 0, pitch: 0, mSx: 1, mTp: 0, mSy: 1, fblur: 0 })
 
-    ;(demo ? Promise.resolve(openDemo()) : openCamera()).then((x) => {
+    ;(demo ? Promise.resolve(openDemo(stand(sex))) : openCamera()).then((x) => {
       if (dead) { x.stop(); return }
       tr = x
-      if (x.video) { x.onMask = (d, a, b) => w.setSeg(d, a, b); w.setVideo(x.video, x.map) } else if (MODELS.m) w.hang(MODELS.m)
+      if (x.video) { x.onMask = (d, a, b) => w.setSeg(d, a, b); w.setVideo(x.video, x.map) } else { const m = stand(sex); if (m) w.hang(m) }
       // 조리개가 열린다
       sound.iris(true)
       w.to({ apOpen: 1 }, 1.7, ease.inOut, 0.15)
@@ -166,7 +166,7 @@ export function Scan({ onNext, onBack, onSkip }: { onNext: (r: ScanResult) => vo
     }
     w.ticks.add(tick)
     return () => { dead = true; w.ticks.delete(tick); cancels.forEach((c) => c()); tr?.stop(); if (!w.photo) w.setVideo(null); w.to({ scan: 0, past: 0, amber: 0, lat: 0, tick: 0 }, 0.3); overlay(cv, null, 'open', 0, 0) }
-  }, [tryN, demo, busy])
+  }, [tryN, demo, busy, sex])
 
   const next = () => result && (sound.paper(), leave(1.2, () => onNext(result), () => {
     result.portrait = world.capture(LENS.x, LENS.y, LENS.r - 14)

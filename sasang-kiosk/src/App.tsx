@@ -103,7 +103,7 @@ export default function App() {
             {step === 'attract' && <Attract onStart={start} />}
             {step === 'consent' && <Consent onBack={reset} onNext={() => setStep('profile')} />}
             {step === 'profile' && <ProfileScreen profile={profile} setProfile={setProfile} onBack={() => setStep('consent')} onNext={() => setStep('scan')} />}
-            {step === 'scan' && <Scan onBack={() => setStep('profile')} onSkip={() => { setScan(null); setStep('survey') }} onNext={(r) => { setScan(r); setStep('survey') }} />}
+            {step === 'scan' && <Scan sex={profile.sex} onBack={() => setStep('profile')} onSkip={() => { setScan(null); setStep('survey') }} onNext={(r) => { setScan(r); setStep('survey') }} />}
             {step === 'survey' && <Survey answers={answers} setAnswers={setAnswers} hasFace={!!scan} onBack={() => setStep('scan')} onDone={read} />}
             {step === 'reading' && result && <Reading scan={scan} result={result} onDone={() => setStep('reveal')} />}
             {step === 'reveal' && result && <Reveal result={result} onNext={() => setStep('report')} />}

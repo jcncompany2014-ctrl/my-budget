@@ -5,7 +5,7 @@
 import type { NormalizedLandmark } from '@mediapipe/tasks-vision'
 import { assessQuality, computeMetrics, dropSegmenter, getLandmarker, getSegmenter, type FaceMetrics, type Quality } from './face'
 import { NEUTRAL, NEUTRAL_UNIT } from '../world/facekit'
-import { MODELS } from './models'
+import type { Model } from './models'
 import type { VideoMap } from '../world/world'
 import { clamp, ease, lerp, smooth } from '../world/math'
 import { config } from '../config'
@@ -172,8 +172,8 @@ export async function openCamera(): Promise<Tracker> {
 }
 
 /** 시연: 준비된 초상이 걸어 들어와 자리를 잡는다(카메라 없이 전체 흐름을 볼 때) */
-export function openDemo(): Tracker {
-  const M = MODELS.m, base = M?.unit ?? NEUTRAL_UNIT
+export function openDemo(M?: Model): Tracker {
+  const base = M?.unit ?? NEUTRAL_UNIT
   const lm0: NormalizedLandmark[] = NEUTRAL.map((p) => ({ x: p.x + 0.049, y: p.y, z: -p.z, visibility: 1 }))
   const metrics = M?.metrics ?? computeMetrics(lm0, 1000, 1000)
   const unit = new Float32Array(base), px = new Float32Array(468 * 2)

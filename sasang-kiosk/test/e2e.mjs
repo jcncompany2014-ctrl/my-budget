@@ -82,7 +82,8 @@ const CASES = {
   /** 거의 다 잰 순간에 건너뛰어도 얼굴을 담지 않는다 */
   async skip(c) {
     const { p } = c
-    await c.profile(); await p.locator('.profile .cta').tap(); await p.waitForFunction(() => document.querySelector('.count b')?.textContent === '478', null, { timeout: 80000 })
+    await c.profile(); await p.locator('.two .lamp', { hasText: '남성' }).tap(); await p.waitForTimeout(600); await p.locator('.profile .cta').tap(); await p.waitForFunction(() => document.querySelector('.count b')?.textContent === '478', null, { timeout: 80000 })
+    c.ok('남성을 고르면 시연 초상도 남성이다', await p.evaluate(() => /\/b-[^/]+$/.test(window.world.hung?.image.src ?? '')))
     const t = await p.evaluate(() => window.world.time); await p.waitForFunction((t) => window.world.time > t + 1.3, t); await p.locator('.scan .ghost', { hasText: '건너뛰기' }).tap(); await c.wait('.survey:not(.out)'); await p.waitForTimeout(2500)
     const s = await p.evaluate(() => ({ photo: window.world.photo, ink: window.world.s.ink, video: window.world.s.video })); c.ok('건너뛰면 초상이 걸리지 않는다', !s.photo && s.ink < 0.02 && s.video < 0.02, JSON.stringify(s))
     await c.survey(); await c.toReport(); c.ok('얼굴 항목은 싣지 않는다', (await p.locator('.rp-face').count()) === 0)
