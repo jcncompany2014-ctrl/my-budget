@@ -33,6 +33,7 @@ export function Attract({ onStart }: { onStart: () => void }) {
     w.to({ floor: 1, floorY: 1462, room: 1, beamX: 540, beamW: 0.2, expo: 1, vig: 0.62, blur: 0, black: 0, bokeh: 1, dust: 1, bloom: 0.16 }, 1.8)
     w.to({ beam: 1, beamDrop: 0.25 }, 2.4, ease.inOut, 0.2)
     w.to({ glow: 1, swallow: 0 }, 2.8, ease.sine, 0.5)
+    let name = () => {}
     const run = () => {
       const first = loops.current++ === 0
       const s = first ? 2.6 : 0.4
@@ -49,10 +50,14 @@ export function Attract({ onStart }: { onStart: () => void }) {
       w.to({ yaw: 0.2 }, 6.4, ease.inOut, s + 3)
       w.to({ yaw: 0 }, 2, ease.inOut, s + 9.4)
       ARCH.forEach((a, i) => {
-        const t = s + 9.6 + i * 3.9, who = MODELS[a.p]
-        cue(t, () => { if (pic && who) { setArch(-1); w.hang(who, 2.1) } })
-        cue(t + (pic && who ? 1.15 : 0), () => setArch(i)) // 새 얼굴이 자리를 잡은 뒤에 이름을 단다
-        if (!pic || !who) w.to({ mSx: a.m[0], mTp: a.m[1], mSy: a.m[2] }, 1.7, ease.inOut, t)
+        const t = s + 9.6 + i * 3.9
+        if (pic) {
+          // 초상은 뒤에서 읽어 들인다. 걸 차례에 아직이면 이름표도 달지 않는다(다른 얼굴에 이름이 붙지 않게)
+          cue(t, () => { setArch(-1); const who = MODELS[a.p]; if (who) { w.hang(who, 2.1); name = w.at(1.15, () => setArch(i)) } }) // 새 얼굴이 자리를 잡은 뒤에 이름을 단다
+        } else {
+          cue(t, () => setArch(i))
+          w.to({ mSx: a.m[0], mTp: a.m[1], mSy: a.m[2] }, 1.7, ease.inOut, t)
+        }
         w.to({ yaw: [-0.17, 0.17, -0.1][i] }, 3.4, ease.inOut, t + 0.2)
       })
       const e = s + 9.6 + 3 * 3.9
@@ -64,7 +69,7 @@ export function Attract({ onStart }: { onStart: () => void }) {
       cue(LOOP, run)
     }
     run()
-    return () => sound.ambience(true)
+    return () => { name(); sound.ambience(true) }
   })
   useEffect(() => { document.title = '묵광 — 사상체질 형상 판독' }, [])
 

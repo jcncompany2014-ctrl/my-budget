@@ -70,6 +70,19 @@ const CASES = {
     c.ok('처음으로 돌아왔고 방문자 초상이 남지 않았다', await p.evaluate(() => window.world.photo !== 'visitor' && !window.world.bustData), `${((Date.now() - c.t0) / 1000).toFixed(0)}초`)
   },
   async camera(c) { await c.camera(); await CASES.full(c, '') },
+  /** 초상 파일이 늦게 와도 대기 화면의 이름표가 다른 얼굴에 붙지 않는다 */
+  async late(c) {
+    const { p } = c
+    await p.route(/assets\/[abc]-[^/]*\.webp$/, async (r) => { await new Promise((f) => setTimeout(f, 6000)); await r.continue().catch(() => {}) })
+    await p.goto(`${c.base}?debug&manual&q=0.12`, { waitUntil: 'commit' }); await c.wait('.attract')
+    const seen = await p.evaluate(async () => {
+      const w = window.world, seen = {}
+      while (!w.hung) await new Promise((r) => setTimeout(r, 50))
+      for (let i = 0; i < 32 * 8; i++) { w.time += 1 / 8; w.step(); await new Promise((r) => setTimeout(r, i < 60 ? 100 : 8)); const e = document.querySelector('.at-arch p b'); if (e) seen[e.innerText] = w.hung.image.src.match(/([a-z])-[^/]*$/)[1] }
+      return seen
+    })
+    c.ok('이름표와 초상이 맞는다', seen['태음'] === 'a' && seen['소양'] === 'b' && seen['소음'] === 'c', JSON.stringify(seen))
+  },
   /** 운영자 패널의 기기 점검: 항목을 모두 살피고, 보이던 장면과 카메라를 제자리로 돌려놓는다 */
   async check(c) {
     const { p } = c; await c.camera(); await p.goto(`${c.base}?debug&q=0.12`, { waitUntil: 'commit' }); await c.wait('.attract'); await p.waitForTimeout(1500)
