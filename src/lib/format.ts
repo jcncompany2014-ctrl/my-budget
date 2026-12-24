@@ -1,6 +1,9 @@
 const formatter = new Intl.NumberFormat('ko-KR');
 
 export const fmt = (n: number) => formatter.format(Math.round(Math.abs(n)));
+/** Progress toward a target in whole percent, rounded down: 100% only once it is reached. */
+export const pctOf = (value: number, target: number) =>
+  target > 0 ? Math.max(0, Math.floor((value / target) * 100 + 1e-9)) : 0;
 export const fmtKRW = (n: number) => fmt(n) + '원';
 export const fmtSigned = (n: number) => (n < 0 ? '-' : '+') + fmt(n) + '원';
 
@@ -83,26 +86,4 @@ export function expandByCategory(t: {
     }));
   }
   return [{ cat: t.cat, amount: t.amount }];
-}
-
-/**
- * Spending per category: real expenses only, each split counted under its own
- * category. The one definition behind budgets, alerts and category rankings.
- */
-export function spendByCategory(
-  txs: {
-    amount: number;
-    cat: string;
-    transferPairId?: string;
-    splits?: { cat: string; amount: number }[];
-  }[],
-): Map<string, number> {
-  const map = new Map<string, number>();
-  for (const t of txs) {
-    if (!isExpense(t)) continue;
-    for (const part of expandByCategory(t)) {
-      map.set(part.cat, (map.get(part.cat) ?? 0) + Math.abs(part.amount));
-    }
-  }
-  return map;
 }

@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import Money from '@/components/Money';
 import Hero from '@/components/ui/Hero';
+import WonInput from '@/components/ui/WonInput';
 import { useAllAccounts } from '@/lib/accounts';
 import { DEPRECIATION_YEARS, incomeTaxFor, pnlByMonth, umbrellaPaidIn } from '@/lib/biz-pnl';
 import { fmt, fmtShort } from '@/lib/format';
@@ -18,10 +19,16 @@ export default function IncomeTaxPanel() {
   const { tx } = useAllTransactions();
   const { accounts } = useAllAccounts();
   const { value: taxpayer } = useTaxpayerType();
-  const thisYear = new Date().getFullYear();
-  const [year, setYear] = useState(thisYear);
+  const [today] = useState(() => new Date());
+  const thisYear = today.getFullYear();
+  // Until the end of May the return being filed is last year's.
+  const [year, setYear] = useState(() => (today.getMonth() < 5 ? thisYear - 1 : thisYear));
+  const running = year === thisYear;
 
-  const t = useMemo(() => incomeTaxFor(year, pnlByMonth(tx), taxpayer), [tx, year, taxpayer]);
+  const t = useMemo(
+    () => incomeTaxFor(year, pnlByMonth(tx), taxpayer, today),
+    [tx, year, taxpayer, today],
+  );
   const net = taxpayer !== 'simplified';
   const umbrella = useMemo(() => umbrellaPaidIn(tx, accounts, year), [tx, accounts, year]);
   const [gross, setGross] = useState('');
@@ -61,22 +68,30 @@ export default function IncomeTaxPanel() {
       </section>
 
       <Hero
-        label={t.loss > 0 ? '결손금' : '납부 예상 (지방세 포함)'}
+        label={t.loss > 0 ? (running ? '지금까지 적자' : '결손금') : '납부 예상 (지방세 포함)'}
         tag="추정"
         value={fmt(t.loss > 0 ? t.loss : t.total)}
-        sub={t.loss > 0 ? '이월공제 가능 · 납부 0원' : `과세표준 ${fmt(t.taxable)}원`}
+        sub={
+          t.loss > 0
+            ? running
+              ? '이대로 끝나면 낼 세금이 없어요'
+              : '다음 해로 넘겨 공제돼요 · 납부 0원'
+            : `${running ? `${today.getMonth() + 1}월까지 기록 · ` : ''}과세표준 ${fmt(t.taxable)}원`
+        }
       />
 
       <section className="px-5 pb-3">
         <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
           <Row label={net ? '총수입 (매출, 부가세 제외)' : '총수입 (매출)'} value={t.revenue} />
           <Row
-            label={net ? '(−) 필요경비 (부가세·설비 제외)' : '(−) 필요경비 (설비·보증금 제외)'}
+            label={
+              net ? '(−) 필요경비 (부가세·의제매입·설비 제외)' : '(−) 필요경비 (설비·보증금 제외)'
+            }
             value={t.costs}
             muted
           />
           <Row
-            label={`(−) 감가상각 (설비 ${DEPRECIATION_YEARS}년, 추정)`}
+            label={`(−) 감가상각 (설비 ${DEPRECIATION_YEARS}년${running ? `, ${today.getMonth() + 1}월까지` : ''})`}
             value={t.depreciation}
             muted
           />
@@ -109,11 +124,9 @@ export default function IncomeTaxPanel() {
           >
             3.3% 원천징수
           </p>
-          <input
-            type="number"
-            inputMode="numeric"
+          <WonInput
             value={gross}
-            onChange={(e) => setGross(e.target.value)}
+            onValue={setGross}
             placeholder="지급액"
             className="tnum h-11 w-full rounded-xl px-4 outline-none"
             style={{

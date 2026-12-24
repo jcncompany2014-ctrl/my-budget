@@ -309,7 +309,7 @@ describe('부가세 payments are credited over a window, not one month', () => {
       ],
     });
     // 7/25/2027 is a Sunday.
-    expect(kind(f, 'vat')).toEqual([['2027-07-26', -1_000_000]]);
+    expect(kind(f, 'tax')).toEqual([['2027-07-26', -1_000_000]]);
   });
 });
 

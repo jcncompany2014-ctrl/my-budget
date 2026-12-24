@@ -11,6 +11,7 @@ import TopBar from '@/components/TopBar';
 import CardTitle from '@/components/ui/CardTitle';
 import Hero from '@/components/ui/Hero';
 import Sheet from '@/components/ui/Sheet';
+import WonInput from '@/components/ui/WonInput';
 import { useAllAccounts } from '@/lib/accounts';
 import { fmt, fmtShort } from '@/lib/format';
 import { useLoans } from '@/lib/loans';
@@ -121,8 +122,10 @@ export default function ReimbursePage() {
 
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name ?? '';
   // Said, not blocking: the money has moved, and the app's balance may only be behind.
-  const overdraw = overdrawMessage(from, total);
-  const valid = total > 0 && !!from && !!to;
+  // Owed back more than is owed to me: the money goes the other way.
+  const back = total < 0;
+  const overdraw = back ? overdrawMessage(to, -total) : overdrawMessage(from, total);
+  const valid = chosen.length > 0 && !!from && !!to;
 
   const done = (r: Recorded | null, what: string) => {
     if (!r) {
@@ -131,7 +134,7 @@ export default function ReimbursePage() {
     }
     setSkipped(new Set());
     setSheet(null);
-    toast.show(`${fmt(r.amount)}원 ${what}`, {
+    toast.show(r.amount === 0 ? '주고받을 돈 없이 정리했어요' : `${fmt(r.amount)}원 ${what}`, {
       variant: 'success',
       durationMs: 5000,
       action: {
@@ -146,7 +149,10 @@ export default function ReimbursePage() {
 
   const settle = () => {
     if (!valid || !from || !to) return;
-    done(settleRows({ rows: chosen, from, to, date: at().toISOString() }), '정산 완료');
+    done(
+      settleRows({ rows: chosen, from, to, date: at().toISOString() }),
+      back ? '사업에 돌려줬어요' : '정산했어요',
+    );
   };
 
   if (!ready) return <SkeletonHome />;
@@ -156,11 +162,11 @@ export default function ReimbursePage() {
       <TopBar title="대표 ↔ 사업 정산" back />
 
       <Hero
-        label="사업이 대표에게 갚을 돈"
+        label={owed.total < 0 ? '사업에 돌려줄 돈' : '사업이 대표에게 갚을 돈'}
         value={fmt(owed.total)}
         stats={[
           { label: '대여금', value: `${fmt(owed.loans)}원` },
-          { label: '대납', value: `${fmt(owed.reimburse)}원` },
+          { label: '대납', value: `${owed.reimburse < 0 ? '−' : ''}${fmt(owed.reimburse)}원` },
         ]}
       />
 
@@ -219,21 +225,21 @@ export default function ReimbursePage() {
           <section className="px-5 pb-3">
             <div className="rounded-2xl p-4" style={{ background: 'var(--color-card)' }}>
               <AccountChips
-                label="보낼 사업 계좌"
+                label={back ? '받을 사업 계좌' : '보낼 사업 계좌'}
                 accounts={bizAccounts}
                 value={fromId}
                 onPick={setFromId}
               />
               <div className="h-3" />
               <AccountChips
-                label="받을 내 계좌"
+                label={back ? '보낼 내 계좌' : '받을 내 계좌'}
                 accounts={myAccounts}
                 value={toId}
                 onPick={setToId}
               />
               <div className="h-3" />
               <DatePickerSection date={date} onChange={setDate} bare pastOnly />
-              <Problem text={total > 0 ? overdraw : null} warn />
+              <Problem text={total !== 0 ? overdraw : null} warn />
               <button
                 type="button"
                 disabled={!valid}
@@ -247,22 +253,30 @@ export default function ReimbursePage() {
                   fontWeight: 600,
                 }}
               >
-                {total > 0 ? `${chosen.length}건 · ${fmt(total)}원 정산` : '정산'}
+                {chosen.length === 0
+                  ? '정산'
+                  : total === 0
+                    ? `${chosen.length}건 정리`
+                    : back
+                      ? `${fmt(total)}원 사업에 돌려주기`
+                      : `${chosen.length}건 · ${fmt(total)}원 정산`}
               </button>
-              <button
-                type="button"
-                onClick={() => setSheet('part')}
-                className="tap mt-2 w-full rounded-2xl"
-                style={{
-                  height: 46,
-                  background: 'var(--color-gray-100)',
-                  color: 'var(--color-text-1)',
-                  fontSize: 'var(--text-sm)',
-                  fontWeight: 600,
-                }}
-              >
-                일부 돌려받기
-              </button>
+              {owed.reimburse > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSheet('part')}
+                  className="tap mt-2 w-full rounded-2xl"
+                  style={{
+                    height: 46,
+                    background: 'var(--color-gray-100)',
+                    color: 'var(--color-text-1)',
+                    fontSize: 'var(--text-sm)',
+                    fontWeight: 600,
+                  }}
+                >
+                  일부 돌려받기
+                </button>
+              )}
             </div>
           </section>
         </>
@@ -489,7 +503,8 @@ function DueRow({
             fontWeight: 500,
           }}
         >
-          {fmt(-t.amount)}원
+          {t.amount > 0 ? '−' : ''}
+          {fmt(t.amount)}원
         </span>
       </button>
       <Link
@@ -528,14 +543,11 @@ function Problem({ text, warn = false }: { text: string | null; warn?: boolean }
 }
 
 function AmountField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const n = Number(value) || 0;
   return (
     <div>
-      <input
-        type="number"
-        inputMode="numeric"
+      <WonInput
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onValue={onChange}
         placeholder="금액"
         className="tnum h-12 w-full rounded-xl px-4 outline-none"
         style={{
@@ -545,14 +557,6 @@ function AmountField({ value, onChange }: { value: string; onChange: (v: string)
           fontWeight: 600,
         }}
       />
-      {n > 0 && (
-        <p
-          className="tnum mt-1 px-1"
-          style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)', fontWeight: 500 }}
-        >
-          {fmt(n)}원
-        </p>
-      )}
     </div>
   );
 }

@@ -162,7 +162,7 @@ function QuickAddPage() {
 
   const scope = account?.scope ?? mode;
   // A business 승인취소 lowers the cost it came back from: picked among the costs.
-  const asCost = parsed?.type !== 'income' || (!!parsed.cancel && scope === 'business');
+  const asCost = parsed?.type !== 'income' || !!parsed.cancel;
   const catChoices = useMemo(
     () => (asCost ? expenseCategoriesByScope(scope) : incomeCategoriesByScope(scope)),
     [asCost, scope],
@@ -173,7 +173,12 @@ function QuickAddPage() {
     if (!parsed) return '';
     if (catPick && catChoices.some((c) => c.id === catPick)) return catPick;
     if (parsed.cat && parsed.catScope === scope) return parsed.cat;
-    if (parsed.cancel) return cancelCategory(parsed.merchant, scope);
+    if (parsed.cancel) {
+      return cancelCategory(parsed.merchant, scope, undefined, {
+        amount: parsed.amount,
+        date: parsed.date.toISOString(),
+      });
+    }
     return quickCategory(parsed.merchant, scope, parsed.type, history, rules);
   }, [parsed, catPick, catChoices, scope, history, rules]);
   const accChoices = useMemo(

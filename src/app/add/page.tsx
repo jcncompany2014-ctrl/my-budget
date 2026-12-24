@@ -24,7 +24,8 @@ import { cardFeeOf, useBusinessProfile } from '@/lib/business-profile';
 import { CATEGORIES, expenseCategoriesByScope, incomeCategoriesByScope } from '@/lib/categories';
 import { useCategoryRules } from '@/lib/category-rules';
 import { defaultAccountId } from '@/lib/default-account';
-import { favoriteOf, savingsTransferTo, useFavorites } from '@/lib/favorites';
+import { favoriteOf, savingsTargets, useFavorites } from '@/lib/favorites';
+import { refundedCategory } from '@/lib/flow';
 import { fmt, fmtShort, isSpendingCategory } from '@/lib/format';
 import { haptics } from '@/lib/haptics';
 import {
@@ -109,6 +110,8 @@ function AddPage() {
   const [merchant, setMerchant] = useState(prefill.merchant);
   const [memo, setMemo] = useState('');
   const [accId, setAccId] = useState<string>('');
+  // 저축: which savings account it goes into, when there is more than one.
+  const [saveTo, setSaveTo] = useState('');
   const [accTouched, setAccTouched] = useState(false);
   const [step, setStep] = useState<1 | 2>(prefill.amount ? 2 : 1);
   const [catTouched, setCatTouched] = useState(prefill.cat !== null);
@@ -227,7 +230,8 @@ function AddPage() {
   const canHold =
     type === 'expense' && isSpendingCategory(cat) && bigSpend > 0 && Number(amount) >= bigSpend;
   // 저축 with a savings account set up is saved as a transfer into it, which a ★ can't replay.
-  const savingsAcc = savingsTransferTo(accounts, { scope: mode, type, cat, acc: accId });
+  const savingsAccs = savingsTargets(accounts, { scope: mode, type, cat, acc: accId });
+  const savingsAcc = savingsAccs.find((a) => a.id === saveTo) ?? savingsAccs[0];
   // Card and 정기구독 sales: the PG fee expected on the gross amount.
   const cardFee = mode === 'business' ? cardFeeOf(bizProfile, cat, Number(amount) || 0) : 0;
 
@@ -260,6 +264,9 @@ function AddPage() {
       scope: mode,
       createdAt: now.toISOString(),
     };
+    // 환불 from a shop I paid: under that spending, so it lowers it instead of reading as income.
+    const refunded = cat === 'refund' && merchant.trim() ? refundedCategory(tx, history) : null;
+    if (refunded) tx.cat = refunded;
 
     if (!force) {
       // The card notice may have recorded this payment already — within the
@@ -372,7 +379,9 @@ function AddPage() {
           : '사업 대납으로 저장'
         : favorite
           ? '저장 + 즐겨찾기 등록'
-          : '저장 완료',
+          : refunded
+            ? `${CATEGORIES[refunded]?.name} 지출에서 뺐어요`
+            : '저장 완료',
       {
         variant: 'success',
         durationMs: 4500,
@@ -768,6 +777,35 @@ function AddPage() {
               })}
             </div>
           </section>
+
+          {savingsAcc && (
+            <section className="px-4 pb-3">
+              <p className="mb-2.5 text-sm font-medium" style={{ color: 'var(--color-text-2)' }}>
+                받는 계좌
+              </p>
+              <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+                {savingsAccs.map((a) => {
+                  const sel = savingsAcc.id === a.id;
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      aria-pressed={sel}
+                      onClick={() => setSaveTo(a.id)}
+                      className="tap shrink-0 rounded-2xl px-4 py-2 text-sm font-medium"
+                      style={{
+                        background: sel ? tint(a.color) : 'var(--color-gray-100)',
+                        color: sel ? a.color : 'var(--color-text-2)',
+                        border: `1.5px solid ${sel ? a.color : 'transparent'}`,
+                      }}
+                    >
+                      {a.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           {isCard && (
             <section className="px-4 pb-3">

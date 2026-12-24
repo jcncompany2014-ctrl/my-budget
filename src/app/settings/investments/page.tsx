@@ -12,6 +12,7 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import DecimalInput from '@/components/ui/DecimalInput';
 import EmptyState from '@/components/ui/EmptyState';
 import Sheet from '@/components/ui/Sheet';
+import WonInput from '@/components/ui/WonInput';
 import { updateAccount, useAccounts } from '@/lib/accounts';
 import { fmt } from '@/lib/format';
 import {
@@ -872,17 +873,9 @@ function Editor({
 
       {!auto && (
         <Field label="현재 평가액 (KRW) *">
-          <input
-            type="text"
-            inputMode="numeric"
-            pattern="[0-9]*"
-            value={draft.currentValue ? fmt(draft.currentValue) : ''}
-            onChange={(e) =>
-              setDraft({
-                ...draft,
-                currentValue: Number(e.target.value.replace(/[^0-9]/g, '')) || 0,
-              })
-            }
+          <WonInput
+            value={draft.currentValue}
+            onValue={(v) => setDraft({ ...draft, currentValue: Number(v) })}
             placeholder="0"
             className="tnum h-12 w-full rounded-xl px-4 outline-none"
             style={{

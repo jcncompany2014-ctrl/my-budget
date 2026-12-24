@@ -494,7 +494,6 @@ describe('home 할 일 and the rest of the backlog', () => {
   it('the calendar starts over in a new month and counts 대표 보수 as money in', () => {
     const src = source('src/app/calendar/page.tsx');
     expect(src).toContain('if (view.base !== ym)');
-    expect(src).toContain("mode === 'personal' ? isPersonalInflow : isIncome");
     expect(src).toContain('monthTotals.inflow');
   });
 

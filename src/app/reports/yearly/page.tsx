@@ -9,7 +9,8 @@ import CardTitle from '@/components/ui/CardTitle';
 import Hero from '@/components/ui/Hero';
 import { CATEGORIES, isIncomeCategory } from '@/lib/categories';
 import { localDayKey } from '@/lib/dates';
-import { fmt, isExpense } from '@/lib/format';
+import { spendByMerchant } from '@/lib/flow';
+import { fmt } from '@/lib/format';
 import { ledgerIndex, monthAgg } from '@/lib/ledger-index';
 import { fxRateToKRW } from '@/lib/quotes';
 import { chargeKRW, isActiveAt, monthlyKRW, useRecurring } from '@/lib/recurring';
@@ -49,20 +50,17 @@ export default function YearlyReportPage() {
     const totalIncome = monthly.reduce((s, m) => s + m.income, 0);
     const totalExpense = monthly.reduce((s, m) => s + m.expense, 0);
     const topCats = Array.from(catTotal.entries())
+      .filter(([, v]) => v > 0)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5);
 
     // Shops need the rows themselves: one pass over the year's spending.
     const prefix = `${year}-`;
-    const merchantTotal = new Map<string, number>();
-    for (const t of tx) {
-      if ((t.scope ?? 'personal') !== mode || !isExpense(t)) continue;
-      if (!localDayKey(t.date).startsWith(prefix)) continue;
-      merchantTotal.set(t.merchant, (merchantTotal.get(t.merchant) ?? 0) + Math.abs(t.amount));
-    }
-    const topMerchants = Array.from(merchantTotal.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5);
+    const topMerchants = spendByMerchant(
+      tx.filter((t) => (t.scope ?? 'personal') === mode && localDayKey(t.date).startsWith(prefix)),
+    )
+      .slice(0, 5)
+      .map((m) => [m.name, m.total] as const);
 
     return { monthly, totalIncome, totalExpense, topMerchants, topCats };
   }, [tx, year, mode, ready]);

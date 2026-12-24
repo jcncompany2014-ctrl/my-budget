@@ -25,11 +25,13 @@ import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import EmptyState from '@/components/ui/EmptyState';
 import Sheet from '@/components/ui/Sheet';
+import WonInput from '@/components/ui/WonInput';
 import { useAllAccounts } from '@/lib/accounts';
 import { useLedgerBudgets } from '@/lib/budgets';
 import { CATEGORIES } from '@/lib/categories';
 import { useCustomCategories } from '@/lib/customCategories';
 import { localDayKey } from '@/lib/dates';
+import { fmt } from '@/lib/format';
 import { haptics } from '@/lib/haptics';
 import {
   describeSync,
@@ -437,14 +439,10 @@ function AmountSheet({
         className="flex items-center rounded-xl px-4"
         style={{ background: 'var(--color-gray-100)' }}
       >
-        <input
-          type="text"
-          inputMode="numeric"
-          pattern="[0-9]*"
-          value={text ? Number(text).toLocaleString('ko-KR') : ''}
-          onChange={(e) => setText(e.target.value.replace(/[^0-9]/g, '').slice(0, 12))}
+        <WonInput
+          value={text}
+          onValue={setText}
           placeholder="0"
-          // biome-ignore lint/a11y/noAutofocus: the sheet opens to type an amount
           autoFocus
           className="tnum h-14 w-full min-w-0 bg-transparent outline-none"
           style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 700 }}
@@ -525,16 +523,21 @@ function LogRow({
           ? `${entry.summary} · ${timeLabel(entry.at)}`
           : entry.undone
             ? `승인취소 되돌림 · ${timeLabel(entry.at)}`
-            : `${meta.label} · ${timeLabel(entry.at)}`;
+            : entry.owedBack
+              ? `정산받은 ${fmt(entry.owedBack)}원은 사업에 돌려줄 돈`
+              : `${meta.label} · ${timeLabel(entry.at)}`;
 
   const actions: Array<{ label: string; run: () => void; primary?: boolean; busy?: boolean }> = [];
   if (entry.status === 'duplicate') {
+    // The same 승인취소 told twice — or two alike charges, each cancelled.
+    const cancel = /취소/.test(entry.raw);
     actions.push({
-      label: '그래도 추가',
+      label: cancel ? '그래도 취소' : '그래도 추가',
       primary: true,
       run: () => {
         const id = forceAddLogEntry(entry);
-        toast.show(id ? '추가했어요' : '추가하지 못했어요', id ? 'success' : 'error');
+        if (id) toast.show(cancel ? '취소를 반영했어요' : '추가했어요', 'success');
+        else toast.show(cancel ? '취소할 거래를 못 찾았어요' : '추가하지 못했어요', 'error');
       },
     });
   }

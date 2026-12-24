@@ -7,6 +7,7 @@ import { useMode } from '@/components/ModeProvider';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import Sheet from '@/components/ui/Sheet';
+import WonInput from '@/components/ui/WonInput';
 import {
   budgetLines,
   budgetTotal,
@@ -257,12 +258,9 @@ function BudgetEditor({
         </div>
       </div>
 
-      <input
-        type="number"
-        inputMode="numeric"
+      <WonInput
         value={value}
-        onChange={(e) => setValue(e.target.value)}
-        // biome-ignore lint/a11y/noAutofocus: the sheet opens for this one field
+        onValue={setValue}
         autoFocus
         placeholder="0"
         className="tnum h-14 w-full rounded-xl px-4 outline-none"

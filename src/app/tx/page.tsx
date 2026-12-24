@@ -13,12 +13,7 @@ import Sheet from '@/components/ui/Sheet';
 import { useAccounts } from '@/lib/accounts';
 import { noticeTwinTitle } from '@/lib/auto-categorize';
 import { installmentProgress } from '@/lib/card-billing';
-import {
-  CATEGORIES,
-  expenseCategoriesByScope,
-  incomeCategoriesByScope,
-  isTransferCategory,
-} from '@/lib/categories';
+import { CATEGORIES, categoriesForRow, isTransferCategory } from '@/lib/categories';
 import {
   CATEGORY_RULES_KEY,
   type CategoryRule,
@@ -36,6 +31,7 @@ import {
   toBusinessPatch,
   toPersonalPatch,
 } from '@/lib/reimburse';
+import { isSettleGap } from '@/lib/settle-gap';
 import { patchTransactions, updateTransactions, useAllTransactions } from '@/lib/storage';
 import { readStorageValue } from '@/lib/store-factory';
 import {
@@ -118,7 +114,7 @@ function TxDetailPage() {
           거래를 찾을 수 없어요
         </p>
         <p className="mb-6 text-sm" style={{ color: 'var(--color-text-3)' }}>
-          이미 삭제되었거나 없는 거래입니다.
+          이미 지웠거나 없는 거래예요.
         </p>
         <button
           type="button"
@@ -138,14 +134,22 @@ function TxDetailPage() {
   const isIncome = item.amount > 0;
 
   const onDelete = () => {
+    const settledRow = item.reimburse === 'done' && tx.some((t) => t.settles?.includes(item.id));
     const removed = remove(item.id);
+    // A 정산 taken out: what it had paid for is owed again.
+    const listed = new Set(removed.flatMap((t) => t.settles ?? []));
+    const reopened = tx.filter((t) => listed.has(t.id) && t.reimburse === 'done').length;
     // A 대여금 돌려받기 or 대여 goes from both ledgers at once.
     const owner = removed.find(isOwnerMoveRow);
     const what = owner
-      ? `${owner.amount > 0 ? '대여' : '대여금 돌려받기'} 삭제됨 (개인·사업 함께)`
-      : removed.length > 1
-        ? '이체 거래(양쪽) 삭제됨'
-        : '삭제되었습니다';
+      ? `${owner.amount > 0 ? '대여' : '대여금 돌려받기'}를 지웠어요 (개인·사업 함께)`
+      : reopened > 0
+        ? `정산을 지웠어요 · ${reopened}건 다시 정산 대기`
+        : removed.length > 1
+          ? '이체 양쪽을 지웠어요'
+          : settledRow
+            ? `지웠어요 · 정산받은 ${fmt(item.amount)}원은 사업에 돌려줄 돈`
+            : '지웠어요';
     toast.show(what, {
       variant: 'info',
       durationMs: 5000,
@@ -170,7 +174,7 @@ function TxDetailPage() {
   // accounts (they are what make it a transfer).
   const scope = item.scope ?? 'personal';
   const transfer = isTransferCategory(item.cat) || !!item.transferPairId;
-  const catChoices = isIncome ? incomeCategoriesByScope(scope) : expenseCategoriesByScope(scope);
+  const catChoices = categoriesForRow(item.amount, scope);
   // 잔액 보정 and 대출 원금 are posted by the app and stay what they are.
   const fixedCat = transfer || !catChoices.some((c) => c.id === item.cat);
   const accChoices = accountChoices(item, allAccounts);
@@ -271,7 +275,7 @@ function TxDetailPage() {
   // 사업 대납: a business cost paid with my own card. The row moves to the
   // business ledger and waits on the 정산 list until the business pays it back.
   const due = item.reimburse === 'due';
-  const canFlag = due || canReimburse(item, allAccounts);
+  const canFlag = (due && !isSettleGap(item)) || canReimburse(item, allAccounts);
   const toggleReimburse = () => {
     update(item.id, due ? toPersonalPatch(item, tx, rules) : toBusinessPatch(item, tx, rules));
     toast.show(due ? '개인 지출로 되돌렸어요' : '사업 비용으로 옮겼어요', 'success');
@@ -508,7 +512,7 @@ function TxDetailPage() {
             </span>
           </button>
         )}
-        {due && (
+        {due && canFlag && (
           <button
             type="button"
             role="switch"

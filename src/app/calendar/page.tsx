@@ -9,7 +9,7 @@ import TopBar from '@/components/TopBar';
 import TxRow from '@/components/TxRow';
 import { useAllAccounts } from '@/lib/accounts';
 import { localDayKey, todayKey } from '@/lib/dates';
-import { fmt, fmtShort, isIncome, isPersonalInflow } from '@/lib/format';
+import { fmt, fmtShort } from '@/lib/format';
 import { type Scheduled, scheduledByDay } from '@/lib/insights';
 import { type DayAgg, dayAgg, ledgerIndex, monthAgg } from '@/lib/ledger-index';
 import { useLoans } from '@/lib/loans';
@@ -43,8 +43,7 @@ function keptView(today: string) {
   return view;
 }
 
-/** A day's totals and rows; `inflow` is money in as the month's totals count it. */
-type DayEntry = { agg: DayAgg; rows: Transaction[]; inflow: number };
+type DayEntry = { agg: DayAgg; rows: Transaction[] };
 
 /** A day's figure, short enough for a seventh of the screen: 6300 → '6,300', 136000 → '13.6만'. */
 const dayFigure = (won: number) => (won >= 1_000_000 ? `${fmt(won / 10_000)}만` : fmtShort(won));
@@ -98,11 +97,9 @@ export default function CalendarPage() {
     return rows;
   }, [month]);
 
-  // One pass per ledger change: each day's totals (ledger index), its rows and
-  // its money in — personal counts 대표 보수, as home and 결산 do (monthAgg.inflow).
+  // One pass per ledger change: each day's totals (ledger index) and its rows.
   const idx = useMemo(() => ledgerIndex(allTx), [allTx]);
   const byDay = useMemo(() => {
-    const moneyIn = mode === 'personal' ? isPersonalInflow : isIncome;
     const map = new Map<string, DayEntry>();
     for (const t of allTx) {
       if ((t.scope ?? 'personal') !== mode) continue;
@@ -110,10 +107,9 @@ export default function CalendarPage() {
       let e = map.get(k);
       if (e) e.rows.push(t);
       else {
-        e = { agg: dayAgg(idx, mode, k), rows: [t], inflow: 0 };
+        e = { agg: dayAgg(idx, mode, k), rows: [t] };
         map.set(k, e);
       }
-      if (moneyIn(t)) e.inflow += t.amount;
     }
     return map;
   }, [allTx, idx, mode]);
@@ -332,9 +328,9 @@ export default function CalendarPage() {
                         }}
                       >
                         {data && data.expense > 0 && <span>{dayFigure(data.expense)}</span>}
-                        {entry && entry.inflow > 0 && (
+                        {data && data.inflow > 0 && (
                           <span style={{ color: 'var(--color-primary-ink)', fontWeight: 600 }}>
-                            +{dayFigure(entry.inflow)}
+                            +{dayFigure(data.inflow)}
                           </span>
                         )}
                         {dueOut > 0 && (

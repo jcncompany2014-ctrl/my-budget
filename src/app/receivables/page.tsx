@@ -12,6 +12,7 @@ import TopBar from '@/components/TopBar';
 import CardTitle from '@/components/ui/CardTitle';
 import Hero from '@/components/ui/Hero';
 import Sheet from '@/components/ui/Sheet';
+import WonInput from '@/components/ui/WonInput';
 import { updateAccount, useAllAccounts } from '@/lib/accounts';
 import { fmt, fmtShort } from '@/lib/format';
 import { isOwnerLoanReceivable } from '@/lib/owner-ledger';
@@ -395,14 +396,10 @@ function MoveSheet({
         className="flex items-center rounded-xl px-4"
         style={{ background: 'var(--color-gray-100)' }}
       >
-        <input
-          type="text"
-          inputMode="numeric"
-          pattern="[0-9]*"
-          value={text ? fmt(Number(text)) : ''}
-          onChange={(e) => setText(e.target.value.replace(/[^0-9]/g, ''))}
+        <WonInput
+          value={text}
+          onValue={setText}
           placeholder="0"
-          // biome-ignore lint/a11y/noAutofocus: the sheet opens to type an amount
           autoFocus
           className="tnum h-14 w-full min-w-0 bg-transparent outline-none"
           style={{ color: 'var(--color-text-1)', fontSize: 'var(--text-xl)', fontWeight: 700 }}

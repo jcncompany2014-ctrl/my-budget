@@ -1,24 +1,6 @@
-import { isRevenueCategory } from '@/lib/categories';
 import { localDayKey } from '@/lib/dates';
-import { expandByCategory, isExpense, isIncome, isPersonalInflow } from '@/lib/format';
+import { type Flow, flowOf } from '@/lib/flow';
 import type { Transaction } from '@/lib/types';
-
-/** Money in for the row's own ledger: personal counts 대표 보수, business counts revenue. */
-export const moneyIn = (t: Transaction) =>
-  (t.scope ?? 'personal') === 'personal' ? isPersonalInflow(t) : isIncome(t);
-
-/**
- * A sale given back: a business row under a sales category, money out. It
- * lowers 매출, as the P&L has it (lib/biz-pnl.ts) — it is not a cost.
- */
-export const isSaleRefund = (t: Transaction) =>
-  (t.scope ?? 'personal') === 'business' &&
-  t.amount < 0 &&
-  !t.transferPairId &&
-  isRevenueCategory(t.cat);
-
-/** Spending of the row's own ledger (지출 / 비용): a sale given back is not. */
-const isCost = (t: Transaction) => isExpense(t) && !isSaleRefund(t);
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -94,13 +76,22 @@ export function monthlyClosing(
       : null,
   );
 
-  const expenses = monthTx.filter(isCost);
-  // Personal money in counts 대표 보수 (the owner lives on it); a 대납 settlement is not
-  // income. A business sale given back comes off 매출.
-  const income = monthTx.reduce((s, t) => (moneyIn(t) || isSaleRefund(t) ? s + t.amount : s), 0);
-  const expense = expenses.reduce((s, t) => s + Math.abs(t.amount), 0);
+  // One rule for what a row does to the month (lib/flow.ts): a refund lowers what it
+  // came back from, 대표 보수 is money in, a 대납 settlement is neither.
+  const flows = monthTx.map((t) => [t, flowOf(t)] as const);
+  const spent = flows.reduce((s, [, f]) => s + f.spend, 0);
+  const cameIn = flows.reduce((s, [, f]) => s + f.income, 0);
+  // A personal month that got back more than it spent: the rest is money in (ledger index).
+  const over = spent < 0 && (monthTx[0]?.scope ?? 'personal') === 'personal' ? -spent : 0;
+  const expense = spent + over;
+  const income = cameIn + over;
   const net = income - expense;
-  const prevExpense = prevCmp.filter(isCost).reduce((s, t) => s + Math.abs(t.amount), 0);
+  const prevFlows = prevCmp.map(flowOf);
+  const prevExpense = Math.max(
+    0,
+    prevFlows.reduce((s, f) => s + f.spend, 0),
+  );
+  const expenses = flows.flatMap(([t, f]) => (f.spend > 0 ? [t] : []));
 
   // Days: logged = any transaction; no-spend = no expense (only count days that
   // have already happened, so the current month doesn't get free no-spend days).
@@ -116,17 +107,15 @@ export function monthlyClosing(
   }
 
   // Categories (split-aware), with previous-month comparison
-  const catSum = (list: Transaction[]) => {
+  const catSum = (list: readonly Flow[]) => {
     const m = new Map<string, number>();
-    for (const t of list) {
-      if (!isCost(t)) continue;
-      for (const s of expandByCategory(t)) m.set(s.cat, (m.get(s.cat) ?? 0) + Math.abs(s.amount));
-    }
+    for (const f of list) for (const p of f.parts) m.set(p.cat, (m.get(p.cat) ?? 0) + p.amount);
     return m;
   };
-  const cats = catSum(monthTx);
-  const prevCats = catSum(prevCmp);
+  const cats = catSum(flows.map(([, f]) => f));
+  const prevCats = catSum(prevFlows);
   const topCategories = Array.from(cats.entries())
+    .filter(([, v]) => v > 0)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 3)
     .map(([cat, amount]) => {

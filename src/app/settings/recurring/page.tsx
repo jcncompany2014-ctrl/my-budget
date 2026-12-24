@@ -10,6 +10,7 @@ import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Sheet from '@/components/ui/Sheet';
+import WonInput from '@/components/ui/WonInput';
 import { useAccounts } from '@/lib/accounts';
 import { expenseCategoriesByScope } from '@/lib/categories';
 import { fmt, fmtShort } from '@/lib/format';
@@ -517,11 +518,9 @@ function RecurringEditor({
             <label className={fieldLabel} style={{ color: 'var(--color-text-2)' }}>
               금액
             </label>
-            <input
-              type="number"
-              inputMode="numeric"
+            <WonInput
               value={draft.amount || ''}
-              onChange={(e) => patch({ amount: Number(e.target.value) || 0 })}
+              onValue={(v) => patch({ amount: Number(v) })}
               placeholder="0"
               className={inputClass}
               style={inputStyle}

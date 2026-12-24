@@ -11,13 +11,15 @@ import Money from '@/components/Money';
 import PaceChart from '@/components/PaceChart';
 import { SkeletonHome } from '@/components/Skeleton';
 import TopBar from '@/components/TopBar';
+import BarList from '@/components/ui/BarList';
 import CardTitle from '@/components/ui/CardTitle';
 import Hero from '@/components/ui/Hero';
-import { FIXED_CATS as BIZ_FIXED_CATS } from '@/lib/biz-pnl';
+import { computePnl, pnlByMonth } from '@/lib/biz-pnl';
 import { isThinMonth } from '@/lib/budgets';
 import { CATEGORIES } from '@/lib/categories';
 import { dayKeyOffset, localDayKey, todayKey } from '@/lib/dates';
-import { fmt, fmtShort, isExpense, spendByCategory } from '@/lib/format';
+import { flowOf, spendByCategory, spendByMerchant } from '@/lib/flow';
+import { fmt, fmtShort } from '@/lib/format';
 import {
   anomaliesFromIndex,
   categoryShares,
@@ -40,8 +42,7 @@ type Period = 'month' | 'week';
 /** Categories shown before '더 보기'. */
 const FIRST_CATS = 6;
 
-// Categories that are fixed costs whatever the recurring flag says. The business
-// set is the P&L's own, so 고정비 here and on the 손익 screen agree.
+// Personal categories that are fixed costs whatever the recurring flag says.
 const PERSONAL_FIXED_CATS: ReadonlySet<string> = new Set([
   'subs',
   'telecom',
@@ -76,7 +77,7 @@ export default function StatsPage() {
   const periodRows = useMemo(() => {
     const from = dayKeyOffset(-6);
     return tx.filter((t) => {
-      if (!isExpense(t)) return false;
+      if (flowOf(t).spend === 0) return false;
       const k = localDayKey(t.date);
       return period === 'month' ? k.startsWith(ym) : k >= from && k <= today;
     });
@@ -88,23 +89,35 @@ export default function StatsPage() {
   );
   const total = cats.reduce((s, c) => s + c.value, 0);
 
-  // Fixed (구독·정기결제·통신·보험·대출 / 임대료·인건비 등) vs variable spend
-  const fixedVar = useMemo(() => {
-    const fixedCats = mode === 'business' ? BIZ_FIXED_CATS : PERSONAL_FIXED_CATS;
-    const recurringNames = new Set(recurringItems.map((r) => r.name.trim().toLowerCase()));
+  // What the month's spending is made of. The business reads its own P&L, so 고정비
+  // here and on the 손익 screen are the same figure.
+  const makeup = useMemo<[string, number][]>(() => {
+    if (mode === 'business') {
+      const p = computePnl(pnlByMonth(allTx), [ym]);
+      return [
+        ['매출원가', p.cogs],
+        ['고정비', p.fixed],
+        ['변동비', p.variable],
+      ];
+    }
+    const names = new Set(recurringItems.map((r) => r.name.trim().toLowerCase()));
     let fixed = 0;
     let variable = 0;
     for (const t of periodRows) {
-      const amt = Math.abs(t.amount);
+      const { spend } = flowOf(t);
       const isFixed =
         t.recurring === true ||
-        fixedCats.has(t.cat) ||
-        recurringNames.has(t.merchant.trim().toLowerCase());
-      if (isFixed) fixed += amt;
-      else variable += amt;
+        PERSONAL_FIXED_CATS.has(t.cat) ||
+        names.has(t.merchant.trim().toLowerCase());
+      if (isFixed) fixed += spend;
+      else variable += spend;
     }
-    return { fixed, variable };
-  }, [periodRows, recurringItems, mode]);
+    return [
+      ['매달 나가는 돈', fixed],
+      ['그때그때 쓴 돈', variable],
+    ];
+  }, [allTx, periodRows, recurringItems, mode, ym]);
+  const makeupTotal = makeup.reduce((sum, [, v]) => sum + Math.max(0, v), 0);
 
   if (!ready) {
     return <SkeletonHome />;
@@ -279,35 +292,20 @@ export default function StatsPage() {
         </section>
       )}
 
-      {/* Fixed vs variable */}
-      {period === 'month' && fixedVar.fixed + fixedVar.variable > 0 && (
+      {/* What it is made of */}
+      {period === 'month' && makeupTotal > 0 && (
         <section className="px-5 pb-3">
           <div className="rounded-2xl p-5" style={{ background: 'var(--color-card)' }}>
-            <CardTitle className="mb-0">고정 · 변동</CardTitle>
-            <div className="mt-3 flex h-2.5 gap-0.5 overflow-hidden rounded-full">
-              <div
-                style={{
-                  width: `${(fixedVar.fixed / (fixedVar.fixed + fixedVar.variable)) * 100}%`,
-                  background: 'var(--color-primary)',
-                }}
-              />
-              <div style={{ flex: 1, background: 'var(--color-gray-300)' }} />
-            </div>
-            <div className="mt-3 grid grid-cols-2 gap-3">
-              <SplitStat
-                color="var(--color-primary)"
-                label="고정"
-                value={fixedVar.fixed}
-                pct={fixedVar.fixed / (fixedVar.fixed + fixedVar.variable)}
-              />
-              <SplitStat
-                color="var(--color-gray-300)"
-                label="변동"
-                value={fixedVar.variable}
-                pct={fixedVar.variable / (fixedVar.fixed + fixedVar.variable)}
-                alignRight
-              />
-            </div>
+            <CardTitle className="mb-4">{business ? '비용 구조' : '고정 · 변동'}</CardTitle>
+            <BarList
+              rows={makeup.map(([name, v]) => ({
+                key: name,
+                label: name,
+                value: `${v < 0 ? '−' : ''}${fmt(v)}원`,
+                note: `${Math.round((Math.max(0, v) / makeupTotal) * 100)}%`,
+                share: v / makeupTotal,
+              }))}
+            />
           </div>
         </section>
       )}
@@ -539,51 +537,6 @@ function CheckCard() {
   );
 }
 
-function SplitStat({
-  color,
-  label,
-  value,
-  pct,
-  alignRight,
-}: {
-  color: string;
-  label: string;
-  value: number;
-  pct: number;
-  alignRight?: boolean;
-}) {
-  return (
-    <div className={alignRight ? 'text-right' : ''}>
-      <div className={`flex items-center gap-1.5 ${alignRight ? 'justify-end' : ''}`}>
-        <span
-          aria-hidden
-          style={{
-            display: 'inline-block',
-            width: 8,
-            height: 8,
-            borderRadius: 2,
-            background: color,
-          }}
-        />
-        <span style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-xs)', fontWeight: 600 }}>
-          {label} <span className="tnum">{Math.round(pct * 100)}%</span>
-        </span>
-      </div>
-      <p
-        className="tnum mt-0.5"
-        style={{
-          color: 'var(--color-text-1)',
-          fontSize: 'var(--text-base)',
-          fontWeight: 700,
-          letterSpacing: '-0.02em',
-        }}
-      >
-        {fmt(value)}원
-      </p>
-    </div>
-  );
-}
-
 function patternKey(p: SpendingPattern): string {
   if (p.kind === 'weekday-category') return `wd-${p.weekday}-${p.cat}`;
   if (p.kind === 'category-trend') return `tr-${p.cat}`;
@@ -667,18 +620,18 @@ function PatternRow({ p, spendWord }: { p: SpendingPattern; spendWord: string })
 
 function TopMerchants({ expenses }: { expenses: readonly Transaction[] }) {
   const list = useMemo(() => {
-    const map = new Map<string, { value: number; cat: string }>();
+    const catOf = new Map<string, string>();
     for (const t of expenses) {
-      const cur = map.get(t.merchant);
-      map.set(t.merchant, {
-        value: (cur?.value ?? 0) + Math.abs(t.amount),
-        cat: cur?.cat ?? t.cat,
-      });
+      const k = t.merchant.trim().toLowerCase();
+      if (!catOf.has(k)) catOf.set(k, t.cat);
     }
-    return Array.from(map.entries())
-      .map(([merchant, v]) => ({ merchant, ...v }))
-      .sort((a, b) => b.value - a.value)
-      .slice(0, 5);
+    return spendByMerchant(expenses)
+      .slice(0, 5)
+      .map((m) => ({
+        merchant: m.name,
+        value: m.total,
+        cat: catOf.get(m.name.toLowerCase()) ?? 'etc',
+      }));
   }, [expenses]);
 
   if (list.length === 0) return null;

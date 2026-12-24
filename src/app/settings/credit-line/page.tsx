@@ -11,6 +11,7 @@ import DecimalInput from '@/components/ui/DecimalInput';
 import EmptyState from '@/components/ui/EmptyState';
 import { IconDisplay, IconPicker } from '@/components/ui/IconPicker';
 import Sheet from '@/components/ui/Sheet';
+import WonInput from '@/components/ui/WonInput';
 import { linkMissing, useAccounts } from '@/lib/accounts';
 import { computeMonthlyInterest, useCreditLines } from '@/lib/credit-lines';
 import { fmt } from '@/lib/format';
@@ -367,11 +368,9 @@ function Editor({
 
       <div className="grid grid-cols-2 gap-2">
         <Field label="한도 *">
-          <input
-            type="number"
-            inputMode="numeric"
+          <WonInput
             value={draft.limit || ''}
-            onChange={(e) => setDraft({ ...draft, limit: Number(e.target.value) || 0 })}
+            onValue={(v) => setDraft({ ...draft, limit: Number(v) })}
             placeholder="0"
             className="tnum h-12 w-full rounded-xl px-4 outline-none"
             style={{
@@ -383,11 +382,9 @@ function Editor({
           />
         </Field>
         <Field label="현재 사용액">
-          <input
-            type="number"
-            inputMode="numeric"
+          <WonInput
             value={draft.used || ''}
-            onChange={(e) => setDraft({ ...draft, used: Number(e.target.value) || 0 })}
+            onValue={(v) => setDraft({ ...draft, used: Number(v) })}
             placeholder="0"
             className="tnum h-12 w-full rounded-xl px-4 outline-none"
             style={{

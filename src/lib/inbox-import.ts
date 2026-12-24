@@ -23,6 +23,7 @@ import {
   sameCharge,
   sameMerchant,
 } from '@/lib/same-charge';
+import { isSettleGap } from '@/lib/settle-gap';
 import type {
   Account,
   CardRef,
@@ -67,6 +68,8 @@ export type InboxLogEntry = {
   txId?: string;
   /** Rows a cancellation deleted — kept so it can be undone. */
   removed?: Transaction[];
+  /** The cancelled 대납 had been settled already: what I owe the business back for it. */
+  owedBack?: number;
   /** The user reversed this cancellation (its row was restored). */
   undone?: boolean;
 };
@@ -389,6 +392,19 @@ function matchBank(n: CardNotice, accounts: Account[], locked: ReadonlySet<strin
   };
 }
 
+/**
+ * The notice prints the digits of another card than the ones this account has
+ * been told: a second card of the same company, not this one.
+ */
+function anotherCard(a: Account, n: CardNotice): boolean {
+  const printed = n.last4;
+  if (a.type !== 'card' || !printed) return false;
+  const known = [a.last4?.trim(), ...(a.cards ?? []).map((c) => c.last4)].filter(
+    (d): d is string => !!d && d.length === printed.length,
+  );
+  return known.length > 0 && !known.some((d) => digitsMatch(d, printed));
+}
+
 function matchCard(n: CardNotice, accounts: Account[], locked: ReadonlySet<string> = NONE): Match {
   const card: CardRef = { issuer: n.issuer, last4: n.last4 };
   // A 청약 or 적금 at the card's bank is never what a 체크 card draws on.
@@ -405,8 +421,10 @@ function matchCard(n: CardNotice, accounts: Account[], locked: ReadonlySet<strin
   }
   if (n.issuer) {
     const words = issuerKeywords(n.issuer);
-    const named = mine.filter((a) =>
-      words.some((w) => (a.bank ?? '').includes(w) || (a.name ?? '').includes(w)),
+    const named = mine.filter(
+      (a) =>
+        words.some((w) => (a.bank ?? '').includes(w) || (a.name ?? '').includes(w)) &&
+        !anotherCard(a, n),
     );
     // A 체크 card draws on the bank account; anything else is the credit card.
     // Of two cards it could be, the guess is my own one, never the business card.
@@ -429,8 +447,9 @@ function matchCard(n: CardNotice, accounts: Account[], locked: ReadonlySet<strin
       };
     }
     // Learned under this issuer; this notice just prints the digits differently (or not at all).
-    const sameIssuer = mine.filter((a) =>
-      a.cards?.some((c) => c.issuer === n.issuer && (!c.last4 || !n.last4)),
+    const sameIssuer = mine.filter(
+      (a) =>
+        a.cards?.some((c) => c.issuer === n.issuer && (!c.last4 || !n.last4)) && !anotherCard(a, n),
     );
     if (sameIssuer.length === 1) return { account: sameIssuer[0], named: true };
   }
@@ -981,9 +1000,12 @@ export function planImport(
     const seen = seenOf(item.id, raw, n, at, received.getTime());
     const dt = (t: Transaction) => Math.abs(Date.parse(t.date) - at);
     const money = (t: Transaction) => sameMoney(t, krw.amount, fx);
-    /** Money out on its own — not a transfer leg. */
+    /** Money out on its own — not a transfer leg. A 대납 row kept as 채무만 is a charge too. */
     const spent = (t: Transaction) =>
-      t.amount < 0 && !t.transferPairId && !isTransferCategory(t.cat);
+      t.amount < 0 &&
+      !t.transferPairId &&
+      !isSettleGap(t) &&
+      (t.reimburse !== undefined || !isTransferCategory(t.cat));
     const byName = (t: Transaction) =>
       sameMerchant(t.merchant, n.merchant) || sameBrand(t.merchant, n.merchant);
     /**
@@ -1003,6 +1025,7 @@ export function planImport(
       // second notice finds nothing left to cancel.
       const again = cancels.find(
         (c) =>
+          !opts.allowDuplicate &&
           c.id !== item.id &&
           c.currency === n.currency &&
           sameAmount(c.amount, n.amount, n.currency) &&
@@ -1073,6 +1096,7 @@ export function planImport(
           txId: target.id,
           // A row the ledger held can be put back; one only planned in this batch never got there.
           removed: existingIds.has(target.id) ? [target] : undefined,
+          owedBack: target.reimburse === 'done' ? -target.amount : undefined,
         });
         continue;
       }
@@ -1081,7 +1105,7 @@ export function planImport(
       if (n.currency === 'KRW' && /부분\s?(?:승인\s?)?취소/.test(item.text)) {
         const larger = pool.filter((t) => {
           if (t.acc !== account.id || !spent(t) || t.splits?.length || t.fxCurrency) return false;
-          if (t.reimburse === 'done' || removed.has(t.id)) return false;
+          if (removed.has(t.id)) return false;
           if (!(-t.amount > krw.amount) || !sameMerchant(t.merchant, n.merchant)) return false;
           const d = Date.parse(t.date);
           return at - d <= CANCEL_LOOKBACK_MS && d <= at + 10 * 60_000;
@@ -1101,6 +1125,7 @@ export function planImport(
             status: 'cancelled',
             summary,
             txId: row.id,
+            owedBack: row.reimburse === 'done' ? krw.amount : undefined,
           });
           continue;
         }

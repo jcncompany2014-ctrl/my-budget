@@ -8,6 +8,7 @@ import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import EmptyState from '@/components/ui/EmptyState';
 import Sheet from '@/components/ui/Sheet';
+import WonInput from '@/components/ui/WonInput';
 import { payrollCostOf, socialInsuranceRateOf, useBusinessProfile } from '@/lib/business-profile';
 import { todayKey } from '@/lib/dates';
 import { useEmployees } from '@/lib/employees';
@@ -218,11 +219,9 @@ function Editor({
         />
       </Field>
       <Field label="월 기본급">
-        <input
-          type="number"
-          inputMode="numeric"
+        <WonInput
           value={draft.baseSalary || ''}
-          onChange={(ev) => setDraft({ ...draft, baseSalary: Number(ev.target.value) || 0 })}
+          onValue={(v) => setDraft({ ...draft, baseSalary: Number(v) })}
           placeholder="0"
           className="tnum h-12 w-full rounded-xl px-4 outline-none"
           style={{

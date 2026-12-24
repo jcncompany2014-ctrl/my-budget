@@ -162,7 +162,7 @@ describe('부가세 estimate', () => {
       taxpayer: 'simplified',
     });
     expect(big.exempt).toBe(false);
-    expect(big.payable).toBe(900_000);
+    expect(big.payable).toBe(1_200_000);
   });
 });
 
@@ -170,7 +170,7 @@ describe('과세 유형 and 예정고지 stores', () => {
   it('the floored helper agrees with the signed estimate', () => {
     expect(estimateVAT(1_100_000, 8_800_000, 'general')).toBe(0);
     expect(estimateVAT(11_000_000, 1_100_000, 'general')).toBe(900_000);
-    expect(estimateVAT(10_000_000, 2_000_000, 'simplified')).toBe(150_000 - 10_000);
+    expect(estimateVAT(10_000_000, 2_000_000, 'simplified')).toBe(200_000 - 10_000);
   });
 
   it('reads the stored type, falling back to 일반 for anything unknown', () => {

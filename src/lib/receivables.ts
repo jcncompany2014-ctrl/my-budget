@@ -195,6 +195,7 @@ export function ownerOwedLine(owed: OwnerOwed): string {
   const parts: string[] = [];
   if (owed.loans > 0) parts.push(`대여금 ${fmtShort(owed.loans)}`);
   if (owed.reimburse > 0) parts.push(`대납 ${fmtShort(owed.reimburse)}`);
+  if (owed.reimburse < 0) parts.push(`더 받은 정산 −${fmtShort(-owed.reimburse)}`);
   return parts.join(' · ');
 }
 

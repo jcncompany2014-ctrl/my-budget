@@ -3,7 +3,7 @@ import { localDayKey } from '@/lib/dates';
 import { expandByCategory, isSpendingCategory } from '@/lib/format';
 import type { TaxpayerType } from '@/lib/taxpayer';
 import type { Transaction } from '@/lib/types';
-import { RAW_MATERIAL_CATS, taxPaidKind, VAT_INPUT_CATS, vatOf } from '@/lib/vat';
+import { deemedInput, RAW_MATERIAL_CATS, taxPaidKind, VAT_INPUT_CATS, vatOf } from '@/lib/vat';
 
 /**
  * Profit and loss of the business ledger, from recorded rows only.
@@ -25,7 +25,7 @@ import { RAW_MATERIAL_CATS, taxPaidKind, VAT_INPUT_CATS, vatOf } from '@/lib/vat
  */
 
 /** 매출원가 — what goes into the product. */
-const COGS_CATS = new Set(['biz_purchase', 'biz_packaging']);
+export const COGS_CATS: ReadonlySet<string> = new Set(['biz_purchase', 'biz_packaging']);
 
 /**
  * 고정비 — owed whatever the month's sales; a row posted by a 정기결제 is fixed
@@ -80,7 +80,10 @@ export type PnlMonth = {
   ownerDraw: number;
   /** 원재료 (면세) inside `cogs`. */
   raw: number;
-  /** Costs with 1/11 VAT in them (포장재 · 택배 · 임대료 …): a 일반과세자 counts them without it. */
+  /**
+   * Costs with 1/11 VAT in them (포장재 · 택배 · 임대료 …): a 일반과세자 counts
+   * them without it. Not a charge in a foreign currency — there is none in it.
+   */
   taxedCost: number;
   /** 종합소득세 · 지방소득세 paid, inside `variable` — never 필요경비. */
   incomeTaxPaid: number;
@@ -144,6 +147,9 @@ export function pnlByMonth(tx: readonly Transaction[]): Map<string, PnlMonth> {
       continue;
     }
 
+    // 채무만: a debt, whatever splits the row still carries.
+    if (t.cat === 'biz_transfer') continue;
+
     for (const part of expandByCategory(t)) {
       const cat = part.cat;
       if (cat === 'biz_capex') {
@@ -170,7 +176,9 @@ export function pnlByMonth(tx: readonly Transaction[]): Map<string, PnlMonth> {
         continue;
       }
       const cost = -part.amount;
-      if (VAT_INPUT_CATS.has(cat) && !RAW_MATERIAL_CATS.has(cat)) m.taxedCost += cost;
+      if (VAT_INPUT_CATS.has(cat) && !RAW_MATERIAL_CATS.has(cat) && !t.fxCurrency) {
+        m.taxedCost += cost;
+      }
       if (COGS_CATS.has(cat)) {
         m.cogs += cost;
         if (RAW_MATERIAL_CATS.has(cat)) m.raw += cost;
@@ -312,14 +320,14 @@ export function incomeTaxOn(taxable: number): number {
 /**
  * Straight-line depreciation charged in `year` on 설비 bought in earlier and
  * this year's months: cost ÷ (5 × 12) for every month owned, from the month
- * of purchase.
+ * of purchase up to `through` (0–11; the whole year when left out).
  */
 export function depreciationIn(
   year: number,
   months: ReadonlyMap<string, Pick<PnlMonth, 'capex'>>,
-  years = DEPRECIATION_YEARS,
+  through = 11,
 ): number {
-  const life = years * 12;
+  const life = DEPRECIATION_YEARS * 12;
   let total = 0;
   for (const [key, m] of months) {
     if (!(m.capex > 0)) continue;
@@ -327,7 +335,7 @@ export function depreciationIn(
     const start = y * 12 + (mo - 1);
     const end = start + life - 1;
     const from = Math.max(start, year * 12);
-    const to = Math.min(end, year * 12 + 11);
+    const to = Math.min(end, year * 12 + through);
     if (to < from) continue;
     total += (m.capex / life) * (to - from + 1);
   }
@@ -387,21 +395,30 @@ export function umbrellaPaidIn(
  *
  * 종합소득세 · 지방소득세 paid from the business are never 필요경비. A
  * 일반과세자's 부가세 passes through: sales, taxed costs and 설비 count without
- * their 1/11, the 부가세 paid is not a cost, and 면세 원재료 · 인건비 · 4대보험 ·
- * 이자 · 보험료 count in full. A 간이과세자 counts what was paid.
+ * their 1/11, the 부가세 paid is not a cost, 면세 원재료 count less the
+ * 의제매입세액 the 부가세 returns credit on them, and 인건비 · 4대보험 · 이자 ·
+ * 보험료 in full. A 간이과세자 counts what was paid. `today` given, 설비 of the
+ * year still running is charged up to this month, as the rest is recorded.
  */
 export function incomeTaxFor(
   year: number,
   months: ReadonlyMap<string, PnlMonth>,
   taxpayer: TaxpayerType = 'general',
+  today?: Date,
 ): IncomeTaxEstimate {
-  const p = computePnl(months, yearKeys(year));
+  const keys = yearKeys(year);
+  const p = computePnl(months, keys);
   let revenue = p.revenue;
   let costs = p.cogs + p.fixed + p.variable - p.incomeTaxPaid;
-  let depreciation = depreciationIn(year, months);
+  const running = today?.getFullYear() === year;
+  let depreciation = depreciationIn(year, months, running ? today.getMonth() : 11);
   if (taxpayer !== 'simplified') {
     revenue -= vatOf(revenue);
     costs -= p.vatPaid + vatOf(p.taxedCost);
+    for (const half of [keys.slice(0, 6), keys.slice(6)]) {
+      const h = computePnl(months, half);
+      costs -= deemedInput(h.revenue, h.raw).tax;
+    }
     depreciation -= vatOf(depreciation);
   }
   const income = revenue - costs - depreciation;

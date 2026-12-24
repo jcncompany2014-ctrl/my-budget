@@ -21,6 +21,7 @@ import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import EmptyState from '@/components/ui/EmptyState';
 import Sheet from '@/components/ui/Sheet';
+import WonInput from '@/components/ui/WonInput';
 import { isLocked, offersTarget } from '@/lib/account-kinds';
 import {
   addLentAccount,
@@ -101,7 +102,7 @@ function deleteNote(
 
 export default function AccountsSettingsPage() {
   const toast = useToast();
-  const { mode } = useMode();
+  const { mode, setMode } = useMode();
   const { accounts, allAccounts, ready, add, update, remove } = useAccounts();
   const { items: recurring } = useAllRecurring();
   const { items: investments } = useInvestments();
@@ -117,12 +118,14 @@ export default function AccountsSettingsPage() {
   useEffect(() => {
     if (!ready) return;
     const id = takeAccountToEdit();
-    const target = id ? accounts.find((a) => a.id === id) : undefined;
+    // Added into the other ledger, by its chip: that ledger's list is the one it is on.
+    const target = id ? allAccounts.find((a) => a.id === id) : undefined;
     if (target) {
+      if (target.scope !== mode) setMode(target.scope);
       setEditing(target);
       setCreating(false);
     }
-  }, [ready, accounts]);
+  }, [ready, allAccounts, mode, setMode]);
 
   if (!ready) {
     return (
@@ -546,7 +549,7 @@ function AccountEditor({
       </Field>
 
       {/* An account added to the wrong ledger moves with its rows, re-filed there. */}
-      {!isNew && (
+      {!isNew && !ownerLoan && (
         <Field label="장부">
           <div className="grid grid-cols-2 gap-2">
             {(['personal', 'business'] as const).map((s) => {
@@ -598,15 +601,9 @@ function AccountEditor({
               {neg ? '−' : '+'}
             </button>
           )}
-          <input
-            type="text"
-            inputMode="numeric"
-            pattern="[0-9]*"
-            value={draft.balance ? fmt(draft.balance) : ''}
-            onChange={(e) => {
-              const n = Number(e.target.value.replace(/[^0-9]/g, '')) || 0;
-              setDraft({ ...draft, balance: isCard || neg ? -n : n });
-            }}
+          <WonInput
+            value={Math.abs(draft.balance)}
+            onValue={(v) => setDraft({ ...draft, balance: isCard || neg ? -Number(v) : Number(v) })}
             placeholder="0"
             className="tnum h-12 w-full min-w-0 rounded-xl px-4 text-base font-medium outline-none"
             style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}
@@ -699,15 +696,9 @@ function AccountEditor({
 
       {canTarget && (
         <Field label="목표 금액">
-          <input
-            type="text"
-            inputMode="numeric"
-            pattern="[0-9]*"
-            value={draft.target ? fmt(draft.target) : ''}
-            onChange={(e) => {
-              const n = Number(e.target.value.replace(/[^0-9]/g, '')) || 0;
-              setDraft({ ...draft, target: n > 0 ? n : undefined });
-            }}
+          <WonInput
+            value={draft.target ?? 0}
+            onValue={(v) => setDraft({ ...draft, target: Number(v) || undefined })}
             placeholder="예) 10,000,000"
             className="tnum h-12 w-full rounded-xl px-4 text-base font-medium outline-none"
             style={{ background: 'var(--color-gray-100)', color: 'var(--color-text-1)' }}

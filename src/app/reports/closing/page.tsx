@@ -138,6 +138,7 @@ function ClosingPage() {
     <div className="flex items-center justify-between px-5 pb-10 pt-2 print:hidden">
       <Link
         href={`/reports/closing?ym=${monthKeyOf(year, month - 1)}`}
+        replace
         className="tap flex items-center gap-1 rounded-full px-3 py-2"
         style={navPill}
       >
@@ -147,6 +148,7 @@ function ClosingPage() {
       {!isFutureNext && (
         <Link
           href={`/reports/closing?ym=${monthKeyOf(year, month + 1)}`}
+          replace
           className="tap flex items-center gap-1 rounded-full px-3 py-2"
           style={navPill}
         >

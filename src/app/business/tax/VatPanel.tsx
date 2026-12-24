@@ -7,6 +7,7 @@ import { useToast } from '@/components/Toast';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Hero from '@/components/ui/Hero';
 import Pill from '@/components/ui/Pill';
+import WonInput from '@/components/ui/WonInput';
 import { useBusinessProfile, vatPrepaidFor } from '@/lib/business-profile';
 import { todayKey } from '@/lib/dates';
 import { fmt } from '@/lib/format';
@@ -14,6 +15,7 @@ import { useAllTransactions } from '@/lib/storage';
 import { TAXPAYER_LABEL, type TaxpayerType, useTaxpayerType } from '@/lib/taxpayer';
 import {
   dDay,
+  earlyRefund,
   estimateVat,
   shiftVatPeriod,
   upcomingVatPeriod,
@@ -22,6 +24,10 @@ import {
 } from '@/lib/vat';
 
 const md = (d: Date) => `${d.getMonth() + 1}/${d.getDate()}`;
+
+/** '9월' · '7~9월' */
+const monthsLabel = (keys: string[]) =>
+  `${[...new Set([keys[0], keys[keys.length - 1]])].map((k) => Number(k.slice(5))).join('~')}월`;
 
 const daysTo = (d: Date) => {
   const now = new Date();
@@ -51,6 +57,12 @@ export default function VatPanel() {
   const est = useMemo(
     () => estimateVat(vatByMonth(tx), period, { taxpayer, prepaid }),
     [tx, period, taxpayer, prepaid],
+  );
+
+  // 설비 whose 부가세 can still be claimed before the return.
+  const early = useMemo(
+    () => (taxpayer === 'simplified' ? null : earlyRefund(vatByMonth(tx), period, new Date())),
+    [tx, period, taxpayer, day],
   );
 
   const [prepaidText, setPrepaidText] = useState(prepaid ? String(prepaid) : '');
@@ -156,9 +168,11 @@ export default function VatPanel() {
           </>
         }
       >
-        {est.capexRows > 0 && !est.simplified && (
+        {early && (
           <div className="mt-3">
-            <Pill tone="primary">설비투자 조기환급 대상 · {est.capexRows}건</Pill>
+            <Pill tone="primary">
+              {monthsLabel(early.months)} 설비 조기환급 {fmt(early.amount)}원 · {md(early.due)}까지
+            </Pill>
           </div>
         )}
       </Hero>
@@ -167,23 +181,29 @@ export default function VatPanel() {
         <div className="overflow-hidden rounded-2xl" style={{ background: 'var(--color-card)' }}>
           <Row label="매출 (공급대가)" value={est.sales} />
           <Row
-            label={est.simplified ? '납부세액 (부가가치율 15% 가정)' : '매출세액 (1/11)'}
+            label={est.simplified ? '납부세액 (부가가치율 20% · 제조업)' : '매출세액 (1/11)'}
             value={est.output}
-            tone="var(--color-primary)"
+            tone="var(--color-primary-ink)"
           />
           <Row label="공제 매입 (설비 포함)" value={est.purchases} />
           <Row
             label={est.simplified ? '매입 공제 (0.5%)' : '매입세액 (1/11)'}
             value={est.input}
-            tone="var(--color-primary)"
+            tone="var(--color-primary-ink)"
           />
           {est.raw !== 0 && (
             <>
               <Row
-                label={est.deemedBase < est.raw ? '면세 원재료 (한도 적용)' : '면세 원재료'}
-                value={est.raw}
+                label={
+                  est.deemedBase < est.raw ? `면세 원재료 (${fmt(est.raw)} 중 한도)` : '면세 원재료'
+                }
+                value={est.deemedBase}
               />
-              <Row label="의제매입세액 (4/104)" value={est.deemed} tone="var(--color-primary)" />
+              <Row
+                label="의제매입세액 (4/104)"
+                value={est.deemed}
+                tone="var(--color-primary-ink)"
+              />
             </>
           )}
           <div
@@ -194,13 +214,11 @@ export default function VatPanel() {
               className="tnum"
               style={{ color: 'var(--color-text-2)', fontSize: 'var(--text-sm)', fontWeight: 500 }}
             >
-              {noticeWord} 납부액 · {md(period.notice)}
+              {noticeWord} 금액 · {md(period.notice)}
             </span>
-            <input
-              type="number"
-              inputMode="numeric"
+            <WonInput
               value={prepaidText}
-              onChange={(e) => setPrepaidText(e.target.value)}
+              onValue={setPrepaidText}
               onBlur={savePrepaid}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur();

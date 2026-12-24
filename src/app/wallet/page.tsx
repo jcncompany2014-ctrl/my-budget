@@ -14,6 +14,7 @@ import TopBar from '@/components/TopBar';
 import EmptyState from '@/components/ui/EmptyState';
 import { IconDisplay } from '@/components/ui/IconPicker';
 import Sheet from '@/components/ui/Sheet';
+import WonInput from '@/components/ui/WonInput';
 import { isLocked } from '@/lib/account-kinds';
 import { billingLinkMissing, linkMissing, updateAccount, useAccounts } from '@/lib/accounts';
 import {
@@ -30,7 +31,7 @@ import { DEPRECIATION_YEARS, pnlByMonth } from '@/lib/biz-pnl';
 import { nextBill } from '@/lib/card-billing';
 import { computeMonthlyInterest, useCreditLines } from '@/lib/credit-lines';
 import { daysUntilKey, localDayKey } from '@/lib/dates';
-import { fmt, fmtShort } from '@/lib/format';
+import { fmt, fmtShort, pctOf } from '@/lib/format';
 import { useInvestments } from '@/lib/investments';
 import { loanOutlook, useLoans } from '@/lib/loans';
 import {
@@ -44,7 +45,7 @@ import {
   receivableParts,
   splitCash,
 } from '@/lib/net-worth';
-import { isOwnerLoanDebt, type OwnerOwed } from '@/lib/owner-ledger';
+import { isOwnerLoanDebt, type OwnerOwed, ownerOwed } from '@/lib/owner-ledger';
 import { usePrinciples } from '@/lib/principles';
 import { useHoldingQuotes } from '@/lib/quotes';
 import {
@@ -57,6 +58,7 @@ import {
 import { isActiveAt, useAllRecurring } from '@/lib/recurring';
 import { presetSearch } from '@/lib/search-view';
 import { addTransactions, removeTransaction, useAllTransactions } from '@/lib/storage';
+import { useTaxpayerType } from '@/lib/taxpayer';
 import { tint } from '@/lib/tint';
 import type {
   Account,
@@ -101,7 +103,7 @@ function maturityLabel(day: string | undefined): string | null {
 const NO_TX: readonly Transaction[] = [];
 
 export default function WalletPage() {
-  const { accounts, ready } = useAccounts();
+  const { accounts, allAccounts, ready } = useAccounts();
   const { items: loans, ready: loansReady } = useLoans();
   const { items: creditLines } = useCreditLines();
   const { items: investmentItems, ready: invReady } = useInvestments();
@@ -110,8 +112,13 @@ export default function WalletPage() {
   const { tx: allTx } = useAllTransactions();
   // 대납 + 사업자 대여금: the figure /reimburse opens with. Net worth takes only
   // the 대납 part — the 대여금 is already an account (personal) or a loan (business).
-  const owed = useOwnerOwed();
   const { mode } = useMode();
+  const mine = useOwnerOwed();
+  // The business counts its own 대표 차입금 when no 사업자 대여금 mirrors it, as its home does.
+  const owed = useMemo(
+    () => (mode === 'business' ? ownerOwed(allTx, allAccounts, loans) : mine),
+    [mode, allTx, allAccounts, loans, mine],
+  );
   const [checking, setChecking] = useState<Account | null>(null);
 
   const modeInvestments = useMemo(
@@ -126,9 +133,10 @@ export default function WalletPage() {
   const bizOwed = useMemo(() => businessOwed(owed, loanSplit.inOwner), [owed, loanSplit]);
   const split = useMemo(() => splitCash(accounts, recurring), [accounts, recurring]);
   // 설비 at the book value the 종소세 tab's 감가상각 leaves (pnlByMonth is cached per ledger).
+  const { value: taxpayer } = useTaxpayerType();
   const equipment = useMemo(
-    () => (mode === 'business' ? equipmentValue(pnlByMonth(allTx), new Date()) : 0),
-    [allTx, mode],
+    () => (mode === 'business' ? equipmentValue(pnlByMonth(allTx), new Date(), taxpayer) : 0),
+    [allTx, mode, taxpayer],
   );
   const groups = useMemo(() => {
     const invAccounts = accounts.filter((a) => a.type === 'investment');
@@ -278,9 +286,15 @@ export default function WalletPage() {
   const oldestAge = friendSum.oldest ? ageLabel(friendSum.oldest) : null;
   const afterInvest = (
     <>
-      {mode === 'personal' && (owed.total > 0 || friends.length > 0) && (
+      {mode === 'personal' && (owed.total !== 0 || friends.length > 0) && (
         <Section title="받을 돈">
-          {owed.total > 0 && <ReimburseCard label="사업이 갚을 돈" owed={owed} tone="text" />}
+          {owed.total !== 0 && (
+            <ReimburseCard
+              label={owed.total > 0 ? '사업이 갚을 돈' : '사업에 돌려줄 돈'}
+              owed={owed}
+              tone="text"
+            />
+          )}
           {friends.length > 0 && (
             <Link href="/receivables" className="tap flex items-center gap-3 px-5 py-3">
               <RoundIcon>
@@ -735,7 +749,7 @@ function InvestmentRow({
 
 /** '690/1,000만 · 69% · 이번 달 +0원' with a bar. */
 function TargetBar({ value, target, flow }: { value: number; target: number; flow: number }) {
-  const pct = target > 0 ? Math.max(0, Math.round((value / target) * 100)) : 0;
+  const pct = pctOf(value, target);
   return (
     <div className="mt-3">
       <div
@@ -778,7 +792,7 @@ function savingNote(
 
 /** A bank account kept at a level (사업 여유비): '310/370만 · 84%'. */
 function targetNote(value: number, target: number): string {
-  return `목표 ${man(value)}/${man(target)}만 · ${Math.max(0, Math.round((value / target) * 100))}%`;
+  return `목표 ${man(value)}/${man(target)}만 · ${pctOf(value, target)}%`;
 }
 
 /**
@@ -1117,12 +1131,9 @@ function BalanceSheet({
           >
             {neg ? '−' : '+'}
           </button>
-          <input
-            type="text"
-            inputMode="numeric"
-            pattern="[0-9]*"
-            value={text ? fmt(Number(text)) : ''}
-            onChange={(e) => setText(e.target.value.replace(/[^0-9]/g, ''))}
+          <WonInput
+            value={text}
+            onValue={setText}
             placeholder={blank ? '보유 종목은 빼고' : '0'}
             aria-label={actualLabel}
             className="tnum h-12 w-full min-w-0 rounded-xl px-4 outline-none"

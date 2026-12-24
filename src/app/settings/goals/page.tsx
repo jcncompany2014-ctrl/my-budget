@@ -6,6 +6,7 @@ import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import { IconDisplay, IconPicker } from '@/components/ui/IconPicker';
 import Sheet from '@/components/ui/Sheet';
+import WonInput from '@/components/ui/WonInput';
 import { useAllAccounts } from '@/lib/accounts';
 import { fmt } from '@/lib/format';
 import { goalDueText, isGoalAccount, monthsGoalNote, useGoalProgress, useGoals } from '@/lib/goals';
@@ -353,13 +354,9 @@ function GoalEditor({
             </span>
           </div>
         ) : (
-          <input
-            type="number"
-            inputMode="numeric"
+          <WonInput
             value={draft.target || ''}
-            onChange={(e) =>
-              setDraft({ ...draft, target: Math.max(0, Number(e.target.value) || 0) })
-            }
+            onValue={(v) => setDraft({ ...draft, target: Number(v) })}
             placeholder="0"
             className="tnum h-12 w-full rounded-xl px-4 outline-none"
             style={inputStyle}
@@ -385,13 +382,9 @@ function GoalEditor({
           ))}
         </div>
         {linked.length === 0 && (
-          <input
-            type="number"
-            inputMode="numeric"
+          <WonInput
             value={draft.current || ''}
-            onChange={(e) =>
-              setDraft({ ...draft, current: Math.max(0, Number(e.target.value) || 0) })
-            }
+            onValue={(v) => setDraft({ ...draft, current: Number(v) })}
             placeholder="지금 모인 돈"
             className="tnum mt-2 h-12 w-full rounded-xl px-4 outline-none"
             style={inputStyle}

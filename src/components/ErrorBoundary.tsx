@@ -54,7 +54,7 @@ export default class ErrorBoundary extends Component<Props, State> {
               className="mb-5"
               style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
             >
-              데이터는 안전합니다. 아래 버튼으로 다시 시도해 보세요.
+              데이터는 안전해요. 아래 버튼으로 다시 시도해 보세요.
             </p>
             <pre
               className="mb-5 overflow-x-auto rounded-xl p-3 text-left"

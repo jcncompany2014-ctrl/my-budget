@@ -10,9 +10,11 @@ import TopBar from '@/components/TopBar';
 import EmptyState from '@/components/ui/EmptyState';
 import Pill from '@/components/ui/Pill';
 import Section from '@/components/ui/Section';
+import WonInput from '@/components/ui/WonInput';
 import { useAccounts, useAllAccounts } from '@/lib/accounts';
 import { CATEGORIES, expenseCategoriesByScope } from '@/lib/categories';
-import { fmt, fmtSigned, isExpense } from '@/lib/format';
+import { flowOf } from '@/lib/flow';
+import { fmt, fmtSigned } from '@/lib/format';
 import {
   holdSearchView,
   matchesSearch,
@@ -157,7 +159,7 @@ export default function SearchPage() {
 
   const totalFound = useMemo(() => {
     let sum = 0;
-    for (const t of results) if (isExpense(t)) sum += Math.abs(t.amount);
+    for (const t of results) sum += flowOf(t).spend;
     return sum;
   }, [results]);
 
@@ -323,11 +325,9 @@ export default function SearchPage() {
               금액 범위
             </p>
             <div className="grid grid-cols-2 gap-2">
-              <input
-                type="number"
-                inputMode="numeric"
+              <WonInput
                 value={minAmount}
-                onChange={(e) => setMinAmount(e.target.value)}
+                onValue={setMinAmount}
                 placeholder="최소"
                 className="tnum h-11 w-full rounded-xl px-3 outline-none"
                 style={{
@@ -336,11 +336,9 @@ export default function SearchPage() {
                   fontSize: 'var(--text-sm)',
                 }}
               />
-              <input
-                type="number"
-                inputMode="numeric"
+              <WonInput
                 value={maxAmount}
-                onChange={(e) => setMaxAmount(e.target.value)}
+                onValue={setMaxAmount}
                 placeholder="최대"
                 className="tnum h-11 w-full rounded-xl px-3 outline-none"
                 style={{

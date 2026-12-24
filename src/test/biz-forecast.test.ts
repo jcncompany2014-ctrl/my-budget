@@ -226,7 +226,7 @@ describe('business cash forecast', () => {
     };
     const f = run({ recurring: [], tx: [sales] });
     expect(f.events).toEqual([
-      expect.objectContaining({ date: '2027-01-25', amount: -1_000_000, kind: 'vat' }),
+      expect.objectContaining({ date: '2027-01-25', amount: -1_000_000, kind: 'tax' }),
     ]);
     const prepaid = run({ recurring: [], tx: [sales], vatPrepaid: { '2026-2': 400_000 } });
     expect(prepaid.events[0].amount).toBe(-600_000);

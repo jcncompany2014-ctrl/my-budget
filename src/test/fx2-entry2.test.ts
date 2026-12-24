@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { noticeTwin } from '@/lib/auto-categorize';
 import { CATEGORIES } from '@/lib/categories';
-import { favoriteOf, favoriteRow, savingsTransferTo } from '@/lib/favorites';
+import { favoriteOf, favoriteRow, savingsTargets } from '@/lib/favorites';
 import {
   chargeLabel,
   heldTwins,
@@ -287,14 +287,12 @@ describe('R4 a ★ saved from an entry and tapped on 빠른 입력', () => {
       cat: 'saving',
       acc: 'main',
     };
-    expect(savingsTransferTo(personal, entry)?.id).toBe('savings');
-    expect(savingsTransferTo(personal, { ...entry, acc: 'savings' })).toBeUndefined();
-    expect(savingsTransferTo(personal, { ...entry, cat: 'food' })).toBeUndefined();
-    expect(savingsTransferTo(personal, { ...entry, type: 'income' })).toBeUndefined();
-    expect(
-      savingsTransferTo([bizMain], { ...entry, scope: 'business', acc: 'biz' }),
-    ).toBeUndefined();
-    expect(savingsTransferTo(personal, { ...entry, acc: 'gone' })).toBeUndefined();
+    expect(savingsTargets(personal, entry).map((a) => a.id)).toEqual(['savings']);
+    expect(savingsTargets(personal, { ...entry, acc: 'savings' })).toEqual([]);
+    expect(savingsTargets(personal, { ...entry, cat: 'food' })).toEqual([]);
+    expect(savingsTargets(personal, { ...entry, type: 'income' })).toEqual([]);
+    expect(savingsTargets([bizMain], { ...entry, scope: 'business', acc: 'biz' })).toEqual([]);
+    expect(savingsTargets(personal, { ...entry, acc: 'gone' })).toEqual([]);
   });
 });
 

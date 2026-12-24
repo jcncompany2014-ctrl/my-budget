@@ -44,7 +44,7 @@ import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import Sheet from '@/components/ui/Sheet';
-import { lastAutoBackupAt, restoreLastAutoBackup } from '@/lib/auto-backup';
+import { lastAutoBackupAt, performAutoBackup, restoreLastAutoBackup } from '@/lib/auto-backup';
 import { clearAll, downloadBackup, importBackup, unreadableRows } from '@/lib/backup';
 import { cloudSyncConfigured } from '@/lib/cloud-sync';
 import { downloadCSV, transactionsToCSV } from '@/lib/csv';
@@ -388,14 +388,17 @@ export default function SettingsPage() {
       <ConfirmDialog
         open={confirming === 'reset'}
         title="모든 데이터를 초기화할까요?"
-        description="저장된 모든 거래·계좌·예산이 사라져요. 백업 파일이 있으면 복원할 수 있어요."
+        description="거래·계좌·예산과 카드 알림 주소가 지워져요. 지우기 직전 상태는 이 기기에 남겨 둬서 '자동 백업으로 되돌리기'로 살릴 수 있어요."
         confirmLabel="초기화"
         danger
         onCancel={() => setConfirming(null)}
         onConfirm={() => {
-          clearAll();
-          toast.show('초기화 완료', 'info');
           setConfirming(null);
+          if (!performAutoBackup()) {
+            toast.show('되돌릴 백업을 만들지 못해서 지우지 않았어요', 'error');
+            return;
+          }
+          clearAll();
           window.location.replace('/');
         }}
       />

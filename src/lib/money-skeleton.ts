@@ -12,7 +12,8 @@ import {
 import { dailyAllowance, fixedCosts } from '@/lib/daily-allowance';
 import { localDayKey, parseLocalDay } from '@/lib/dates';
 import { emergencyFund, floorMonths } from '@/lib/emergency';
-import { expandByCategory, fmtShort, isExpense } from '@/lib/format';
+import { flowOf } from '@/lib/flow';
+import { fmtShort, pctOf } from '@/lib/format';
 import {
   dayAgg,
   type LedgerIndex,
@@ -163,9 +164,9 @@ export function scanLedger(tx: readonly Transaction[], today: Date): LedgerScan 
     const key = localDayKey(t.date);
     if (key.slice(0, 7) !== ym) continue;
     monthRows.push(t);
-    if (key === day && isExpense(t)) {
-      for (const p of expandByCategory(t)) {
-        todayByCat.set(p.cat, (todayByCat.get(p.cat) ?? 0) + Math.abs(p.amount));
+    if (key === day) {
+      for (const p of flowOf(t).parts) {
+        todayByCat.set(p.cat, (todayByCat.get(p.cat) ?? 0) + p.amount);
       }
     }
     const kw = pledgeKeyword(t);
@@ -227,7 +228,7 @@ export function homeBudget(input: {
   const { tx, budgets, recurring, today, usdKrw } = input;
   const idx = ledgerIndex(tx);
   const day = localDayKey(today);
-  const spentToday = dayAgg(idx, 'personal', day).expense;
+  const spentToday = Math.max(0, dayAgg(idx, 'personal', day).expense);
   if (Object.keys(budgets).length === 0) return { spentToday, budget: null };
   const ym = day.slice(0, 7);
   const scan = scanLedger(tx, today);
@@ -398,14 +399,17 @@ function autoSavingRow(ctx: Ctx): SkeletonRow {
 function investRow(ctx: Ctx): SkeletonRow {
   const { investmentValueOf, principles } = ctx.input;
   const base = { id: 'invest', label: '투자 계좌', href: '/wallet' } as const;
-  const accounts = ctx.personal.filter((a) => a.type === 'investment');
-  if (accounts.length === 0) {
+  const all = ctx.personal.filter((a) => a.type === 'investment');
+  if (all.length === 0) {
     return { ...base, value: '—', sub: '투자 계좌가 없어요', tone: 'muted' };
   }
+  // An account with a target of its own is measured against that one, on 자산.
+  const following = all.filter((a) => !a.target);
+  const accounts = following.length > 0 ? following : all;
   const value = accounts.reduce((s, a) => s + investmentValueOf(a), 0);
   const target = principles.investTarget;
   if (!(target > 0)) return { ...base, value: fmtShort(value), tone: 'muted' };
-  const pct = Math.floor((Math.max(0, value) / target) * 100);
+  const pct = pctOf(value, target);
   return {
     ...base,
     value: `${manPair(value, target)} · ${pct}%`,
@@ -421,9 +425,9 @@ function ownerRow(ctx: Ctx): SkeletonRow | null {
   const lent = ownerOwed([], accounts).loans;
   const due = ctx.scan.reimburseDue;
   const total = lent + due;
-  if (!(total > 0)) return null;
+  if (total === 0) return null;
   const parts: string[] = [];
-  if (due > 0) parts.push(`대납 ${fmtShort(due)}`);
+  if (due !== 0) parts.push(`${due > 0 ? '대납' : '더 받은 정산'} ${fmtShort(Math.abs(due))}`);
   if (lent > 0) {
     // The earliest repayment date promised, if any: still ahead, or gone by.
     const promised = accounts
@@ -439,8 +443,8 @@ function ownerRow(ctx: Ctx): SkeletonRow | null {
   }
   return {
     id: 'owner',
-    label: '사업이 갚을 돈',
-    value: fmtShort(total),
+    label: total > 0 ? '사업이 갚을 돈' : '사업에 돌려줄 돈',
+    value: fmtShort(Math.abs(total)),
     sub: parts.join(' · '),
     tone: 'muted',
     href: '/reimburse',

@@ -83,7 +83,7 @@ export default function CashflowPage() {
                   className="tnum mt-1"
                   style={{ color: 'var(--color-text-3)', fontSize: 'var(--text-xs)' }}
                 >
-                  입금 예정 {fmtShort(pendingIn)} · 들어오기 전이라 빠짐
+                  입금 예정 {fmtShort(pendingIn)} · 들어오면 더해져요
                 </p>
               )}
             </div>
@@ -133,7 +133,7 @@ export default function CashflowPage() {
                   }}
                 >
                   {e.name}
-                  {e.kind === 'vat' && (
+                  {e.kind === 'tax' && (
                     <span
                       style={{
                         color: 'var(--color-text-3)',
@@ -173,7 +173,7 @@ export default function CashflowPage() {
                   fontWeight: 500,
                 }}
               >
-                {l.name} · 조건 미입력 (빠짐)
+                {l.name} · 금리·납입일을 넣으면 잡혀요
               </span>
               <ChevronRight size={16} color="var(--color-text-4)" />
             </Link>

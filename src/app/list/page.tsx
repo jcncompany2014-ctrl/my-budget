@@ -14,7 +14,9 @@ import EmptyState from '@/components/ui/EmptyState';
 import Sheet from '@/components/ui/Sheet';
 import { CATEGORIES, expenseCategoriesByScope } from '@/lib/categories';
 import { localDayKey } from '@/lib/dates';
-import { fmt, isExpense, isIncome, isPersonalInflow } from '@/lib/format';
+import { flowOf } from '@/lib/flow';
+import { fmt } from '@/lib/format';
+import { ledgerIndex, monthAgg } from '@/lib/ledger-index';
 import {
   patchTransactions,
   removeTransactions,
@@ -45,7 +47,7 @@ const fmtDay = (iso: string) => {
 
 export default function ListPage() {
   const { tx, ready } = useTransactions();
-  const { restore } = useAllTransactions();
+  const { tx: allTx, restore } = useAllTransactions();
   const { mode } = useMode();
   const toast = useToast();
   const [offset, setOffsetState] = useState(view.offset);
@@ -102,11 +104,12 @@ export default function ListPage() {
     });
   }, [tx, inMonth, filter, query]);
 
-  // The month's totals, whatever filter or search is applied below them. Personal
-  // money in counts 대표 보수, as home and 결산 do.
-  const moneyIn = mode === 'personal' ? isPersonalInflow : isIncome;
-  const expense = inMonth.filter(isExpense).reduce((s, t) => s + Math.abs(t.amount), 0);
-  const income = inMonth.filter(moneyIn).reduce((s, t) => s + t.amount, 0);
+  // The month's totals, whatever filter or search is applied below them.
+  const { expense, inflow: income } = monthAgg(
+    ledgerIndex(allTx),
+    mode,
+    localDayKey(month).slice(0, 7),
+  );
 
   // Future-dated rows (a planned payment) must be reachable too.
   const maxOffset = useMemo(() => {
@@ -380,7 +383,10 @@ export default function ListPage() {
       <section className="space-y-3 px-5 pb-24">
         {groupedByDay.length === 0 && <EmptyState icon={Inbox} title="내역이 없어요" />}
         {groupedByDay.map(([day, items]) => {
-          const total = items.reduce((s, t) => s + (isExpense(t) ? Math.abs(t.amount) : 0), 0);
+          const total = Math.max(
+            0,
+            items.reduce((s, t) => s + flowOf(t).spend, 0),
+          );
           return (
             <div key={day}>
               <div className="mb-1.5 flex items-center justify-between px-1">

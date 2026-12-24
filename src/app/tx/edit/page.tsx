@@ -6,8 +6,9 @@ import CategoryIcon from '@/components/icons/CategoryIcon';
 import { SkeletonHome } from '@/components/Skeleton';
 import { useToast } from '@/components/Toast';
 import Sheet from '@/components/ui/Sheet';
+import WonInput from '@/components/ui/WonInput';
 import { useAccounts } from '@/lib/accounts';
-import { CATEGORIES, expenseCategoriesByScope, incomeCategoriesByScope } from '@/lib/categories';
+import { CATEGORIES, categoriesForRow, expenseCategoriesByScope } from '@/lib/categories';
 import { localDayKey, localTimeHHMM } from '@/lib/dates';
 import { fmt } from '@/lib/format';
 import { useAllTransactions } from '@/lib/storage';
@@ -60,7 +61,7 @@ function EditTxPage() {
 
   const scope: Scope = item?.scope ?? 'personal';
   const expenseList = useMemo(() => expenseCategoriesByScope(scope), [scope]);
-  const incomeList = useMemo(() => incomeCategoriesByScope(scope), [scope]);
+  const incomeList = useMemo(() => categoriesForRow(1, scope), [scope]);
   const cats = type === 'expense' ? expenseList : incomeList;
 
   if (!ready) {
@@ -94,6 +95,8 @@ function EditTxPage() {
   const totalSplit = splits.reduce((s, x) => s + Math.abs(x.amount), 0);
   const numericAbs = Math.abs(Number(amount) || 0);
   const splitsRemainder = numericAbs - totalSplit;
+  // What the last part would have to be for the parts to add up again.
+  const lastSplit = Math.abs(splits.at(-1)?.amount ?? 0) + splitsRemainder;
   const valid =
     Number(amount) > 0 &&
     cat !== '' &&
@@ -189,11 +192,9 @@ function EditTxPage() {
           className="flex items-baseline gap-2 rounded-xl px-4 py-3"
           style={{ background: 'var(--color-gray-100)' }}
         >
-          <input
-            type="number"
-            inputMode="numeric"
+          <WonInput
             value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+            onValue={setAmount}
             placeholder="0"
             className="tnum w-full bg-transparent text-2xl font-bold tracking-tight outline-none"
             style={{ color: 'var(--color-text-1)' }}
@@ -202,11 +203,6 @@ function EditTxPage() {
             원
           </span>
         </div>
-        {Number(amount) > 0 && (
-          <p className="mt-1 text-xxs" style={{ color: 'var(--color-text-3)' }}>
-            {fmt(Number(amount))}원
-          </p>
-        )}
       </Field>
 
       {!isLeg && (
@@ -308,6 +304,41 @@ function EditTxPage() {
               </span>
             )}
           </button>
+          {splits.length > 0 && numericAbs > 0 && splitsRemainder !== 0 && (
+            <div className="mt-1.5 flex items-center justify-between gap-2 px-1">
+              <p
+                className="tnum"
+                style={{
+                  color: 'var(--color-danger-ink)',
+                  fontSize: 'var(--text-xs)',
+                  fontWeight: 600,
+                }}
+              >
+                분할 합계가 {fmt(splitsRemainder)}원 {splitsRemainder > 0 ? '모자라요' : '넘어요'}
+              </p>
+              {lastSplit > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSplits(
+                      splits.map((s, i) =>
+                        i === splits.length - 1 ? { ...s, amount: lastSplit } : s,
+                      ),
+                    )
+                  }
+                  className="tap shrink-0 rounded-full px-3 py-1.5"
+                  style={{
+                    background: 'var(--color-primary-soft)',
+                    color: 'var(--color-primary-ink)',
+                    fontSize: 'var(--text-xs)',
+                    fontWeight: 600,
+                  }}
+                >
+                  마지막 항목에 맞추기
+                </button>
+              )}
+            </div>
+          )}
         </Field>
       )}
 
@@ -480,11 +511,9 @@ function SplitsEditor({
                     </option>
                   ))}
                 </select>
-                <input
-                  type="number"
-                  inputMode="numeric"
+                <WonInput
                   value={s.amount || ''}
-                  onChange={(e) => update(i, { amount: Number(e.target.value) || 0 })}
+                  onValue={(v) => update(i, { amount: Number(v) })}
                   placeholder="0"
                   className="tnum w-24 rounded-lg px-2 py-2 text-right outline-none"
                   style={{
@@ -545,7 +574,7 @@ function SplitsEditor({
           className="mt-2"
           style={{ color: 'var(--color-danger-ink)', fontSize: 'var(--text-xxs)', fontWeight: 500 }}
         >
-          분할 합계가 거래 총액과 정확히 일치해야 저장돼요
+          분할 합계가 거래 금액과 같아야 저장돼요
         </p>
       )}
     </>

@@ -1,5 +1,5 @@
 import { localDayKey } from '@/lib/dates';
-import { expandByCategory, isExpense, isIncome, isPersonalInflow } from '@/lib/format';
+import { flowOf } from '@/lib/flow';
 import type { Scope, Transaction } from '@/lib/types';
 
 /**
@@ -16,23 +16,21 @@ import type { Scope, Transaction } from '@/lib/types';
  */
 
 export type DayAgg = {
-  /** Spending (isExpense), positive. */
+  /** Spending less money given back (flowOf); below zero on a day of refunds only. */
   expense: number;
-  /** Revenue/income (isIncome). */
-  income: number;
+  /** Money in, 대표 보수 included — for the business ledger, 매출. */
+  inflow: number;
   count: number;
 };
 
 export type MonthAgg = {
-  /** Spending (isExpense), positive. */
+  /** Spending less money given back (flowOf). Business: the P&L's costs. */
   expense: number;
-  /** Income (isIncome) — for the business ledger this is revenue. */
-  income: number;
-  /** Personal ledger: income plus 대표 보수 (isPersonalInflow). Business: same as income. */
+  /** Personal: money in, 대표 보수 included. Business: 매출, less sales given back. */
   inflow: number;
   /** Money moved into savings ('saving' outflows), positive. */
   saving: number;
-  /** Spending per category, splits counted under their own categories, positive. */
+  /** Spending per category, splits counted under their own categories, less money given back. */
   byCat: Map<string, number>;
   /** Rows of any kind. */
   count: number;
@@ -53,7 +51,6 @@ const cache = new WeakMap<readonly Transaction[], LedgerIndex>();
 
 const emptyMonth = (): MonthAgg => ({
   expense: 0,
-  income: 0,
   inflow: 0,
   saving: 0,
   byCat: new Map(),
@@ -62,7 +59,7 @@ const emptyMonth = (): MonthAgg => ({
   days: 0,
 });
 
-const emptyDay = (): DayAgg => ({ expense: 0, income: 0, count: 0 });
+const emptyDay = (): DayAgg => ({ expense: 0, inflow: 0, count: 0 });
 
 export const EMPTY_MONTH: Readonly<MonthAgg> = Object.freeze(emptyMonth());
 export const EMPTY_DAY: Readonly<DayAgg> = Object.freeze(emptyDay());
@@ -97,19 +94,21 @@ export function ledgerIndex(tx: readonly Transaction[]): LedgerIndex {
     d.count += 1;
     if (t.source === 'notification') m.notif += 1;
 
-    if (isExpense(t)) {
-      const amt = -t.amount;
-      m.expense += amt;
-      d.expense += amt;
-      for (const part of expandByCategory(t)) {
-        m.byCat.set(part.cat, (m.byCat.get(part.cat) ?? 0) + Math.abs(part.amount));
-      }
-    } else if (isIncome(t)) {
-      m.income += t.amount;
-      d.income += t.amount;
+    const flow = flowOf(t);
+    m.expense += flow.spend;
+    d.expense += flow.spend;
+    m.inflow += flow.income;
+    d.inflow += flow.income;
+    for (const part of flow.parts) {
+      m.byCat.set(part.cat, (m.byCat.get(part.cat) ?? 0) + part.amount);
     }
-    if (scope === 'personal' ? isPersonalInflow(t) : isIncome(t)) m.inflow += t.amount;
     if (t.cat === 'saving' && t.amount < 0) m.saving -= t.amount;
+  }
+  // A month that got back more than it spent: the rest is money in, not negative spending.
+  for (const m of idx.personal.months.values()) {
+    if (m.expense >= 0) continue;
+    m.inflow -= m.expense;
+    m.expense = 0;
   }
   cache.set(tx, idx);
   return idx;

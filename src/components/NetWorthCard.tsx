@@ -13,6 +13,7 @@ import { computeNetWorth, equipmentValue } from '@/lib/net-worth';
 import { useRecordNetWorth } from '@/lib/net-worth-history';
 import { useHoldingQuotes } from '@/lib/quotes';
 import { useAllTransactions } from '@/lib/storage';
+import { useTaxpayerType } from '@/lib/taxpayer';
 import { useReimburseDue } from '@/lib/use-reimburse';
 
 /**
@@ -33,9 +34,10 @@ export default function NetWorthCard() {
   const reimburseDue = useReimburseDue();
   // The business's 설비 at book value, as the 자산 tab counts it.
   const { tx } = useAllTransactions();
+  const { value: taxpayer } = useTaxpayerType();
   const equipment = useMemo(
-    () => (mode === 'business' ? equipmentValue(pnlByMonth(tx), new Date()) : 0),
-    [tx, mode],
+    () => (mode === 'business' ? equipmentValue(pnlByMonth(tx), new Date(), taxpayer) : 0),
+    [tx, mode, taxpayer],
   );
   const nw = computeNetWorth({
     accounts,

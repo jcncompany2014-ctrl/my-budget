@@ -13,7 +13,8 @@ import EmptyState from '@/components/ui/EmptyState';
 import Hero from '@/components/ui/Hero';
 import { findBrand } from '@/lib/brands';
 import { CATEGORIES } from '@/lib/categories';
-import { fmt, isExpense, isIncome } from '@/lib/format';
+import { flowOf } from '@/lib/flow';
+import { fmt } from '@/lib/format';
 import { useAllTransactions } from '@/lib/storage';
 import type { Transaction } from '@/lib/types';
 
@@ -53,12 +54,16 @@ function MerchantPage() {
   );
 
   const stats = useMemo(() => {
-    const spends = list.filter(isExpense);
-    const incomes = list.filter(isIncome);
-    const totalSpent = spends.reduce((s, t) => s + Math.abs(t.amount), 0);
-    const totalIncome = incomes.reduce((s, t) => s + t.amount, 0);
+    const flows = list.map((t) => ({ t, ...flowOf(t) }));
+    const spends = flows.filter((f) => f.spend !== 0);
+    const totalSpent = Math.max(
+      0,
+      spends.reduce((s, f) => s + f.spend, 0),
+    );
+    const totalIncome = flows.reduce((s, f) => s + f.income, 0);
+    const paid = spends.filter((f) => f.spend > 0).length;
     const visits = list.length;
-    const avgPerVisit = visits > 0 ? totalSpent / Math.max(1, spends.length) : 0;
+    const avgPerVisit = totalSpent / Math.max(1, paid);
     const lastVisit = list[0] ? new Date(list[0].date) : null;
     const daysSinceLast = lastVisit
       ? Math.floor((Date.now() - lastVisit.getTime()) / (1000 * 60 * 60 * 24))
@@ -77,12 +82,12 @@ function MerchantPage() {
     for (let i = 5; i >= 0; i--) {
       const m = new Date(now.getFullYear(), now.getMonth() - i, 1);
       const monthSpend = spends
-        .filter((t) => {
+        .filter(({ t }) => {
           const d = new Date(t.date);
           return d.getFullYear() === m.getFullYear() && d.getMonth() === m.getMonth();
         })
-        .reduce((s, t) => s + Math.abs(t.amount), 0);
-      months.push({ label: `${m.getMonth() + 1}월`, value: monthSpend });
+        .reduce((s, f) => s + f.spend, 0);
+      months.push({ label: `${m.getMonth() + 1}월`, value: Math.max(0, monthSpend) });
     }
     const chartHasData = months.some((m) => m.value > 0);
 

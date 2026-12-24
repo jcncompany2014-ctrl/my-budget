@@ -292,9 +292,9 @@ function BusinessMoneyCard() {
           <div className="pt-2" style={{ borderTop: '1px solid var(--color-divider)' }}>
             <Row
               href="/reimburse"
-              label="대표에게 갚을 돈"
-              value={owed.total > 0 ? `${fmtShort(owed.total)}` : '없음'}
-              tone={owed.total > 0 ? 'var(--color-text-1)' : 'var(--color-text-3)'}
+              label={owed.total < 0 ? '대표에게 받을 돈' : '대표에게 갚을 돈'}
+              value={owed.total !== 0 ? fmtShort(Math.abs(owed.total)) : '없음'}
+              tone={owed.total !== 0 ? 'var(--color-text-1)' : 'var(--color-text-3)'}
             />
             <Row
               href="/business/cashflow"

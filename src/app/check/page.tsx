@@ -3,7 +3,7 @@
 import { CalendarPlus, Check, ChevronRight, Copy } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useMemo, useRef, useState } from 'react';
 import BankIcon from '@/components/icons/BankIcon';
 import CardIcon from '@/components/icons/CardIcon';
 import CategoryIcon from '@/components/icons/CategoryIcon';
@@ -11,6 +11,7 @@ import Money from '@/components/Money';
 import { SkeletonHome } from '@/components/Skeleton';
 import { useToast } from '@/components/Toast';
 import TopBar from '@/components/TopBar';
+import WonInput from '@/components/ui/WonInput';
 import { useAllAccounts } from '@/lib/accounts';
 import {
   checkableAccounts,
@@ -18,7 +19,7 @@ import {
   confirmTap,
   correctionAmount,
   correctionRow,
-  shownBalance,
+  shownFigure,
   storedBalance,
 } from '@/lib/balance-check';
 import { REST_KEY, useLedgerBudgets } from '@/lib/budgets';
@@ -764,19 +765,18 @@ function BalanceRow({
 }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
-  const input = useRef<HTMLInputElement>(null);
   const isCard = account.type === 'card';
-  const typed = Number(text.replace(/[,\s원]/g, ''));
-  const valid = text.trim() !== '' && Number.isFinite(typed);
+  // The number pad has no minus key: ± keeps the sign, as on 자산.
+  const [neg, setNeg] = useState(false);
+  const typed = (neg ? -1 : 1) * Number(text);
+  const valid = text !== '';
   // The 보정 저장 would post: none when the two read the same to the won.
   const diff = valid ? correctionAmount(account, storedBalance(account, typed)) : 0;
 
-  useEffect(() => {
-    if (editing) input.current?.select();
-  }, [editing]);
-
   const open = () => {
-    setText(String(Math.round(shownBalance(account))));
+    const shown = shownFigure(account);
+    setText(String(shown.won));
+    setNeg(shown.neg);
     setEditing(true);
   };
 
@@ -824,12 +824,25 @@ function BalanceRow({
       {editing && (
         <div className="mt-2.5">
           <div className="flex items-center gap-2">
-            <input
-              ref={input}
-              type="text"
-              inputMode="numeric"
+            <button
+              type="button"
+              onClick={() => setNeg(!neg)}
+              aria-label={neg ? '마이너스' : '플러스'}
+              className="tap h-10 w-10 shrink-0 rounded-xl"
+              style={{
+                background: neg ? 'var(--color-danger-soft)' : 'var(--color-gray-100)',
+                color: neg ? 'var(--color-danger-ink)' : 'var(--color-text-2)',
+                fontSize: 'var(--text-base)',
+                fontWeight: 700,
+              }}
+            >
+              {neg ? '−' : '+'}
+            </button>
+            <WonInput
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onValue={setText}
+              autoFocus
+              onFocus={(e) => e.currentTarget.select()}
               placeholder={isCard ? '실제 사용액' : '실제 잔액'}
               aria-label={isCard ? '실제 사용액' : '실제 잔액'}
               className="tnum h-10 min-w-0 flex-1 rounded-xl px-3 outline-none"

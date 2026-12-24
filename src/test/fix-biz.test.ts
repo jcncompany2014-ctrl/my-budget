@@ -275,7 +275,7 @@ describe('부가세 paid before its due date', () => {
 
   it('is not taken out again on the due date', () => {
     const f = forecast({ accounts: [bank], tx: [sales, paid(6_000_000)], today: jan13 });
-    expect(kind(f, 'vat')).toEqual([]);
+    expect(kind(f, 'tax')).toEqual([]);
     expect(f.min.balance).toBe(4_000_000);
     const est = estimateVat(vatByMonth([sales, paid(6_000_000)]), vatPeriod(2026, 2));
     expect(est.payable).toBe(6_000_000);
@@ -284,13 +284,13 @@ describe('부가세 paid before its due date', () => {
 
   it('a part paid leaves the rest', () => {
     const f = forecast({ accounts: [bank], tx: [sales, paid(4_000_000)], today: jan13 });
-    expect(kind(f, 'vat')).toEqual([['2027-01-25', -2_000_000]]);
+    expect(kind(f, 'tax')).toEqual([['2027-01-25', -2_000_000]]);
   });
 
   it('a payment of another tax is not the 부가세', () => {
     const other = row('biz_tax', -6_000_000, { date: at(2027, 0, 12), merchant: '지방세' });
     const f = forecast({ accounts: [bank], tx: [sales, other], today: jan13 });
-    expect(kind(f, 'vat')).toEqual([['2027-01-25', -6_000_000]]);
+    expect(kind(f, 'tax')).toEqual([['2027-01-25', -6_000_000]]);
   });
 });
 
@@ -340,8 +340,9 @@ describe('부가세 with 면세 원재료 (일반과세자)', () => {
       row('biz_packaging', -1_100_000),
     ];
     const simple = vatFromRows(rows, vatPeriod(2026, null), { taxpayer: 'simplified' });
-    expect(simple.purchases).toBe(6_100_000);
-    expect(simple.input).toBe(Math.round(6_100_000 * 0.005));
+    // 0.5% of taxed purchases only: 면세 원재료 come with a 계산서, not a 세금계산서.
+    expect(simple.purchases).toBe(1_100_000);
+    expect(simple.input).toBe(Math.round(1_100_000 * 0.005));
     expect(simple.deemed).toBe(0);
     const plain = vatFromRows(
       [row('biz_sales_sub', 11_000_000), row('biz_capex', -2_200_000)],
@@ -386,11 +387,12 @@ describe('종합소득세 for an 일반과세자', () => {
     row('biz_tax', -30_000, { merchant: '면허세' }),
   ];
 
-  it('counts sales and taxed costs without their VAT, exempt costs in full, never 소득세', () => {
+  it('counts sales and taxed costs without their VAT, 원재료 less 의제매입, never 소득세', () => {
     const t = incomeTaxFor(2026, pnlByMonth(rows), 'general');
     expect(t.revenue).toBe(44_000_000 - vatOf(44_000_000));
     // 원재료 10,000,000 + 포장재 2,000,000 + 인건비 3,000,000 + 이자 300,000 + 면허세 30,000.
-    expect(t.costs).toBe(15_330_000);
+    // less the 의제매입세액 on the 원재료 (4/104).
+    expect(t.costs).toBe(15_330_000 - Math.round((10_000_000 * 4) / 104));
   });
 
   it('간이과세자 keep gross figures, still without 소득세', () => {
@@ -416,29 +418,31 @@ describe('부가세 예정고지 in the forecast', () => {
       expect.objectContaining({
         date: '2027-04-26',
         amount: -1_000_000,
-        kind: 'vat',
+        kind: 'tax',
         name: '부가세 예정고지',
       }),
     ]);
-    expect(kind(forecast({ today: march, tx: [sales(5_500_000)] }), 'vat')).toEqual([]);
+    expect(kind(forecast({ today: march, tx: [sales(5_500_000)] }), 'tax')).toEqual([]);
     expect(
-      kind(forecast({ today: march, tx: [sales(22_000_000)], taxpayer: 'simplified' }), 'vat'),
+      kind(forecast({ today: march, tx: [sales(22_000_000)], taxpayer: 'simplified' }), 'tax'),
     ).toEqual([]);
   });
 
-  it('not when it is paid or typed in, and the 확정 takes off what was paid', () => {
+  it('the amount typed from the notice goes out until it is paid; the 확정 takes off what was paid', () => {
     expect(
       kind(
-        forecast({ today: march, tx: [sales(22_000_000)], vatPrepaid: { '2027-1': 1_000_000 } }),
-        'vat',
+        forecast({ today: march, tx: [sales(22_000_000)], vatPrepaid: { '2027-1': 1_100_000 } }),
+        'tax',
       ),
-    ).toEqual([]);
+    ).toEqual([['2027-04-26', -1_100_000]]);
     const notice = row('biz_tax', -1_000_000, {
       date: at(2027, 3, 2),
       merchant: '부가세 예정고지',
     });
     expect(
-      kind(forecast({ today: new Date(2027, 3, 5, 14), tx: [sales(22_000_000), notice] }), 'vat'),
+      forecast({ today: new Date(2027, 3, 5, 14), tx: [sales(22_000_000), notice] })
+        .events.map((e) => e.name)
+        .filter((name) => name.startsWith('부가세')),
     ).toEqual([]);
     const est = estimateVat(
       vatByMonth([row('biz_sales_sub', 33_000_000, { date: at(2027, 1, 3) }), notice]),

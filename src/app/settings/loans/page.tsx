@@ -11,6 +11,7 @@ import DecimalInput from '@/components/ui/DecimalInput';
 import EmptyState from '@/components/ui/EmptyState';
 import { IconDisplay, IconPicker } from '@/components/ui/IconPicker';
 import Sheet from '@/components/ui/Sheet';
+import WonInput from '@/components/ui/WonInput';
 import { linkMissing, useAccounts } from '@/lib/accounts';
 import { parseLocalDay, todayKey } from '@/lib/dates';
 import { fmt, fmtShort } from '@/lib/format';
@@ -319,7 +320,6 @@ function LoanEditor({
   // 대표 차입금: no rate, no term, no auto payment — it is repaid on 정산.
   const owner = isOwnerLoanDebt(draft);
   const computed = computeMonthlyPayment(draft.principal, draft.rate, draft.termMonths);
-  const monthly = draft.monthlyPayment ?? computed;
   const every = paymentEvery(draft);
   // A fixed monthly figure only describes a plain monthly loan; with a grace
   // period or a quarterly schedule the payment is worked out per due date.
@@ -476,7 +476,7 @@ function LoanEditor({
           setDraft={setDraft}
           every={every}
           plain={plain}
-          monthly={monthly}
+          computed={computed}
           due={due}
           accounts={accounts}
           askLink={!!loan.linkedAccountId && !accounts.some((a) => a.id === loan.linkedAccountId)}
@@ -539,7 +539,7 @@ function BankTerms({
   setDraft,
   every,
   plain,
-  monthly,
+  computed,
   due,
   accounts,
   askLink,
@@ -548,7 +548,8 @@ function BankTerms({
   setDraft: (l: Loan) => void;
   every: number;
   plain: boolean;
-  monthly: number;
+  /** 원리금균등: what it pays when nothing is typed. */
+  computed: number;
   due: ReturnType<typeof nextLoanDue>;
   accounts: ReturnType<typeof useAccounts>['accounts'];
   /** The loan came with an 출금 계좌 to choose again: the field stays while it is edited. */
@@ -644,9 +645,10 @@ function BankTerms({
 
       {plain ? (
         // Editable: 원리금균등 by default, but an interest-only loan pays just the interest.
-        <Field label={draft.monthlyPayment === undefined ? '월 상환액 (원리금균등)' : '월 상환액'}>
+        <Field label="월 상환액">
           <NumInput
-            value={monthly}
+            value={draft.monthlyPayment ?? 0}
+            placeholder={computed > 0 ? `${fmt(computed)} (원리금균등)` : '0'}
             onChange={(n) => setDraft({ ...draft, monthlyPayment: n > 0 ? n : undefined })}
           />
         </Field>
@@ -910,8 +912,10 @@ function NumInput({
   value,
   onChange,
   step,
+  placeholder = '0',
 }: {
   value: number;
+  placeholder?: string;
   onChange: (n: number) => void;
   step?: string;
 }) {
@@ -933,16 +937,10 @@ function NumInput({
     );
   }
   return (
-    <input
-      type="text"
-      inputMode="numeric"
-      pattern="[0-9]*"
+    <WonInput
       value={value || ''}
-      onChange={(e) => {
-        const raw = e.target.value.replace(/[^0-9]/g, '');
-        onChange(Number(raw) || 0);
-      }}
-      placeholder="0"
+      onValue={(v) => onChange(Number(v))}
+      placeholder={placeholder}
       className="tnum h-12 w-full rounded-xl px-4 outline-none"
       style={{
         background: 'var(--color-gray-100)',
