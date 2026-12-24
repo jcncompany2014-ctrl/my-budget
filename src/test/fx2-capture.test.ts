@@ -645,8 +645,11 @@ describe('fx2 cont0-smart-withdrawal — the kind of 출금 is not the shop', ()
         [item(`[KB]11/08 14:23 123***456 ${kind} 1,000,000 잔액 4,000,000 KB증권`, day(8, 14, 24))],
         ctx({ accounts: [kb, kbsec] }),
       );
-      expect(plan.add).toEqual([]);
-      expect(plan.log[0]).toMatchObject({ status: 'skipped', reason: 'transfer' });
+      expect(plan.add.map((t) => [t.acc, t.amount, t.cat])).toEqual([
+        ['kb', -1_000_000, 'transfer'],
+        ['kbsec', 1_000_000, 'transfer'],
+      ]);
+      expect(plan.log[0]).toMatchObject({ status: 'added' });
     });
   }
 });

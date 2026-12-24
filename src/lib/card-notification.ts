@@ -10,7 +10,8 @@
  */
 
 export type CardNotice = {
-  kind: 'approval' | 'cancel';
+  /** `deposit`: the bank saying money came into its account ("입금 50,000원 홍길동"). */
+  kind: 'approval' | 'cancel' | 'deposit';
   /** Positive amount in `currency` units (KRW = whole won). */
   amount: number;
   currency: string;
@@ -52,8 +53,9 @@ export type CardBill = {
 
 /**
  * Why a text is not a payment: a refused approval, an advertisement, a card
- * bill announcement, another bill or statement notice, a bank transfer or
- * deposit, an amount with nothing saying it was paid, or no amount at all.
+ * bill announcement, another bill or statement notice, a transfer (a bank's own
+ * notice of money in or out of its account is read, see `deposit`), an amount
+ * with nothing saying it was paid, or no amount at all.
  */
 export type SkipReason =
   | 'declined'
@@ -80,6 +82,9 @@ const BILL_RE =
 /** Wording only an actual payment alert uses — overrides a stray 혜택/이벤트 footer. */
 const STRONG_TX = /승인|결제했|결제\s?완료|결제되었|사용했|사용하셨/;
 const TRANSFER = /이체|송금|보냈어요|받았어요|입금/;
+/** Talk about a deposit rather than one that arrived ("입금 예정", "입금 부탁드려요"). */
+const DEPOSIT_TALK =
+  /입금\s?(?:예정|안내|요청|요망|바랍|부탁|해\s?주|하세요|하실|계좌|확인|대기|기한|취소|불가|한도)/;
 const TX_HINT = /승인|결제|사용|이용|출금|구매|지출|paid|payment|purchase/i;
 const CANCEL = /취소|환불/;
 /** A word that is itself a cancellation status ("출금취소", "환불됐어요"), not part of a name. */
@@ -238,14 +243,23 @@ const BANK_TAGS: Array<[RegExp, string]> = [
   [/^신협$/, '신협'],
 ];
 const LEADING_TAG_RE = /^\[([^\]\n]{1,14})\]/;
+/** Banks that open without brackets: "신한12/25 14:23 110-***-…", "농협 입금50,000원", "하나,12/25,14:23". */
+const LEADING_WORD_RE =
+  /^([가-힣A-Za-z]{2,8})(?=[\s,]*(?:\d{1,2}[/.월-]|(?:입금|출금)|\*|\d{3}[\d*-]))/;
 /** A masked account number as banks print it: "123***456", "110-***-123456", "***1234". */
 const ACCOUNT_RE = /\d[\d-]*\*{2,}[\d*-]*\d|\*{2,}\d{3,}/;
-const BANK_MOVE = /출금|입금|이체/;
+/** After a bank's name, one star is enough: "우리 12/25 14:23 *123456". */
+const ACCOUNT_LOOSE_RE = /(?<![\d*])\*\d{4,}/;
+const BANK_MOVE = /(?<!대)출금|입금|이체/;
+/** Money out of the account — not the 출금 inside "대출금". */
+const DEBIT = /(?<!대)출금/;
+/** A sum under 1,000 has no comma and often no 원: "입금 500 잔액 1,500". */
+const BANK_SUM_RE = /(?:입금|출금)\s?(\d{1,3})(?![\d,*./:-])/;
 const CARD_WORD = /카드|체크/;
 
-/** The bank a text's leading "[…]" tag names, if it is one. */
+/** The bank a text opens with, if it does: its "[…]" tag, or its bare name before a date or a number. */
 function leadingBankTag(s: string): { bank: string; end: number } | undefined {
-  const m = s.match(LEADING_TAG_RE);
+  const m = s.match(LEADING_TAG_RE) ?? s.match(LEADING_WORD_RE);
   if (!m) return undefined;
   const name = m[1].trim();
   const bank = BANK_TAGS.find(([re]) => re.test(name))?.[1];
@@ -271,7 +285,9 @@ const STOP_TOKEN = new RegExp(
     '^(?:',
     '(?:해외|국내|국외|체크|신용)?(?:승인|결제|사용|이용|매출|구매)(?:취소|완료|승인|알림|내역|금액|일시)?',
     '|취소(?:승인|완료)?|환불|완료|일시불|할부|누적|총누적|잔액|체크카드|신용카드|체크|신용|카드',
-    '|국내|해외|국외|일반|님|원|(?:스마트|인터넷|모바일|대체)?출금(?:취소)?|지출|알림|안내|금액',
+    '|국내|해외|국외|일반|님|원|지출|알림|안내|금액',
+    '|(?:스마트폰?|인터넷|모바일|대체|전자금융|타행|당행|오픈뱅킹|펌뱅킹|FBS|ATM|CD|창구|현금)?(?:이체)?(?:출금|입금|이체)(?:취소)?',
+    '|자동이체(?:출금)?',
     '|가맹점|가맹점명|사용처|결제처|일시|거래|내역',
     '|결제(?:했어요|했습니다|되었습니다|됐어요)|사용(?:했어요|하셨습니다|되었습니다)',
     '|승인(?:되었습니다|됐어요)|[을를이가은는의에]',
@@ -557,19 +573,34 @@ export function parseCardNotification(raw: string, now: Date = new Date()): Pars
   if (!s) return { ok: false, reason: 'no-amount' };
   if (DECLINED.test(s)) return { ok: false, reason: 'declined' };
   if (AD.test(s)) return { ok: false, reason: 'ad' };
-  if (NOT_TX.test(s) && !STRONG_TX.test(s)) {
+
+  // The bank telling of its own account, by its name or a masked account number.
+  const tag = leadingBankTag(s);
+  const acct = s.match(ACCOUNT_RE) ?? (tag ? s.match(ACCOUNT_LOOSE_RE) : null);
+  const ownBank = tag !== undefined || acct !== null;
+  const deposit =
+    ownBank &&
+    /입금/.test(s) &&
+    !DEBIT.test(s) &&
+    !/승인/.test(s) &&
+    !DEPOSIT_TALK.test(s) &&
+    (acct !== null || !NOT_TX.test(s));
+
+  if (!deposit && NOT_TX.test(s) && !STRONG_TX.test(s)) {
     const bill = BILL_RE.test(s) ? readBill(s, now) : null;
     return bill ? { ok: false, reason: 'bill', bill } : { ok: false, reason: 'notice' };
   }
-  if (TRANSFER.test(s) && !/승인|결제|사용/.test(s)) return { ok: false, reason: 'transfer' };
+  // "출금 50,000 KT 자동이체": money that left the account, however it was sent.
+  const debited = acct !== null && DEBIT.test(s);
+  if (!deposit && !debited && TRANSFER.test(s) && !/승인|결제|사용/.test(s)) {
+    return { ok: false, reason: 'transfer' };
+  }
 
   // A bank's own notice about its account: no card in it, so it is never a credit card's.
-  const tag = leadingBankTag(s);
-  const bankOnly =
-    (tag !== undefined || ACCOUNT_RE.test(s)) && BANK_MOVE.test(s) && !CARD_WORD.test(s);
+  const bankOnly = deposit || (ownBank && BANK_MOVE.test(s) && !CARD_WORD.test(s));
   // The bank saying a card company took its bill ("[KB] … 123***456 출금 1,234,567
   // 현대카드"): money moving to the card, already counted purchase by purchase.
-  if (tag && ACCOUNT_RE.test(s) && /출금/.test(s) && /카드/.test(s) && !/체크|승인/.test(s)) {
+  if (tag && acct && !deposit && DEBIT.test(s) && /카드/.test(s) && !/체크|승인/.test(s)) {
     return { ok: false, reason: 'transfer' };
   }
 
@@ -622,9 +653,19 @@ export function parseCardNotification(raw: string, now: Date = new Date()): Pars
       spans.push({ start: idx, end: idx + m[0].length, mark: first ? MARK_AMOUNT : undefined });
     }
   }
+  if (bankOnly && krw === undefined && !fx) {
+    const m = s.match(BANK_SUM_RE);
+    if (m?.index !== undefined) {
+      krw = toNumber(m[1]);
+      const end = m.index + m[0].length;
+      spans.push({ start: end - m[1].length, end, mark: MARK_AMOUNT });
+    }
+  }
   if ((krw === undefined || krw <= 0) && (!fx || fx.amount <= 0)) {
     return { ok: false, reason: 'no-amount' };
   }
+  // 1원 인증: an app proving the account is mine, not money.
+  if (deposit && krw === 1) return { ok: false, reason: 'notice' };
 
   // ── Issuer + card digits ──
   let issuer: string | undefined;
@@ -635,9 +676,8 @@ export function parseCardNotification(raw: string, now: Date = new Date()): Pars
   if (bankOnly) {
     // The bank is the sender and the account its number names is where the money left.
     issuer = tag?.bank;
-    debit = true;
+    debit = !deposit;
     if (tag) spans.push({ start: 0, end: tag.end });
-    const acct = s.match(ACCOUNT_RE);
     if (acct?.index !== undefined) {
       account = acct[0];
       last4 = accountTail(acct[0]).slice(-4) || undefined;
@@ -646,6 +686,8 @@ export function parseCardNotification(raw: string, now: Date = new Date()): Pars
     for (const [re, name] of BRANDS) {
       const m = s.match(re);
       if (m?.index === undefined) continue;
+      // In a deposit another bank or a pay app is who sent it ("네이버페이 정산"), not the account.
+      if (deposit && issuer && name !== issuer) continue;
       if (!issuer && issuerKind(name) === 'bank') issuer = name;
       spans.push({ start: m.index, end: m.index + m[0].length });
     }
@@ -737,7 +779,12 @@ export function parseCardNotification(raw: string, now: Date = new Date()): Pars
     }
   }
   const merchant =
-    picked ?? (bankOnly ? `${issuer ?? '은행'} 출금` : issuer ? `${issuer} 결제` : '카드 결제');
+    picked ??
+    (bankOnly
+      ? `${issuer ?? '은행'} ${deposit ? '입금' : '출금'}`
+      : issuer
+        ? `${issuer} 결제`
+        : '카드 결제');
 
   const hinted = TX_HINT.test(s) || issuer !== undefined || /₩|KRW/.test(s) || fx !== undefined;
   if (!hinted) return { ok: false, reason: 'not-transaction' };
@@ -746,7 +793,7 @@ export function parseCardNotification(raw: string, now: Date = new Date()): Pars
   return {
     ok: true,
     notice: {
-      kind: isCancel(s, picked) ? 'cancel' : 'approval',
+      kind: deposit ? 'deposit' : isCancel(s, picked) ? 'cancel' : 'approval',
       amount: useKrw ? (krw as number) : (fx as { amount: number }).amount,
       currency: useKrw ? 'KRW' : (fx as { currency: string }).currency,
       merchant,
@@ -772,7 +819,8 @@ export function noticeSummary(n: CardNotice): string {
           minimumFractionDigits: Number.isInteger(n.amount) ? 0 : 2,
           maximumFractionDigits: 2,
         })}`;
-  return `${n.kind === 'cancel' ? '취소 ' : ''}${amount} · ${n.merchant}`;
+  const what = n.kind === 'cancel' ? '취소 ' : n.kind === 'deposit' ? '입금 ' : '';
+  return `${what}${amount} · ${n.merchant}`;
 }
 
 /** "현대카드 12/01 결제예정 2,337,650원" — the import log and the Shortcut reply. */

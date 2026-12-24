@@ -807,13 +807,17 @@ describe('fix-capimp CONT0 — a bank 출금 for money moved between my own acco
     expect(plan.log[0]).toMatchObject({ status: 'duplicate', txId: leg.id });
   });
 
-  it('naming one of my accounts, with nothing recorded, is skipped as a transfer', () => {
+  it('naming one of my accounts, with nothing recorded, is written as the transfer it is', () => {
     const plan = planImport(
       [item('[KB]11/08 10:00 123***456 출금 1,000,000 잔액 4,000,000 KB증권', day(8, 10, 1))],
       ctx({ accounts: [main, kb, kbSec] }),
     );
-    expect(plan.add).toEqual([]);
-    expect(plan.log[0]).toMatchObject({ status: 'skipped', reason: 'transfer' });
+    expect(plan.add.map((t) => [t.acc, t.amount, t.cat, t.transferTo])).toEqual([
+      ['kb', -1_000_000, 'transfer', 'kbsec'],
+      ['kbsec', 1_000_000, 'transfer', 'kb'],
+    ]);
+    expect(plan.add[0].transferPairId).toBe(plan.add[1].transferPairId);
+    expect(plan.log[0]).toMatchObject({ status: 'added', txId: plan.add[0].id });
   });
 
   it('to a shop is still spending', () => {

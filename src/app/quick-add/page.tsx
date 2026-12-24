@@ -58,7 +58,7 @@ function parseNotificationText(raw: string): Parsed | null {
     cat: cat ?? null,
     // A cancellation is filed for the card's ledger, 개인 when no card is known.
     catScope: cat ? (account?.scope ?? 'personal') : null,
-    type: n.kind === 'cancel' ? 'income' : 'expense',
+    type: n.kind === 'approval' ? 'expense' : 'income',
     acc: account?.id,
     cancel: n.kind === 'cancel' || undefined,
   };

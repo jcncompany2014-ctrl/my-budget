@@ -23,6 +23,8 @@ import {
 } from '@/lib/inbox-import';
 import { colorFor } from '@/lib/institutions';
 import { adjustAccountBalance, isHistoryOnly } from '@/lib/integrity';
+import { incomeCategory } from '@/lib/money-moves';
+import { readProfile } from '@/lib/profile';
 import { fxIdOf, fxRateToKRW, latestQuoteTs } from '@/lib/quotes';
 import { canReimburse, toBusinessPatch } from '@/lib/reimburse';
 import {
@@ -337,6 +339,7 @@ function buildContext(): ImportContext {
     ignore: readStorageValue<IgnoredCard[]>(KEYS.cardIgnore, []),
     recurring: readStorageValue<RecurringItem[]>(KEYS.recurring, []),
     loans: readStorageValue<Loan[]>(KEYS.loans, []),
+    me: readProfile().name,
   };
 }
 
@@ -1176,6 +1179,8 @@ export function previewNotification(text: string): {
       amount: result.notice.currency === 'KRW' ? result.notice.amount : 0,
       date: (result.notice.date ?? new Date()).toISOString(),
     });
+  } else if (account && result.notice.kind === 'deposit') {
+    cat = incomeCategory(result.notice.merchant, '', account.scope, ctx);
   } else if (account) cat = resolveCategory(result.notice.merchant, account.scope, ctx);
   return { result, account, cat };
 }

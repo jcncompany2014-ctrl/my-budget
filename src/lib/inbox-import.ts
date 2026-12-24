@@ -14,10 +14,20 @@ import { CATEGORIES, isIncomeCategory, isTransferCategory } from '@/lib/categori
 import type { CategoryRule } from '@/lib/category-rules';
 import { localDayKey } from '@/lib/dates';
 import { HAND_TWIN_MS } from '@/lib/dup-guard';
+import { refundedCategory } from '@/lib/flow';
+import {
+  incomeCategory,
+  isBorrowed,
+  isMyName,
+  isScheduledMove,
+  moveCategory,
+  myAccountsNamed,
+  owedBy,
+  pairAsTransfer,
+} from '@/lib/money-moves';
 import { canReimburse, toBusinessPatch, usuallyReimbursed } from '@/lib/reimburse';
 import {
   isVariableBill,
-  merchantKey,
   postedAmountMatches,
   sameBrand,
   sameCharge,
@@ -79,7 +89,7 @@ const SKIP_LABEL: Record<NonNullable<InboxLogEntry['reason']>, string> = {
   ad: '광고',
   bill: '카드 결제예정 알림',
   notice: '청구·안내 알림',
-  transfer: '이체·입금 알림',
+  transfer: '이체 알림',
   'not-transaction': '결제 알림 아님',
   'no-amount': '금액을 못 읽음',
   'no-account': '기록할 계좌 없음',
@@ -120,6 +130,8 @@ export type ImportContext = {
   recurring?: RecurringItem[];
   /** Loans: the lender a notice for a loan payment the app posted names. */
   loans?: Loan[];
+  /** My own name: money a bank says it sent to (or got from) me only moved. */
+  me?: string;
 };
 
 export type ImportPlan = {
@@ -165,6 +177,12 @@ const NOTICE_DUP_MS = 3 * 60_000;
  */
 const NOTICE_ANY_MS = 2 * 60_000;
 const CANCEL_LOOKBACK_MS = 60 * 86_400_000;
+/** One bank's 출금 and the other's 입금 for one move of mine: minutes apart, or a slow SMS. */
+const OWN_MOVE_MS = 10 * 60_000;
+/** …and with neither naming me, only this close together. */
+const AT_ONCE_MS = 60_000;
+/** A card's 승인취소 comes at once; its money reaches the bank up to this much later. */
+const REFUND_LAG_MS = 14 * 86_400_000;
 /** Notification ↔ a 정기결제 the app posted itself: charged within a few days of its date. */
 const RECURRING_DUP_MS = 3 * 86_400_000;
 /**
@@ -635,18 +653,20 @@ function sameText(a: string, b: string): boolean {
  * matched to, 승인취소 already dealt with and the rows they took back — so the
  * next notice for either is known for what it is, whatever rate a foreign
  * amount converts at today. `open`: 승인취소 that found nothing to take back,
- * still waiting for the approval they cancel.
+ * still waiting for the approval they cancel. `deposits`: money in, and its row.
  */
 function pastNotices(log: readonly InboxLogEntry[] | undefined): {
   echoes: Echo[];
   cancels: Seen[];
   taken: Map<string, Taker>;
   open: Seen[];
+  deposits: Echo[];
 } {
   const echoes: Echo[] = [];
   const cancels: Seen[] = [];
   const taken = new Map<string, Taker>();
   const open: Seen[] = [];
+  const deposits: Echo[] = [];
   const take = (txId: string, by: Taker) => {
     const prev = taken.get(txId);
     taken.set(
@@ -682,8 +702,9 @@ function pastNotices(log: readonly InboxLogEntry[] | undefined): {
       cancels.push(seen);
       if (e.status === 'unparsed') open.push(seen);
     } else if (r.notice.kind === 'approval' && txId) echoes.push({ ...seen, txId });
+    else if (r.notice.kind === 'deposit' && txId) deposits.push({ ...seen, txId });
   }
-  return { echoes, cancels, taken, open };
+  return { echoes, cancels, taken, open, deposits };
 }
 
 /**
@@ -774,7 +795,8 @@ function twoApprovals(
 
 /** The notice printed a shop, rather than the parser naming it after the card or bank. */
 function noticeNamesShop(n: CardNotice): boolean {
-  return ![`${n.issuer ?? '은행'} 출금`, `${n.issuer} 결제`, '카드 결제'].includes(n.merchant);
+  const bank = n.issuer ?? '은행';
+  return ![`${bank} 출금`, `${bank} 입금`, `${n.issuer} 결제`, '카드 결제'].includes(n.merchant);
 }
 
 /** A typed row's merchant is a name the user gave, not what the screen filled in. */
@@ -797,19 +819,15 @@ function savedAt(t: Transaction): number | undefined {
   return ms > 1_577_836_800_000 && ms < 4_102_444_800_000 ? ms : undefined;
 }
 
+/**
+ * The leg one bank's notice wrote for the other bank (`ntf-…-x`): that bank's
+ * own notice, when it comes, is about this row.
+ */
+const isUntoldLeg = (t: Transaction) => t.source === 'notification' && t.id.endsWith('-x');
+
 /** Another account of mine is what a bank's 출금 names: its name, or its own institution. */
-function namesMyAccount(merchant: string, from: Account, accounts: readonly Account[]): boolean {
-  const m = merchantKey(merchant);
-  if (m.length < 2) return false;
-  return accounts.some((a) => {
-    if (a.id === from.id || a.type === 'receivable') return false;
-    const names = [a.name, a.bank && a.bank !== from.bank ? a.bank : ''];
-    return names.some((name) => {
-      const k = merchantKey(name ?? '');
-      return k.length >= 2 && (m === k || (k.length >= 4 && m.startsWith(k)));
-    });
-  });
-}
+const namesMyAccount = (merchant: string, from: Account, accounts: readonly Account[]) =>
+  myAccountsNamed(merchant, from, accounts).length > 0;
 
 /** `a` sorts before `b`, comparing one key after another. */
 function ranksBefore(a: readonly number[], b: readonly number[]): boolean {
@@ -847,7 +865,7 @@ export function planImport(
   const existingIds = new Set(ctx.history.map((t) => t.id));
   // `taken`: rows a 승인취소 took back (and when it said so), in earlier pulls
   // and in this one. `open`: 승인취소 still waiting for the approval they cancel.
-  const { echoes, cancels, taken, open } = pastNotices(ctx.log);
+  const { echoes, cancels, taken, open, deposits } = pastNotices(ctx.log);
   // Accounts a card or bank notice can be about — never cash.
   const payableIds = new Set(ctx.accounts.filter(payable).map((a) => a.id));
   const locked = lockedIds(ctx.accounts, ctx.recurring);
@@ -1020,6 +1038,224 @@ export function planImport(
       cat ??= resolveCategory(n.merchant, scope, ctx);
       return cat;
     };
+
+    /** What a bank's own line names is me or an account of mine: the money only moved. */
+    const mine = noticeNamesShop(n) ? myAccountsNamed(n.merchant, account, accounts) : [];
+    const ownMove = mine.length > 0 || isMyName(n.merchant, ctx.me);
+    /** `row` is the bank's word on a move between two of my accounts: it says so, or its name does. */
+    const saysOwn = (t: Transaction) => {
+      const acc = accounts.find((a) => a.id === t.acc);
+      return (
+        isTransferCategory(t.cat) ||
+        isMyName(t.merchant, ctx.me) ||
+        (!!acc && namesMyAccount(t.merchant, acc, accounts))
+      );
+    };
+    /**
+     * The other bank's notice of this very move: the same sum the other way, on
+     * another account, within minutes — and one of the two names me or my
+     * account (or they are so close that nothing else fits).
+     */
+    const otherSide = (amount: number): Transaction | undefined =>
+      pool
+        .filter(
+          (t) =>
+            t.amount === amount &&
+            t.acc !== account.id &&
+            t.source === 'notification' &&
+            t.noticeSender === 'bank' &&
+            !t.transferPairId &&
+            !t.reimburse &&
+            !t.splits?.length &&
+            dt(t) <= (ownMove || saysOwn(t) ? OWN_MOVE_MS : AT_ONCE_MS),
+        )
+        .sort((a, b) => dt(a) - dt(b))[0];
+    /** The bank's own row for this notice — a plain one, before it is known to be a transfer. */
+    const bankRow = (amount: number, cat: string): Transaction => ({
+      id: `ntf-${item.id}`,
+      date: when.toISOString(),
+      amount,
+      cat,
+      merchant: n.merchant,
+      acc: account.id,
+      scope,
+      source: 'notification',
+      noticeSender: 'bank',
+    });
+    /** Log a row this notice was recorded as. */
+    const recordedRow = (txId: string) =>
+      plan.log.push({ id: item.id, at: item.at, raw, status: 'added', summary, txId, card: ask });
+    const alreadyThere = (txId: string) => {
+      claimed.add(txId);
+      plan.log.push({ id: item.id, at: item.at, raw, status: 'duplicate', summary, txId });
+    };
+    const leaveMove = () =>
+      plan.log.push({
+        id: item.id,
+        at: item.at,
+        raw,
+        status: 'skipped',
+        reason: 'transfer',
+        summary,
+      });
+    /**
+     * Money between my own accounts, as the bank's notice about one side tells
+     * it (`amount` signed): paired with the other bank's notice when that came,
+     * a transfer with the account it names, else a lone 이체 row that waits for
+     * the other side. False when the notice is not about such a move.
+     */
+    const recordMove = (amount: number): boolean => {
+      const twin = otherSide(-amount);
+      const twinAcc = twin && accounts.find((a) => a.id === twin.acc);
+      if (twin && twinAcc) {
+        const row = bankRow(amount, moveCategory(scope));
+        const legs =
+          amount < 0
+            ? pairAsTransfer(row, twin, account, twinAcc, item.id)
+            : pairAsTransfer(twin, row, twinAcc, account, item.id);
+        for (const leg of legs) {
+          if (leg.id === twin.id) replace(leg);
+          else plan.add.push(leg);
+        }
+        recordedRow(row.id);
+        return true;
+      }
+      if (!ownMove) return false;
+      const named = mine.length === 1 ? mine[0] : undefined;
+      const sum = Math.abs(amount);
+      const [from, to] = amount < 0 ? [account.id, named?.id] : [named?.id, account.id];
+      // The app posts this one itself on its day, or it is a card's bill, counted purchase by purchase.
+      if (named?.type === 'card' || isScheduledMove(ctx.recurring, { amount: sum, at, from, to })) {
+        leaveMove();
+        return true;
+      }
+      const row = bankRow(amount, moveCategory(scope));
+      if (named) {
+        const other: Transaction = {
+          ...bankRow(-amount, moveCategory(named.scope)),
+          id: `${row.id}-x`,
+          acc: named.id,
+          scope: named.scope,
+        };
+        plan.add.push(
+          ...(amount < 0
+            ? pairAsTransfer(row, other, account, named, item.id)
+            : pairAsTransfer(other, row, named, account, item.id)),
+        );
+      } else plan.add.push(row);
+      recordedRow(row.id);
+      return true;
+    };
+
+    if (n.kind === 'deposit') {
+      if (!opts.allowDuplicate) {
+        // The very same text again: the Shortcut sending one message twice. Two
+        // people paying the same sum in one minute read differently.
+        const again = deposits.find((e) => e.id !== item.id && sameText(e.raw, raw));
+        if (again) {
+          plan.log.push({
+            id: item.id,
+            at: item.at,
+            raw,
+            status: 'duplicate',
+            summary,
+            txId: again.txId,
+          });
+          continue;
+        }
+        // Already written down: the arriving leg of a transfer, or typed by hand.
+        const sameDay = (t: Transaction) => localDayKey(t.date) === day;
+        const there = pool
+          .filter((t) => {
+            if (t.amount !== krw.amount || claimed.has(t.id)) return false;
+            if (t.transferPairId || isTransferCategory(t.cat)) {
+              return (
+                t.acc === account.id &&
+                t.source !== 'notification' &&
+                (t.recurring ? dt(t) <= RECURRING_DUP_MS : sameDay(t))
+              );
+            }
+            if (t.source || t.recurring || !sameDay(t)) return false;
+            return t.acc === account.id || ((t.scope ?? 'personal') === scope && byName(t));
+          })
+          .sort(
+            (a, b) => Number(b.acc === account.id) - Number(a.acc === account.id) || dt(a) - dt(b),
+          )[0];
+        // …or the arriving leg another bank's notice already wrote with its own.
+        const leg =
+          there ??
+          pool.find(
+            (t) =>
+              t.source === 'notification' &&
+              !!t.transferPairId &&
+              t.acc === account.id &&
+              t.amount === krw.amount &&
+              isUntoldLeg(t) &&
+              !claimed.has(t.id) &&
+              dt(t) <= OWN_MOVE_MS,
+          );
+        if (leg) {
+          deposits.push({ ...seen, txId: leg.id });
+          alreadyThere(leg.id);
+          continue;
+        }
+        // Money back for a charge its 승인취소 already took out.
+        const back = /취소|환불|반환/.test(item.text);
+        if (
+          back &&
+          cancels.some(
+            (c) =>
+              c.currency === 'KRW' &&
+              c.amount === krw.amount &&
+              Math.abs(at - c.at) <= REFUND_LAG_MS &&
+              (sameMerchant(c.merchant, n.merchant) || !noticeNamesShop(n)),
+          )
+        ) {
+          plan.log.push({ id: item.id, at: item.at, raw, status: 'duplicate', summary });
+          continue;
+        }
+        if (recordMove(krw.amount)) {
+          deposits.push({ ...seen, txId: `ntf-${item.id}` });
+          continue;
+        }
+        const friend = owedBy(n.merchant, krw.amount, scope, accounts);
+        if (friend) {
+          const row = bankRow(krw.amount, moveCategory(scope));
+          const paid: Transaction = {
+            ...bankRow(-krw.amount, moveCategory(friend.scope)),
+            id: `${row.id}-x`,
+            acc: friend.id,
+            memo: '빌려준 돈 상환',
+          };
+          plan.add.push(...pairAsTransfer(paid, row, friend, account, item.id));
+          // The next deposit of this batch sees what is still owed.
+          accounts = accounts.map((a) =>
+            a.id === friend.id ? { ...a, balance: a.balance - krw.amount } : a,
+          );
+          deposits.push({ ...seen, txId: row.id });
+          recordedRow(row.id);
+          continue;
+        }
+      }
+      const refunded =
+        scope === 'personal' && /취소|환불|반환/.test(item.text)
+          ? refundedCategory(
+              { merchant: n.merchant, amount: krw.amount, date: when.toISOString() },
+              ctx.history,
+            )
+          : null;
+      const row = bankRow(
+        krw.amount,
+        refunded ??
+          (isBorrowed(n.merchant)
+            ? moveCategory(scope)
+            : incomeCategory(n.merchant, '', scope, ctx)),
+      );
+      plan.add.push(row);
+      deposits.push({ ...seen, txId: row.id });
+      recordedRow(row.id);
+      continue;
+    }
 
     if (n.kind === 'cancel') {
       // The card company and the pay app both announce one cancellation; the
@@ -1279,6 +1515,8 @@ export function planImport(
               t.acc === account.id &&
               t.amount === -krw.amount &&
               (!!t.transferPairId || isTransferCategory(t.cat)) &&
+              // One its own notice recorded is another move of the same sum.
+              (t.source !== 'notification' || isUntoldLeg(t)) &&
               !claimed.has(t.id) &&
               (t.recurring ? dt(t) <= RECURRING_DUP_MS : localDayKey(t.date) === day),
           ),
@@ -1435,20 +1673,8 @@ export function planImport(
     }
 
     // A bank's 출금 to another account of mine, not recorded yet: a transfer, not spending.
-    if (
-      !opts.allowDuplicate &&
-      n.sender === 'bank' &&
-      noticeNamesShop(n) &&
-      namesMyAccount(n.merchant, account, accounts)
-    ) {
-      plan.log.push({
-        id: item.id,
-        at: item.at,
-        raw,
-        status: 'skipped',
-        reason: 'transfer',
-        summary,
-      });
+    if (!opts.allowDuplicate && n.sender === 'bank' && recordMove(-krw.amount)) {
+      echoes.push({ ...seen, txId: `ntf-${item.id}` });
       continue;
     }
 
