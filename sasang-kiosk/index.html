@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <title>묵광 — 사상체질 형상 판독</title>
+    <meta name="claude:search" content="묵광은 얼굴 비율과 몸, 생활 습관을 묻고 사상체질 경향을 읽어 주는 세로형 터치 키오스크입니다. 한지 창과 먹, 놋쇠 렌즈가 있는 어두운 방에서 동의, 신상, 얼굴 판독, 문진, 결과 판독서까지 이어집니다. Sasang constitution kiosk with a real-time ink-and-hanji 3D scene." />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#050607" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <style>
+      html, body { margin: 0; background: #050607 }
+      #boot { position: fixed; inset: 0; display: grid; place-items: center; color: #8b7f6b; font: 400 18px/1 system-ui, sans-serif; letter-spacing: .02em; transition: opacity .8s; z-index: 5; pointer-events: none }
+      #boot i { display: block; width: 7px; height: 7px; border-radius: 50%; background: #ffb75a; margin: 0 auto 22px; box-shadow: 0 0 22px 7px rgba(255, 150, 40, .6); animation: b 1.6s infinite ease-in-out }
+      @keyframes b { 50% { opacity: .35 } }
+    </style>
+  </head>
+  <body>
+    <div id="boot"><div><i></i>먹을 가는 중입니다</div></div>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
